@@ -43,7 +43,7 @@ jobs:
       - name: Prepare independent consumer
         run: |
           python -m venv /tmp/consumer
-          uv pip install --python /tmp/consumer/bin/python "$(realpath dist/*.whl)[postgres,otel]" opentelemetry-exporter-otlp-proto-http==1.44.0 ruff==0.16.6 mypy==2.3.1
+          uv pip install --python /tmp/consumer/bin/python "$(realpath dist/*.whl)[postgres,otel]" opentelemetry-exporter-otlp-proto-http==1.46.1 ruff==0.16.6 mypy==2.3.1
       - name: Generated project checks
         working-directory: /tmp
         run: |
