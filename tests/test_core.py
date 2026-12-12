@@ -43,7 +43,9 @@ from zhivex_ai.types import (
     ToolCallPart,
     GroundedGenerateResult,
     GroundingSource,
+    GroundingSupport,
     GroundedModelGenerateInput,
+    PortableGroundingConfig,
 )
 
 
@@ -186,6 +188,7 @@ class FakeGroundedModel:
             text="grounded",
             usage=TokenUsage(input_tokens=1, output_tokens=1, total_tokens=2),
             sources=[GroundingSource(url="https://example.com", title="Example")],
+            supports=[GroundingSupport(segment_text="grounded", source_indices=[0])],
         )
 
 
@@ -471,3 +474,12 @@ class CoreTests(IsolatedAsyncioTestCase):
         result = await generate_grounded_text(model=FakeGroundedModel(), prompt="search")
         self.assertEqual(result.text, "grounded")
         self.assertEqual(result.sources[0].url, "https://example.com")
+        self.assertEqual(result.supports[0].source_indices, [0])
+
+    async def test_grounding_source_limit_keeps_only_visible_references(self) -> None:
+        result = await generate_grounded_text(
+            model=FakeGroundedModel(), prompt="search", config=PortableGroundingConfig(max_sources=0)
+        )
+        self.assertEqual(result.sources, [])
+        self.assertEqual(result.supports[0].segment_text, "grounded")
+        self.assertEqual(result.supports[0].source_indices, [])

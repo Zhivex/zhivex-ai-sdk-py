@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import sys
 import tempfile
 import types
+from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase, skipUnless
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -424,6 +429,71 @@ class AgentExtensionsTests(IsolatedAsyncioTestCase):
 
         self.assertTrue(definition.requires_approval)
         self.assertEqual(definition.permissions, ["network", "external-side-effect"])
+
+    @skipUnless(find_spec("mcp"), "requires the MCP extra")
+    async def test_real_mcp_http_transport_discovers_and_executes_tools(self) -> None:
+        if version("mcp").startswith("1."):
+            import httpx as http
+        else:
+            import httpx2 as http
+
+        requests = []
+        methods = []
+
+        async def handle_request(_transport, request):
+            requests.append(request)
+            if request.method == "GET":
+                return http.Response(405)
+            if request.method == "DELETE":
+                return http.Response(200)
+            message = json.loads(await request.aread())
+            method = message["method"]
+            methods.append(method)
+            if method == "notifications/initialized":
+                return http.Response(202)
+            if method == "initialize":
+                result = {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "test", "version": "1"},
+                }
+            elif method == "tools/list":
+                result = {"tools": [{"name": "lookup", "inputSchema": {"type": "object"}}]}
+            elif method == "tools/call":
+                item = message["params"]["arguments"]["item"]
+                result = {"content": [{"type": "text", "text": item}]}
+            else:
+                raise AssertionError(f"Unexpected MCP method {method}")
+            return http.Response(
+                200,
+                headers={"Mcp-Session-Id": "test-session"},
+                json={"jsonrpc": "2.0", "id": message["id"], "result": result},
+            )
+
+        server = mcp_http_server(
+            name="demo",
+            url="https://mcp.example/mcp",
+            headers={"Authorization": "Bearer test"},
+            timeout_ms=700,
+        )
+        with patch.object(http.AsyncHTTPTransport, "handle_async_request", handle_request):
+            async with await create_mcp_tool_registry(server) as registry:
+                definition = registry.get("demo_lookup")
+                self.assertIsNotNone(definition)
+                # Agents can run tools in a different task than the registry owner.
+                context = ToolExecutionContext(tool_name="demo_lookup")
+                calls = [
+                    registry.execute(definition, {"item": item}, context)
+                    for item in ("first", "second")
+                ]
+                self.assertEqual(await asyncio.gather(*calls), ["first", "second"])
+
+        self.assertEqual(methods.count("initialize"), 2)  # discovery, then shared execution
+        self.assertEqual(methods.count("tools/call"), 2)
+        self.assertEqual(sum(request.method == "DELETE" for request in requests), 2)
+        for request in requests:
+            self.assertEqual(request.headers["authorization"], "Bearer test")
+            self.assertEqual(request.extensions["timeout"]["connect"], 0.7)
 
     async def test_discover_mcp_tools_and_runtime_execution(self) -> None:
         stdio_calls: dict[str, int] = {"closed": 0}

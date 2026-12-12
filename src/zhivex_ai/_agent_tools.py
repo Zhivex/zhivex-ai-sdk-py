@@ -6,7 +6,8 @@ import asyncio
 import hashlib
 import inspect
 import json
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import asdict, fields, is_dataclass
 from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -278,6 +279,8 @@ class HTTPRemoteToolRuntime:
 
 
 def _normalize_mcp_content_item(value: Any) -> Any:
+    if callable(dump := getattr(value, "model_dump", None)):
+        return dump(mode="json", by_alias=True, exclude_none=True)
     if isinstance(value, dict):
         return {
             str(key): _normalize_mcp_content_item(item) for key, item in value.items()
@@ -328,10 +331,46 @@ def _mcp_result_is_error(payload: Any) -> bool:
     return value is True
 
 
+class _ManagedMCPSession:
+    """Keep the MCP transport and session's AnyIO scopes in their owning task."""
+
+    def __init__(self, connection: AbstractAsyncContextManager[Any]) -> None:
+        self._ready = asyncio.Event()
+        self._close_requested = asyncio.Event()
+        self._session: Any = None
+        self._owner = asyncio.create_task(self._run(connection))
+        self._owner.add_done_callback(lambda _: self._ready.set())
+
+    async def _run(self, connection: AbstractAsyncContextManager[Any]) -> None:
+        async with connection as session:
+            self._session = session
+            self._ready.set()
+            await self._close_requested.wait()
+
+    async def get(self) -> Any:
+        await self._ready.wait()
+        if self._owner.done():
+            await self._owner
+            raise RuntimeError("MCP session has closed.")
+        return self._session
+
+    @property
+    def finished(self) -> bool:
+        return self._owner.done()
+
+    async def aclose(self) -> None:
+        if not self._ready.is_set():
+            self._owner.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._owner
+            return
+        self._close_requested.set()
+        await self._owner
+
+
 class MCPToolRuntime:
     def __init__(self) -> None:
-        self._sessions: dict[str, tuple[Any, Any]] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._sessions: dict[str, _ManagedMCPSession] = {}
 
     def _key(self, server: MCPServerConfig) -> str:
         return _json_dumps(serialize_mcp_server_config(server))
@@ -356,12 +395,9 @@ class MCPToolRuntime:
             streamable_http_client,
         )
 
-    async def _get_session(self, server: MCPServerConfig) -> Any:
-        key = self._key(server)
-        lock = self._locks.setdefault(key, asyncio.Lock())
-        async with lock:
-            if key in self._sessions:
-                return self._sessions[key][1]
+    @asynccontextmanager
+    async def _connect(self, server: MCPServerConfig) -> AsyncIterator[Any]:
+        async with AsyncExitStack() as stack:
             (
                 ClientSession,
                 stdio_bundle,
@@ -381,29 +417,36 @@ class MCPToolRuntime:
             elif server.transport == "streamable-http":
                 if not server.url:
                     raise ValidationError('MCP streamable-http servers require "url".')
-                transport_cm = streamable_http_client(
-                    server.url,
-                    headers=dict(server.headers) or None,
-                    timeout=server.timeout_ms / 1000
-                    if server.timeout_ms is not None
-                    else None,
-                )
+                from mcp.shared._httpx_utils import create_mcp_http_client  # type: ignore[import-not-found]
+
+                # Use the transport's client factory (httpx in MCP 1.x, httpx2 in 2.x).
+                client = create_mcp_http_client(headers=dict(server.headers))
+                if server.timeout_ms is not None:
+                    client.timeout = server.timeout_ms / 1000
+                await stack.enter_async_context(client)
+                transport_cm = streamable_http_client(server.url, http_client=client)
             else:
                 raise ValidationError(
                     f'Unsupported MCP transport "{server.transport}".'
                 )
 
-            transport = await transport_cm.__aenter__()
-            if not isinstance(transport, tuple) or len(transport) != 2:
-                raise RuntimeError(
-                    "MCP transport client did not return the expected read/write streams."
-                )
-            read_stream, write_stream = transport
-            session_cm = ClientSession(read_stream, write_stream)
-            session = await session_cm.__aenter__()
+            # MCP 1.x HTTP additionally yields a session ID callback.
+            read_stream, write_stream, *_ = await stack.enter_async_context(transport_cm)
+            session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await session.initialize()
-            self._sessions[key] = ((transport_cm, session_cm), session)
-            return session
+            yield session
+
+    async def _get_session(self, server: MCPServerConfig) -> Any:
+        key = self._key(server)
+        managed = self._sessions.get(key)
+        if managed is None:
+            managed = self._sessions[key] = _ManagedMCPSession(self._connect(server))
+        try:
+            return await managed.get()
+        except BaseException:
+            if managed.finished and self._sessions.get(key) is managed:
+                del self._sessions[key]
+            raise
 
     async def list_tools(self, server: MCPServerConfig) -> list[Any]:
         session = await self._get_session(server)
@@ -437,12 +480,10 @@ class MCPToolRuntime:
         return _normalize_mcp_result(result)
 
     async def aclose(self) -> None:
-        for managers, _session in list(self._sessions.values()):
-            transport_cm, session_cm = managers
-            await session_cm.__aexit__(None, None, None)
-            await transport_cm.__aexit__(None, None, None)
-        self._sessions.clear()
-        self._locks.clear()
+        async with AsyncExitStack() as stack:
+            for managed in self._sessions.values():
+                stack.push_async_callback(managed.aclose)
+            self._sessions.clear()
 
 
 class ToolRegistry:

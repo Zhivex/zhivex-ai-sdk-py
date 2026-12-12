@@ -1,5 +1,10 @@
 # Versioning
 
+The [0.30.0 candidate](docs/releases/0.30.0.md) preserves the Stable root
+imports and adds optional catalog fields. Consumers that exhaustively match
+gateway attempt errors should handle `cancelled`. Check the optional dependency
+minimums before refreshing an application lockfile.
+
 The published 0.29.0 release adds an **Experimental**, application-owned OpenAI Responses GA
 computer executor and verification wrapper in `zhivex_ai.experimental`. Existing
 preview declarations remain unchanged; unhandled computer calls now fail closed.
@@ -114,6 +119,8 @@ The September model refresh adds distinct API IDs, not replacements for previous
 Development and CI use a reviewed uv lock with independent minimum/latest range tests. Normalized realtime APIs are Stable and its default websocket transport now requires `zhivex-ai-sdk[realtime]`; core/provider imports remain available without websockets. See [dependency compatibility](./docs/DEPENDENCY_COMPATIBILITY.md) for migration and update commands.
 
 ## Local persistence and catalog compatibility
+
+Optional `context_window_tokens`, `max_input_tokens` and `max_output_tokens` on `ModelCatalogEntry`, and `cache_write_per_1m_tokens` on `ModelPricing`, default to `None`. Existing positional constructor arguments keep their meaning. Older serialized catalog records load with these defaults.
 
 The local persistence and application-owned catalog cohorts are Stable from `0.24.0`. Existing imports and calls require no migration. Factory signatures and returned memory/checkpoint operations, run-state revision and claim semantics, and readability of previously supported SQLite data follow the Stable deprecation policy. Memory saves replace a session snapshot; callers serialize concurrent session updates. InMemory values are process-local and may share nested mutable objects; they are not durable snapshots.
 

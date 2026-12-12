@@ -17,6 +17,7 @@ from ..types import (
     MediaResult,
 )
 from ..runtime import with_retry
+from . import _gemini_4 as g4
 from .gemini import (
     GeminiBatchesClient,
     GeminiCachedContentsClient,
@@ -89,32 +90,25 @@ class VertexCachedContentsClient(GeminiCachedContentsClient):
 
 
 class VertexInteractionsClient(GeminiInteractionsClient):
+    def __init__(self, *, api_key: str, base_url: str, fetch: Fetcher, model_location: str | None = None) -> None:
+        super().__init__(api_key, base_url, fetch)
+        self.model_location = model_location
+
     def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
         return resource_url(self.base_url, path, params)
 
     async def create(
         self, body: dict[str, Any], options: RetryOptions | None = None
     ) -> dict[str, Any]:
-        # Vertex has its own schema/version lifecycle. Do not apply Developer
-        # API field removals (such as response_mime_type) to this native API.
-        if not body.get("stream"):
-            return await _request(
-                self.fetch, self._url("interactions"), "POST", body, options
-            )
-        response = await self.fetch(
-            self._url("interactions", {"alt": "sse"}),
-            headers={"content-type": "application/json"},
-            json_body=deepcopy(body),
-            timeout_ms=options.timeout_ms if options else None,
-            stream=True,
-        )
-        if response.status_code >= 400:
-            raise ProviderHTTPError(
-                f"Vertex request failed with status {response.status_code}.",
-                response.status_code,
-                response_body=await response.text(),
-            )
-        return {"stream": response}
+        # Vertex retains native field names that differ from the Developer API.
+        model = body.get("model")
+        if model in {"gemini-4-carbon", g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{model} has no documented Vertex Interactions route.")
+        if model in g4.THINKING_LEVELS:
+            if self.model_location and self.model_location not in {"global", "us", "eu"}:
+                raise ValidationError(f"Vertex {model} requires location global, us, or eu.")
+            g4.validate_interaction(body)
+        return await self._create_interaction(deepcopy(body), options)
 
     async def delete(
         self, interaction_id: str, options: RetryOptions | None = None

@@ -5,16 +5,16 @@ import base64
 import builtins
 import json
 from copy import deepcopy
+from contextlib import aclosing
 from datetime import datetime
 import os
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, AsyncGenerator
 from dataclasses import dataclass, field
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
-from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
+from .._http import Fetcher, ResponseLike, default_fetch
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import hosted_tool, is_callable_tool_definition
 from ..messages import normalize_finish_reason, validate_file_part, validate_message_parts
@@ -91,6 +91,7 @@ from ..types import (
     SpeechOutput,
     StreamEvent,
     StreamFinishEvent,
+    StreamProviderDataEvent,
     StreamTextDeltaEvent,
     StreamToolCallEvent,
     TextPart,
@@ -106,6 +107,7 @@ from ..types import (
     VideosClient,
     PortableSupport,
 )
+from . import _gemini_4 as g4
 from ._gemini_voices import GeminiVoicesClient
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
 from ._payload import drop_none
@@ -377,7 +379,33 @@ def _map_part(part: Any) -> dict[str, Any]:
     return {"text": json.dumps(str(part))}
 
 
-def _map_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
+def _map_messages(messages: list[ModelMessage], model_id: str = "") -> list[dict[str, Any]]:
+    if model_id == g4.NEON:
+        contents: list[dict[str, Any]] = []
+        previous_role = None
+        for message in messages:
+            if message.role == "system":
+                continue
+            parts = []
+            for part in message.parts:
+                if part.type == "provider-data":
+                    continue
+                mapped = _map_part(part)
+                if part.type == "text" and message.role == "assistant" and part.provider_metadata.get("thought_signature"):
+                    mapped["thoughtSignature"] = part.provider_metadata["thought_signature"]
+                if part.type == "file" and part.data and part.data.startswith("data:"):
+                    header, separator, data = part.data.partition(",")
+                    if not separator or not header.endswith(";base64"):
+                        raise ValidationError("Gemini 4 Neon inline files require base64 data URLs.")
+                    mapped["inlineData"]["data"] = data
+                parts.append(mapped)
+            if parts:
+                if message.role == "tool" and previous_role == "tool":
+                    contents[-1]["parts"].extend(parts)
+                else:
+                    contents.append({"role": "model" if message.role == "assistant" else "user", "parts": parts})
+                previous_role = message.role
+        return contents
     return [
         {
             "role": "model" if message.role == "assistant" else "user",
@@ -614,7 +642,11 @@ def _validate_latest_gemini_request(
     model_id: str,
     input: ModelGenerateInput | GroundedModelGenerateInput,
 ) -> None:
-    if model_id not in _GEMINI_FIXED_SAMPLING_MODELS:
+    if model_id in g4.THINKING_LEVELS:
+        g4.validate_settings(model_id, input.provider_options or {})
+        if input.max_tokens is not None:
+            g4.validate_settings(model_id, {"maxOutputTokens": input.max_tokens})
+    elif model_id not in _GEMINI_FIXED_SAMPLING_MODELS:
         return
     if input.temperature is not None:
         raise UnsupportedFeatureError(
@@ -649,6 +681,14 @@ def _validate_latest_gemini_request(
 def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] | None:
     if input.reasoning is None:
         return None
+    if model_id in g4.THINKING_LEVELS:
+        if input.reasoning.budget_tokens is not None:
+            raise UnsupportedFeatureError(f"{model_id} uses thinking levels instead of token budgets.")
+        effort = input.reasoning.effort
+        if effort is None:
+            return None
+        g4.validate_settings(model_id, {"thinkingLevel": effort})
+        return {"thinkingLevel": effort.upper() if model_id == g4.NEON else effort}
     if _is_gemini_3_model(model_id):
         if input.reasoning.budget_tokens is not None:
             raise UnsupportedFeatureError(
@@ -673,7 +713,11 @@ def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] |
 
 
 def _generation_config(model_id: str, input: ModelGenerateInput) -> dict[str, Any]:
-    config: dict[str, Any] = {"temperature": input.temperature, "maxOutputTokens": input.max_tokens}
+    config: dict[str, Any] = {}
+    if model_id in g4.THINKING_LEVELS:
+        options = input.provider_options or {}
+        config.update(deepcopy(options.get("generationConfig") or options.get("generation_config") or {}))
+    config.update(drop_none({"temperature": input.temperature, "maxOutputTokens": input.max_tokens}))
     if input.reasoning is not None:
         config["thinkingConfig"] = _map_reasoning(model_id, input)
     if input.structured_output is not None and input.structured_output.mode == "native":
@@ -1533,7 +1577,7 @@ def _gemini_realtime_tools(config: RealtimeSessionConfig) -> list[dict[str, Any]
 
 
 def _is_gemini_live_translate_model(model_id: str) -> bool:
-    return model_id.strip().lower().startswith("gemini-3.5-live-translate")
+    return model_id == g4.LIVE_TRANSLATE or model_id.strip().lower().startswith("gemini-3.5-live-translate")
 
 
 def _gemini_realtime_provider_options(provider_options: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1587,11 +1631,25 @@ def _merge_gemini_translation_config(config: RealtimeSessionConfig, generation_c
 
 
 def _validate_gemini_realtime_config(config: RealtimeSessionConfig, model_id: str) -> None:
+    if model_id == g4.LIVE:
+        if config.tool_choice not in (None, "auto", "none"):
+            raise UnsupportedFeatureError("Gemini 4 Live supports only auto and none tool choice.")
+        if "tools" in (config.provider_options or {}):
+            raise UnsupportedFeatureError("Use the session tools field for Gemini 4 Live.")
     if not _is_gemini_live_translate_model(model_id):
         if config.translation_target_language_code is not None or config.translation_echo_target_language is not None:
             raise UnsupportedFeatureError('Provider "gemini" only supports translation config for Live Translate models.')
         return
-    if config.instructions:
+    if model_id == g4.LIVE_TRANSLATE:
+        options = config.provider_options or {}
+        if not config.translation_target_language_code:
+            raise UnsupportedFeatureError("Gemini 4 Live Translate requires a target language.")
+        if any(key in options for key in ("tools", "generationConfig", "generation_config")):
+            raise UnsupportedFeatureError("Use translation session fields for Gemini 4 Live Translate.")
+        translation = options.get("translationConfig", {})
+        if not isinstance(translation, dict) or "sourceLanguageCode" in translation:
+            raise UnsupportedFeatureError("Gemini 4 Live Translate detects the source language automatically.")
+    elif config.instructions:
         raise UnsupportedFeatureError('Provider "gemini" does not support instructions for Live Translate models.')
     if config.tool_choice is not None:
         raise UnsupportedFeatureError('Provider "gemini" does not support tool_choice for Live Translate models.')
@@ -1605,6 +1663,26 @@ def _gemini_realtime_generation_config(config: RealtimeSessionConfig, model_id: 
     if config.voice:
         generation_config.setdefault("speechConfig", {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": config.voice}}})
     response_modalities = generation_config.get("responseModalities")
+    if model_id == g4.LIVE:
+        if response_modalities not in (None, ["AUDIO"]):
+            raise UnsupportedFeatureError("Gemini 4 Live requires AUDIO response modality.")
+        generation_config["responseModalities"] = ["AUDIO"]
+        thinking = generation_config.get("thinkingConfig", generation_config.pop("thinking_config", {}))
+        if not isinstance(thinking, dict) or {"thinkingBudget", "thinking_budget"}.intersection(thinking):
+            raise UnsupportedFeatureError("Gemini 4 Live accepts thinking levels only.")
+        level = thinking.get("thinkingLevel", thinking.pop("thinking_level", None))
+        if level is not None:
+            if str(level).lower() not in {"minimal", "low", "medium", "high"}:
+                raise UnsupportedFeatureError("Unsupported Gemini 4 Live thinking level.")
+            thinking["thinkingLevel"] = str(level).upper()
+        if thinking.pop("include_thoughts", False):
+            thinking["includeThoughts"] = True
+        if thinking.get("includeThoughts") and thinking.get("thinkingLevel") not in {"LOW", "MEDIUM", "HIGH"}:
+            raise UnsupportedFeatureError("Gemini 4 Live thought summaries require background thinking.")
+        if thinking:
+            generation_config["thinkingConfig"] = thinking
+    if model_id == g4.LIVE_TRANSLATE and "translationConfig" in provider_options:
+        generation_config["translationConfig"] = deepcopy(provider_options["translationConfig"])
     if model_id in {"gemini-3.8-live", "gemini-3.8-live-extended-thinking"}:
         if response_modalities is not None and response_modalities != ["AUDIO"]:
             raise ValidationError("Gemini 3.8 Live requires AUDIO response modality.")
@@ -1637,17 +1715,20 @@ def _gemini_realtime_setup(config: RealtimeSessionConfig, model_id: str) -> dict
     payload: dict[str, Any] = {
         "model": f"models/{model_id}",
         "generationConfig": drop_none(_gemini_realtime_generation_config(config, model_id)),
-        "tools": _gemini_realtime_tools(config),
+        "tools": None if model_id == g4.LIVE and config.tool_choice == "none" else _gemini_realtime_tools(config),
         "systemInstruction": {"parts": [{"text": config.instructions}]} if config.instructions else None,
         **_gemini_realtime_extra_provider_options(config.provider_options),
     }
-    if model_id == "gemini-3.8-live-extended-thinking":
+    if model_id == g4.LIVE_TRANSLATE:
+        payload.pop("translationConfig", None)
+    background = (payload["generationConfig"].get("thinkingConfig") or {}).get("thinkingLevel") in {"LOW", "MEDIUM", "HIGH"}
+    if model_id == "gemini-3.8-live-extended-thinking" or (model_id == g4.LIVE and background):
         for tool_group in payload.get("tools") or []:
             for declaration in tool_group.get("functionDeclarations", []):
                 if declaration.get("behavior") not in {None, "NON_BLOCKING"}:
                     raise UnsupportedFeatureError("Gemini 3.8 Live Extended Thinking only supports NON_BLOCKING tools.")
                 declaration["behavior"] = "NON_BLOCKING"
-    if _is_gemini_live_translate_model(model_id):
+    if _is_gemini_live_translate_model(model_id) and model_id != g4.LIVE_TRANSLATE:
         payload.setdefault("inputAudioTranscription", {})
         payload.setdefault("outputAudioTranscription", {})
     return {"setup": drop_none(payload)}
@@ -1699,6 +1780,8 @@ def _gemini_realtime_build_tool_result(result: ToolExecutionResult, _config: Rea
 
 
 def _gemini_realtime_build_update(config: RealtimeSessionConfig, model_id: str) -> list[dict[str, Any]]:
+    if model_id == g4.LIVE:
+        return [_gemini_realtime_setup(config, model_id)]
     raise UnsupportedFeatureError(
         "Gemini realtime configuration cannot change on an open connection; create a new session."
     )
@@ -1723,9 +1806,14 @@ def _gemini_realtime_live_connect_constraints(config: RealtimeSessionConfig, mod
     }
 
 
-def _gemini_realtime_parse_event(payload: dict[str, Any]) -> list[Any]:
-    if "setupComplete" in payload:
+def _gemini_realtime_parse_event(payload: dict[str, Any], *, background: bool = False) -> list[Any]:
+    if "setupComplete" in payload or "setup_complete" in payload:
         return []
+    if background and not (payload.get("serverContent") or payload.get("server_content")) and (
+        payload.get("interactionStatus") or payload.get("interaction_status")
+    ) == "IDLE":
+        remaining = {key: value for key, value in payload.items() if key not in {"interactionStatus", "interaction_status"}}
+        return [*_gemini_realtime_parse_event(remaining), RealtimeResponseCompletedEvent(reason="interaction-idle", provider_metadata=payload)]
     if isinstance(payload.get("serverContent") or payload.get("server_content"), dict):
         content = payload.get("serverContent") or payload.get("server_content") or {}
         model_turn = dict(content.get("modelTurn") or content.get("model_turn") or {})
@@ -1781,9 +1869,11 @@ def _gemini_realtime_parse_event(payload: dict[str, Any]) -> list[Any]:
                 )
             )
         status = content.get("interactionStatus") or content.get("interaction_status") or payload.get("interactionStatus") or payload.get("interaction_status")
-        if status != "IN_PROGRESS" and (content.get("generationComplete") or content.get("generation_complete")):
+        if background and status == "IDLE":
+            events.append(RealtimeResponseCompletedEvent(reason="interaction-idle", provider_metadata=payload))
+        if not background and status != "IN_PROGRESS" and (content.get("generationComplete") or content.get("generation_complete")):
             events.append(RealtimeResponseCompletedEvent(reason="generation-complete", provider_metadata=payload))
-        if status != "IN_PROGRESS" and (content.get("turnComplete") or content.get("turn_complete") or status == "IDLE"):
+        if not background and status != "IN_PROGRESS" and (content.get("turnComplete") or content.get("turn_complete") or status == "IDLE"):
             events.append(RealtimeResponseCompletedEvent(reason="turn-complete", provider_metadata=payload))
         remaining = {key: value for key, value in payload.items() if key not in {"serverContent", "server_content"}}
         events.extend(_gemini_realtime_parse_event(remaining))
@@ -1829,11 +1919,14 @@ def _gemini_realtime_parse_event(payload: dict[str, Any]) -> list[Any]:
     return []
 
 
-def _parse_assistant_message(candidate: dict[str, Any] | None) -> ModelMessage:
+def _parse_assistant_message(candidate: dict[str, Any] | None, *, neon: bool = False) -> ModelMessage:
     parts: list[ContentPart] = []
-    for part in ((candidate or {}).get("content") or {}).get("parts", []):
+    for index, part in enumerate(((candidate or {}).get("content") or {}).get("parts", [])):
+        if neon and part.get("thought") is True:
+            continue
         if part.get("text"):
-            parts.append(TextPart(text=part["text"]))
+            signature = _part_thought_signature(part) if neon else None
+            parts.append(TextPart(text=part["text"], provider_metadata={"thought_signature": signature} if signature else {}))
         elif part.get("executableCode") or part.get("executable_code"):
             code = part.get("executableCode") or part.get("executable_code") or {}
             parts.append(
@@ -1879,7 +1972,7 @@ def _parse_assistant_message(candidate: dict[str, Any] | None) -> ModelMessage:
             parts.append(
                 ToolCallPart(
                     tool_call=ToolCall(
-                        id=str(call.get("id") or f'{call["name"]}-0'),
+                        id=str(call.get("id") or f'{call["name"]}-{index}'),
                         name=call["name"],
                         input=call.get("args") or {},
                         provider_metadata=provider_metadata,
@@ -1889,64 +1982,114 @@ def _parse_assistant_message(candidate: dict[str, Any] | None) -> ModelMessage:
     return ModelMessage(role="assistant", parts=parts)
 
 
-def _extract_grounding_sources(payload: dict[str, Any]) -> list[GroundingSource]:
-    candidate = (payload.get("candidates") or [None])[0] or {}
-    grounding_metadata = candidate.get("groundingMetadata") or {}
-    sources: list[GroundingSource] = []
-    seen: set[str] = set()
-    for chunk in grounding_metadata.get("groundingChunks") or []:
-        source_kind = next((key for key in ("web", "retrievedContext", "maps") if isinstance(chunk.get(key), dict)), None)
-        source_payload = chunk.get(source_kind) if source_kind else None
-        if not isinstance(source_payload, dict):
+@dataclass(slots=True)
+class _Grounding:
+    sources: list[GroundingSource] = field(default_factory=list)
+    queries: list[str] = field(default_factory=list)
+    supports: list[GroundingSupport] = field(default_factory=list)
+    search_entry_point: dict[str, Any] | None = None
+
+
+def _grounding_source(chunk: dict[str, Any]) -> GroundingSource | None:
+    for kind in ("web", "retrievedContext", "maps"):
+        data = chunk.get(kind)
+        if not isinstance(data, dict):
             continue
-        url = source_payload.get("uri") or source_payload.get("url") or source_payload.get("fileUri")
-        if not isinstance(url, str) or not url or url in seen:
-            continue
-        seen.add(url)
-        sources.append(
-            GroundingSource(
+        url = data.get("uri") or data.get("url") or data.get("fileUri")
+        if isinstance(url, str) and url:
+            return GroundingSource(
                 url=url,
-                title=source_payload.get("title") or source_payload.get("displayName"),
-                snippet=source_payload.get("text") or source_payload.get("snippet"),
-                kind=source_kind,
-                provider_metadata=source_payload,
+                title=data.get("title") or data.get("displayName"),
+                snippet=data.get("text") or data.get("snippet"),
+                kind=kind,
+                provider_metadata=data,
             )
-        )
-    return sources
+    return None
 
 
-def _extract_grounding_queries(payload: dict[str, Any]) -> list[str]:
-    candidate = (payload.get("candidates") or [None])[0] or {}
-    grounding_metadata = candidate.get("groundingMetadata") or {}
-    queries = grounding_metadata.get("webSearchQueries") or grounding_metadata.get("searchQueries") or []
-    return [str(query) for query in queries if isinstance(query, str) and query]
+def _extract_grounding(candidates: list[dict[str, Any]], *, neon: bool) -> _Grounding:
+    result = _Grounding()
+    source_by_url: dict[str, int] = {}
+    offset = 0
+    for candidate in candidates:
+        metadata = candidate.get("groundingMetadata") or {}
+        queries = metadata.get("webSearchQueries") or metadata.get("searchQueries") or []
+        result.queries.extend(query for query in queries if isinstance(query, str) and query)
+        entry_point = metadata.get("searchEntryPoint")
+        if isinstance(entry_point, dict):
+            result.search_entry_point = dict(entry_point)
 
+        # Chunk indices restart for each generateContent request. A missing URL or
+        # a duplicate chunk must not shift subsequent citations to another source.
+        chunk_indices: dict[int, int] = {}
+        for index, chunk in enumerate(metadata.get("groundingChunks") or []):
+            source = _grounding_source(chunk) if isinstance(chunk, dict) else None
+            if source is None:
+                continue
+            if source.url not in source_by_url:
+                source_by_url[source.url] = len(result.sources)
+                result.sources.append(source)
+            chunk_indices[index] = source_by_url[source.url]
 
-def _extract_grounding_supports(payload: dict[str, Any]) -> list[GroundingSupport]:
-    candidate = (payload.get("candidates") or [None])[0] or {}
-    grounding_metadata = candidate.get("groundingMetadata") or {}
-    supports: list[GroundingSupport] = []
-    for item in grounding_metadata.get("groundingSupports") or []:
-        if not isinstance(item, dict):
-            continue
-        segment = item.get("segment") or {}
-        supports.append(
-            GroundingSupport(
-                start_index=segment.get("startIndex"),
-                end_index=segment.get("endIndex"),
+        # Gemini offsets are byte positions within a part. The SDK exposes the
+        # concatenated visible text and retains original positions in provider_metadata.
+        part_offsets: dict[int, int] = {}
+        for index, part in enumerate((candidate.get("content") or {}).get("parts") or []):
+            if neon and part.get("thought") is True:
+                continue
+            part_offsets[index] = offset
+            offset += len((part.get("text") or "").encode("utf-8"))
+
+        for item in metadata.get("groundingSupports") or []:
+            if not isinstance(item, dict):
+                continue
+            segment = item.get("segment") or {}
+            base = part_offsets.get(segment.get("partIndex", 0))
+            start, end = segment.get("startIndex"), segment.get("endIndex")
+            indices = [
+                chunk_indices[i] for i in item.get("groundingChunkIndices") or []
+                if isinstance(i, int) and i in chunk_indices
+            ]
+            result.supports.append(GroundingSupport(
+                start_index=base + start if base is not None and isinstance(start, int) else None,
+                end_index=base + end if base is not None and isinstance(end, int) else None,
                 segment_text=segment.get("text"),
-                source_indices=[int(index) for index in item.get("groundingChunkIndices") or [] if isinstance(index, int)],
+                source_indices=list(dict.fromkeys(indices)),
                 provider_metadata=item,
-            )
+            ))
+    return result
+
+
+def _content_sender(self: Any, input: ModelGenerateInput | GroundedModelGenerateInput, body: dict[str, Any], *, stream: bool):
+    url = self._url("streamGenerateContent?alt=sse" if stream else "generateContent")
+
+    async def send(continuation: str | None = None) -> ResponseLike:
+        if self.provider == "vertex" and self.model_id == g4.NEON and urlparse(url).path.startswith("/v1/"):
+            limit = (body.get("generationConfig") or {}).get("maxOutputTokens", 0)
+            if limit > g4.MAX_SEGMENT_TOKENS or continuation is not None or "continuationToken" in body:
+                raise ConfigurationError("Vertex Gemini 4 Neon long decodes require API version v1beta1.")
+        response = await with_retry(
+            lambda: self.fetch(
+                url, headers={"content-type": "application/json"},
+                json_body={**body, "continuationToken": continuation} if continuation else body,
+                timeout_ms=input.timeout_ms, stream=stream,
+            ),
+            max_retries=input.max_retries or 0,
+            retry_backoff_ms=input.retry_backoff_ms or 250,
         )
-    return supports
+        if response.status_code >= 400:
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.",
+                                    response.status_code, response_body=await response.text())
+        return response
+
+    return send
 
 
-def _extract_search_entry_point(payload: dict[str, Any]) -> dict[str, Any] | None:
-    candidate = (payload.get("candidates") or [None])[0] or {}
-    grounding_metadata = candidate.get("groundingMetadata") or {}
-    entry_point = grounding_metadata.get("searchEntryPoint")
-    return dict(entry_point) if isinstance(entry_point, dict) else None
+def _content_usage(usage: dict[str, Any] | None) -> TokenUsage | None:
+    if not usage:
+        return None
+    return TokenUsage(input_tokens=usage.get("promptTokenCount"), output_tokens=usage.get("candidatesTokenCount"),
+                      total_tokens=usage.get("totalTokenCount", (usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)))
 
 
 @dataclass(slots=True)
@@ -1962,32 +2105,32 @@ class GeminiLanguageModel(LanguageModel):
         separator = "&" if "?" in action else "?"
         return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
 
-    async def generate(self, input: ModelGenerateInput) -> GenerateResult:
+    def __post_init__(self) -> None:
+        if self.model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
+        if self.model_id in g4.THINKING_LEVELS:
+            self.capabilities = replace(self.capabilities, embeddings=False, parallel_tool_calls=self.model_id == g4.NEON)
+
+    def _body(self, input: ModelGenerateInput) -> dict[str, Any]:
         validate_message_parts(self, input.messages)
         _validate_latest_gemini_request(self.provider, self.model_id, input)
-        generation_config = _generation_config(self.model_id, input) or None
-        response = await with_retry(
-            lambda: self.fetch(
-                self._url("generateContent"),
-                headers={"content-type": "application/json"},
-                json_body=drop_none({
-                    "contents": _map_messages(input.messages),
-                    "systemInstruction": _system_instruction(input.messages),
-                    "tools": _map_tools(input.tools, input.provider_options),
-                    "toolConfig": _map_tool_config(input.tools, input.tool_choice),
-                    **(_provider_options_without_mapped_tools(input.provider_options) or {}),
-                    "generationConfig": generation_config,
-                }),
-                timeout_ms=input.timeout_ms,
-            ),
-            max_retries=input.max_retries or 0,
-            retry_backoff_ms=input.retry_backoff_ms or 250,
-        )
-        if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
-        payload = await response.json()
+        options = _provider_options_without_mapped_tools(input.provider_options) or {}
+        if self.model_id in g4.THINKING_LEVELS:
+            options.pop("generation_config", None)
+        return drop_none({
+            "contents": _map_messages(input.messages, self.model_id),
+            "systemInstruction": _system_instruction(input.messages),
+            "tools": _map_tools(input.tools, input.provider_options),
+            "toolConfig": _map_tool_config(input.tools, input.tool_choice),
+            **options,
+            "generationConfig": _generation_config(self.model_id, input) or None,
+        })
+
+    async def generate(self, input: ModelGenerateInput) -> GenerateResult:
+        send = _content_sender(self, input, self._body(input), stream=False)
+        payload = await g4.generate_content(send) if self.model_id == g4.NEON else await (await send()).json()
         candidate = (payload.get("candidates") or [None])[0]
-        assistant_message = _parse_assistant_message(candidate)
+        assistant_message = _parse_assistant_message(candidate, neon=self.model_id == g4.NEON)
         usage = payload.get("usageMetadata") or {}
         return GenerateResult(
             messages=[assistant_message],
@@ -2006,57 +2149,53 @@ class GeminiLanguageModel(LanguageModel):
         )
 
     async def stream(self, input: ModelGenerateInput) -> AsyncIterable[StreamEvent]:
-        validate_message_parts(self, input.messages)
-        _validate_latest_gemini_request(self.provider, self.model_id, input)
-        generation_config = _generation_config(self.model_id, input) or None
-        response = await with_retry(
-            lambda: self.fetch(
-                self._url("streamGenerateContent?alt=sse"),
-                headers={"content-type": "application/json"},
-                json_body=drop_none({
-                    "contents": _map_messages(input.messages),
-                    "systemInstruction": _system_instruction(input.messages),
-                    "tools": _map_tools(input.tools, input.provider_options),
-                    "toolConfig": _map_tool_config(input.tools, input.tool_choice),
-                    **(_provider_options_without_mapped_tools(input.provider_options) or {}),
-                    "generationConfig": generation_config,
-                }),
-                timeout_ms=input.timeout_ms,
-                stream=True,
-            ),
-            max_retries=input.max_retries or 0,
-            retry_backoff_ms=input.retry_backoff_ms or 250,
-        )
-        if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+        send = _content_sender(self, input, self._body(input), stream=True)
+        response = await send()
+
+        async def json_chunks() -> AsyncGenerator[dict[str, Any], None]:
+            async with g4.response_events(response) as frames:
+                async for event in frames:
+                    yield json.loads(event.data)
 
         async def generator() -> AsyncIterable[StreamEvent]:
-            async for event in parse_sse(response.iter_lines()):
-                payload = json.loads(event.data)
-                candidate = (payload.get("candidates") or [None])[0]
-                parts = ((candidate or {}).get("content") or {}).get("parts", [])
-                for part in parts:
-                    if part.get("text"):
-                        yield StreamTextDeltaEvent(text_delta=part["text"])
-                    if part.get("functionCall"):
-                        call = part["functionCall"]
-                        provider_metadata: dict[str, Any] = {}
-                        thought_signature = _part_thought_signature(part)
-                        if thought_signature is not None:
-                            provider_metadata["thought_signature"] = thought_signature
-                        yield StreamToolCallEvent(
-                            tool_call=ToolCall(
-                                id=str(call.get("id") or f'{call["name"]}-0'),
-                                name=call["name"],
-                                input=call.get("args") or {},
-                                provider_metadata=provider_metadata,
+            chunks = g4.stream_content(response, send) if self.model_id == g4.NEON else json_chunks()
+            part_offset = 0
+            async with aclosing(chunks) as source:
+                async for payload in source:
+                    if "neonContinuationToken" in payload:
+                        yield StreamProviderDataEvent(provider=self.provider, data={
+                            "type": "generate-content-continuation", "continuationToken": payload["neonContinuationToken"],
+                        })
+                        continue
+                    candidate = (payload.get("candidates") or [None])[0]
+                    parts = ((candidate or {}).get("content") or {}).get("parts", [])
+                    for part_index, part in enumerate(parts, start=part_offset):
+                        if self.model_id == g4.NEON and part.get("thought") is True:
+                            continue
+                        if part.get("text"):
+                            signature = _part_thought_signature(part) if self.model_id == g4.NEON else None
+                            yield StreamTextDeltaEvent(text_delta=part["text"], provider_metadata={"thought_signature": signature} if signature else {})
+                        if part.get("functionCall"):
+                            call = part["functionCall"]
+                            provider_metadata: dict[str, Any] = {}
+                            thought_signature = _part_thought_signature(part)
+                            if thought_signature is not None:
+                                provider_metadata["thought_signature"] = thought_signature
+                            yield StreamToolCallEvent(
+                                tool_call=ToolCall(
+                                    id=str(call.get("id") or f'{call["name"]}-{part_index}'),
+                                    name=call["name"],
+                                    input=call.get("args") or {},
+                                    provider_metadata=provider_metadata,
+                                )
                             )
+                    part_offset += len(parts)
+                    if candidate and candidate.get("finishReason"):
+                        yield StreamFinishEvent(
+                            finish_reason=normalize_finish_reason(candidate["finishReason"]),
+                            provider_finish_reason=candidate["finishReason"],
+                            usage=_content_usage(payload.get("usageMetadata")),
                         )
-                if candidate and candidate.get("finishReason"):
-                    yield StreamFinishEvent(
-                        finish_reason=normalize_finish_reason(candidate["finishReason"]),
-                        provider_finish_reason=candidate["finishReason"],
-                    )
 
         return generator()
 
@@ -2069,6 +2208,10 @@ class GeminiSpeechModel(SpeechModel):
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_SPEECH_CAPABILITIES)
+
+    def __post_init__(self) -> None:
+        if self.model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
         separator = "&" if "?" in action else "?"
@@ -2121,6 +2264,10 @@ class GeminiTranscriptionModel(TranscriptionModel):
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_TRANSCRIPTION_CAPABILITIES)
+
+    def __post_init__(self) -> None:
+        if self.model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
         separator = "&" if "?" in action else "?"
@@ -2190,42 +2337,41 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_GROUNDED_CAPABILITIES)
 
+    def __post_init__(self) -> None:
+        if self.model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
+
     def _url(self, action: str) -> str:
         separator = "&" if "?" in action else "?"
         return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
 
+    def _grounding_options(self, options: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
+        return options, True
+
     async def generate(self, input: GroundedModelGenerateInput) -> GroundedGenerateResult:
         _validate_latest_gemini_request(self.provider, self.model_id, input)
-        response = await with_retry(
-            lambda: self.fetch(
-                self._url("generateContent"),
-                headers={"content-type": "application/json"},
-                json_body=drop_none({
-                    "contents": _map_messages(input.messages),
-                    "systemInstruction": _system_instruction(input.messages),
-                    "tools": _map_tools(None, input.provider_options, force_google_search=True),
-                    **(_provider_options_without_mapped_tools(input.provider_options) or {}),
-                    "generationConfig": drop_none({
-                        "temperature": input.temperature,
-                        "maxOutputTokens": input.max_tokens,
-                        "thinkingConfig": _map_reasoning(
-                            self.model_id,
-                            ModelGenerateInput(messages=input.messages, reasoning=input.reasoning),
-                        )
-                        if input.reasoning is not None
-                        else None,
-                    }),
-                }),
-                timeout_ms=input.timeout_ms,
-            ),
-            max_retries=input.max_retries or 0,
-            retry_backoff_ms=input.retry_backoff_ms or 250,
+        options, default_search = self._grounding_options(input.provider_options)
+        model_input = ModelGenerateInput(
+            messages=input.messages, temperature=input.temperature, reasoning=input.reasoning,
+            max_tokens=input.max_tokens, provider_options=options,
         )
-        if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
-        payload = await response.json()
+        remaining = _provider_options_without_mapped_tools(options) or {}
+        if self.model_id in g4.THINKING_LEVELS:
+            remaining.pop("generation_config", None)
+        body = drop_none({
+            "contents": _map_messages(input.messages, self.model_id),
+            "systemInstruction": _system_instruction(input.messages),
+            "tools": _map_tools(None, options, force_google_search=default_search),
+            **remaining,
+            "generationConfig": _generation_config(self.model_id, model_input),
+        })
+        send = _content_sender(self, input, body, stream=False)
+        neon = self.model_id == g4.NEON
+        grounding_candidates: list[dict[str, Any]] = []
+        payload = await g4.generate_content(send, grounding_candidates=grounding_candidates) if neon else await (await send()).json()
         candidate = (payload.get("candidates") or [None])[0]
-        assistant_message = _parse_assistant_message(candidate)
+        assistant_message = _parse_assistant_message(candidate, neon=neon)
+        grounding = _extract_grounding(grounding_candidates or [candidate or {}], neon=neon)
         usage = payload.get("usageMetadata") or {}
         return GroundedGenerateResult(
             messages=[assistant_message],
@@ -2241,10 +2387,10 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
             if usage
             else None,
             raw_response=payload,
-            sources=_extract_grounding_sources(payload),
-            queries=_extract_grounding_queries(payload),
-            supports=_extract_grounding_supports(payload),
-            search_entry_point=_extract_search_entry_point(payload),
+            sources=grounding.sources,
+            queries=grounding.queries,
+            supports=grounding.supports,
+            search_entry_point=grounding.search_entry_point,
         )
 
 
@@ -2256,6 +2402,10 @@ class GeminiEmbeddingModel(EmbeddingModel):
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
+
+    def __post_init__(self) -> None:
+        if self.model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{self.model_id} has no embedding route.")
 
     async def embed(self, values: list[EmbeddingContent], options: Any = None) -> EmbedResult:
         config = _embedding_request_options(options)
@@ -2760,6 +2910,7 @@ class GeminiInteractionsClient(InteractionsClient):
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
         payload = deepcopy(body)
+        g4.validate_interaction(payload)
         legacy_fields: list[str] = []
         if "response_mime_type" in payload or "responseMimeType" in payload:
             legacy_fields.append("response_mime_type")
@@ -2778,16 +2929,23 @@ class GeminiInteractionsClient(InteractionsClient):
         if agent.startswith("deep-research"):
             payload.setdefault("background", True)
             payload.setdefault("store", True)
-        response = await self.fetch(
-            self._url("interactions", {"alt": "sse"} if payload.get("stream") else None),
-            headers={"content-type": "application/json"},
-            json_body=payload,
-            timeout_ms=options.timeout_ms if options else None,
-            stream=bool(payload.get("stream")),
-        )
-        if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
-        return {"stream": response} if payload.get("stream") else await response.json()
+        return await self._create_interaction(payload, options)
+
+    async def _create_interaction(self, payload: dict[str, Any], options: RetryOptions | None) -> dict[str, Any]:
+        async def send(body: dict[str, Any]) -> ResponseLike:
+            response = await self.fetch(
+                self._url("interactions", {"alt": "sse"} if body.get("stream") else None),
+                headers={"content-type": "application/json"},
+                json_body=body,
+                timeout_ms=options.timeout_ms if options else None,
+                stream=bool(body.get("stream")),
+            )
+            if response.status_code >= 400:
+                raise ProviderHTTPError(f"Interactions request failed with status {response.status_code}.",
+                                        response.status_code, response_body=await response.text())
+            return response
+
+        return await g4.create_interaction(payload, send)
 
     async def retrieve(
         self,
@@ -2864,6 +3022,9 @@ class GeminiCachedContentsClient:
         return f"{self.base_url}/{path.lstrip('/')}?{query}"
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> CachedContent:
+        model_id = str(body.get("model") or "").rsplit("/", 1)[-1]
+        if model_id in g4.IMPLICIT_CACHE_ONLY:
+            raise UnsupportedFeatureError(f"{model_id} supports implicit caching only.")
         response = await self.fetch(
             self._url("cachedContents"),
             headers={"content-type": "application/json"},
@@ -2971,18 +3132,39 @@ class GeminiRealtimeModel(RealtimeModel):
     connection_factory: RealtimeConnectionFactory | None = None
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_REALTIME_CAPABILITIES)
 
+    def __post_init__(self) -> None:
+        if self.model_id in g4.THINKING_LEVELS:
+            raise UnsupportedFeatureError(f"{self.model_id} requires a language model.")
+        if self.model_id == g4.LIVE:
+            self.capabilities = replace(self.capabilities, tools=True, web_search=True)
+        if self.model_id == g4.LIVE_TRANSLATE:
+            self.capabilities = replace(self.capabilities, tools=False, realtime_tools=False, vision=False, reasoning=False,
+                                        agent_capabilities=AgentCapabilities())
+
     async def connect(
         self,
         config: RealtimeSessionConfig | None = None,
         options: RealtimeConnectOptions | None = None,
     ) -> RealtimeSession:
         resolved_config = config or RealtimeSessionConfig()
-        _validate_gemini_realtime_config(resolved_config, self.model_id)
-        _gemini_realtime_setup(resolved_config, self.model_id)
+        setup = _gemini_realtime_setup(resolved_config, self.model_id)["setup"]
+        def parse_event(payload: dict[str, Any]) -> list[Any]:
+            background = False
+            if self.model_id == g4.LIVE:
+                thinking = (_gemini_realtime_generation_config(session.config, self.model_id).get("thinkingConfig") or {})
+                background = thinking.get("thinkingLevel") in {"LOW", "MEDIUM", "HIGH"}
+            return _gemini_realtime_parse_event(payload, background=background)
+
         url = self.realtime_url or _gemini_realtime_url(self.base_url, self.api_key, resolved_config.provider_options)
         headers = _gemini_realtime_headers(resolved_config.provider_options)
         factory = self.connection_factory or (lambda u, h, o: open_websocket_connection(u, headers=h, options=o))
         connection = await factory(url, headers, options)
+
+        def tool_result(value: ToolExecutionResult, config: RealtimeSessionConfig) -> list[dict[str, Any]]:
+            if self.model_id == g4.LIVE_TRANSLATE:
+                raise UnsupportedFeatureError("Gemini 4 Live Translate does not support realtime tools.")
+            return _gemini_realtime_build_tool_result(value, config)
+
         session = CallbackRealtimeSession(
             provider=self.provider,
             model_id=self.model_id,
@@ -2990,12 +3172,12 @@ class GeminiRealtimeModel(RealtimeModel):
             config=resolved_config,
             connection=connection,
             callbacks=RealtimeSessionCallbacks(
-                parse_event=_gemini_realtime_parse_event,
+                parse_event=parse_event,
                 build_audio_payloads=_gemini_realtime_build_audio,
                 build_text_payloads=lambda text, session_config: _gemini_realtime_build_text(text, session_config, self.model_id),
-                build_tool_result_payloads=_gemini_realtime_build_tool_result,
+                build_tool_result_payloads=tool_result,
                 build_update_payloads=lambda session_config: _gemini_realtime_build_update(session_config, self.model_id),
-                build_initial_payloads=lambda session_config: [_gemini_realtime_setup(session_config, self.model_id)],
+                build_initial_payloads=lambda session_config: [{"setup": setup}],
             ),
         )
         await session.initialize(ready_event="setupComplete", timeout_ms=options.timeout_ms if options and options.timeout_ms is not None else 10_000)

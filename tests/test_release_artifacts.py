@@ -376,8 +376,9 @@ class ReleaseArtifactToolingTests(TestCase):
         self.assertIn("python-dotenv>=1.2.2", extras["dev"])
         self.assertIn("pytest>=9.0.3", extras["dev"])
         self.assertIn("pip-audit>=2.10.1", extras["dev"])
-        self.assertIn("setuptools>=83.0.0", extras["dev"])
-        self.assertIn("mcp>=1.28.1", extras["mcp"])
+        self.assertIn("setuptools>=84.1.0", extras["dev"])
+        self.assertIn("opentelemetry-api>=1.45.2", extras["otel"])
+        self.assertIn("mcp>=1.30.0,!=2.0.*,!=2.1.*", extras["mcp"])
         self.assertIn("a2a-sdk[fastapi]>=1.1.2,<2", extras["a2a"])
         self.assertIn("ag-ui-protocol>=0.1.19,<0.2", extras["ag-ui"])
         for extra in ["dev", "mcp", "a2a"]:
@@ -472,7 +473,7 @@ class ReleaseArtifactToolingTests(TestCase):
         self.assertIn("make PYTHON=python security-check", ci)
         self.assertGreaterEqual(ci.count("uv sync --locked"), 3)
         self.assertIn("minimum-core, minimum-extras, latest", ci)
-        self.assertIn("setuptools>=83.0.0", tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]["dev"])
+        self.assertIn("setuptools>=84.1.0", tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]["dev"])
         for workflow, environment in [(publish, "pypi"), (test_publish, "testpypi")]:
             self.assertIn("actions/upload-artifact@", workflow)
             self.assertIn("actions/download-artifact@", workflow)

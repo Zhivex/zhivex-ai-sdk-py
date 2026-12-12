@@ -1,5 +1,8 @@
 # Support Policy
 
+The [0.30.0 candidate](docs/releases/0.30.0.md) preserves the provider tiers.
+Check the release notes for updated MCP and OpenTelemetry dependency ranges.
+
 The published 0.29.0 release adds an **Experimental**, application-owned OpenAI Responses GA
 computer executor and verification wrapper in `zhivex_ai.experimental`. Existing
 preview declarations remain unchanged; unhandled computer calls now fail closed.
@@ -243,4 +246,13 @@ It does not certify Beijing, perceptual cloning quality or a published release.
 
 ## September 30 direct-provider coverage
 
-The eight latest model entries are marked `offline-contract`, with source links and review date 2026-09-30. This change adds mocked transport/normalization coverage, not protected live certification. Google Developer API Voices and 3.8 TTS are separate from Vertex; Qwen 3.7 rerank is native text ranking in Beijing. Claude 5.5 on Vertex uses the documented native Model Garden Messages route, not portable Gemini generation. Azure and Bedrock adapters/catalog entries are unchanged. Details and limitations: [model refresh guide](docs/MODEL_REFRESH_2026_09_30.md).
+The eight September 30 model entries are marked `offline-contract`, with source links and review date 2026-09-30. This change adds mocked transport/normalization coverage, not protected live certification. Google Developer API Voices and 3.8 TTS are separate from Vertex; Qwen 3.7 rerank is native text ranking in Beijing. Claude 5.5 on Vertex uses the documented native Model Garden Messages route, not portable Gemini generation. Azure and Bedrock adapters/catalog entries are unchanged. Details and limitations: [model refresh guide](docs/MODEL_REFRESH_2026_09_30.md).
+
+
+## December 12 model support
+
+OpenAI `gpt-6.3-astra` has an independent catalog entry with `offline-contract` evidence. The [Astra 6.3 guide](docs/MODEL_REFRESH_2026_12_08.md#gpt-63-astra) covers the Responses and Chat Completions paths. Local live smoke runs do not certify a release artifact. The ID applies to direct OpenAI requests only.
+
+## December 8 model support
+
+Gemini 4, GPT-6.2 and Qwen4-Max have offline tests by host and operation. The 14 catalog entries carry `offline-contract` evidence. OpenRouter remains Experimental. The [operation table](docs/MODEL_REFRESH_2026_12_08.md) lists endpoint restrictions, realtime support and retired IDs.

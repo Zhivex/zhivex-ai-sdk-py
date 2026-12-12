@@ -10,12 +10,12 @@ from urllib.parse import urlsplit
 
 from .._http import Fetcher, default_fetch
 from ..errors import ConfigurationError, ProviderHTTPError, ValidationError, UnsupportedFeatureError
-from ..messages import normalize_finish_reason
 from ..realtime import CallbackRealtimeSession, RealtimeConnectionFactory, RealtimeSessionCallbacks, open_websocket_connection, unsupported_browser_token
 from ..runtime import with_retry
 from ..types import AudioInput, TranscriptionOutput, RealtimeTranscriptEvent
-from ..types import AgentCapabilities, CountTokensResult, EmbedResult, EmbeddingContent, EmbeddingModel, GroundedGenerateResult, GroundedModelGenerateInput, HostedToolDefinition, ModelCapabilities, ModelGenerateInput, PortableSupport, RealtimeConnectOptions, RealtimeSession, RealtimeSessionConfig, RealtimeTokenResult, RetryOptions, TokenCountDetail, TokenUsage
+from ..types import AgentCapabilities, CountTokensResult, EmbedResult, EmbeddingContent, EmbeddingModel, HostedToolDefinition, ModelCapabilities, ModelGenerateInput, PortableSupport, RealtimeConnectOptions, RealtimeSession, RealtimeSessionConfig, RealtimeTokenResult, RetryOptions, TokenCountDetail
 from ._vertex_platform import VertexAgentPlatformClient, VertexModelGardenClient, VertexRagClient
+from . import _gemini_4 as g4
 from ._vertex_native import VertexBatchesClient, VertexCachedContentsClient, VertexInteractionsClient, VertexVideosClient, VertexMediaClient
 from ._vertex_native import _request
 from ._vertex_auth import VertexAuth, default_credentials
@@ -40,12 +40,8 @@ from .gemini import (
     gemini_google_maps_tool,
     gemini_google_search_tool,
     gemini_url_context_tool,
-    _extract_grounding_queries,
-    _extract_grounding_sources,
-    _extract_grounding_supports,
     _embedding_request_options,
     _embedding_content_parts,
-    _extract_search_entry_point,
     _gemini_realtime_build_audio,
     _gemini_realtime_build_text,
     _gemini_realtime_build_tool_result,
@@ -53,9 +49,7 @@ from .gemini import (
     _gemini_realtime_setup,
     _gemini_realtime_parse_event,
     _map_messages,
-    _map_reasoning,
     _map_tools,
-    _parse_assistant_message,
     _provider_options_without_mapped_tools,
     _system_instruction,
     _provider_option_value,
@@ -170,6 +164,10 @@ class VertexEmbeddingModel(EmbeddingModel):
     access_token: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
+
+    def __post_init__(self) -> None:
+        if self.model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{self.model_id} has no embedding route.")
 
     def _url(self) -> str:
         return f"{self.base_url}/publishers/google/models/{self.model_id}:predict"
@@ -317,12 +315,14 @@ def create_vertex(
     express_mode: bool | None = None,
     project_id: str | None = None,
     location: str = "us-central1",
-    api_version: str = "v1",
+    api_version: str | None = None,
     base_url: str | None = None,
     fetch: Fetcher | None = None,
     realtime_url: str | None = None,
     realtime_connection_factory: RealtimeConnectionFactory | None = None,
 ) -> ProviderBundle:
+    explicit_version = api_version is not None
+    api_version = api_version or "v1"
     if access_token == "" or api_key == "":
         raise ConfigurationError("Vertex credentials must not be empty.")
     if sum(value is not None for value in (access_token, api_key, credentials)) > 1:
@@ -460,68 +460,9 @@ def create_vertex(
         def _url(self, action: str) -> str:  # type: ignore[override]
             return f"{self.base_url}/publishers/google/models/{self.model_id}:{action}"
 
-        async def generate(self, input: GroundedModelGenerateInput):  # type: ignore[override]
-            normalized_provider_options = _normalize_vertex_provider_options(input.provider_options)
-
-            response = await with_retry(
-                lambda: wrapped_fetch(
-                    self._url("generateContent"),
-                    headers={"content-type": "application/json"},
-                    json_body=drop_none({
-                        "contents": _map_messages(input.messages),
-                        "systemInstruction": _system_instruction(input.messages),
-                        "tools": _map_tools(
-                            None,
-                            normalized_provider_options,
-                            force_google_search=not _vertex_has_explicit_grounding_tools(normalized_provider_options),
-                        ),
-                        **(_provider_options_without_mapped_tools(normalized_provider_options) or {}),
-                        "generationConfig": drop_none({
-                            "temperature": input.temperature,
-                            "maxOutputTokens": input.max_tokens,
-                            "thinkingConfig": _map_reasoning(
-                                self.model_id,
-                                ModelGenerateInput(messages=input.messages, reasoning=input.reasoning),
-                            )
-                            if input.reasoning is not None
-                            else None,
-                        }),
-                    }),
-                    timeout_ms=input.timeout_ms,
-                ),
-                max_retries=input.max_retries or 0,
-                retry_backoff_ms=input.retry_backoff_ms or 250,
-                )
-            if response.status_code >= 400:
-                raise ProviderHTTPError(
-                    f"Vertex request failed with status {response.status_code}.",
-                    response.status_code,
-                    response_body=await response.text(),
-                )
-            payload = await response.json()
-            candidate = (payload.get("candidates") or [None])[0]
-            assistant_message = _parse_assistant_message(candidate)
-            usage = payload.get("usageMetadata") or {}
-
-            return GroundedGenerateResult(
-                messages=[assistant_message],
-                text="".join(part.text for part in assistant_message.parts if part.type == "text"),
-                finish_reason=normalize_finish_reason(candidate.get("finishReason") if candidate else None),
-                provider_finish_reason=candidate.get("finishReason") if candidate else None,
-                usage=TokenUsage(
-                    input_tokens=usage.get("promptTokenCount"),
-                    output_tokens=usage.get("candidatesTokenCount"),
-                    total_tokens=usage.get("totalTokenCount")
-                    or ((usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)),
-                )
-                if usage
-                else None,
-                raw_response=payload,
-                sources=_extract_grounding_sources(payload),
-                queries=_extract_grounding_queries(payload),
-                supports=_extract_grounding_supports(payload),
-                search_entry_point=_extract_search_entry_point(payload),
-            )
+        def _grounding_options(self, options: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
+            options = _normalize_vertex_provider_options(options)
+            return options, not _vertex_has_explicit_grounding_tools(options)
 
     class VertexCountTokensClient(GeminiCountTokensClient):
         def _url(self, model_id: str) -> str:  # type: ignore[override]
@@ -537,10 +478,7 @@ def create_vertex(
             options = kwargs.get("options")
             from .gemini import (
                 _build_messages_for_request,
-                _map_messages,
                 _map_tools,
-                _provider_options_without_mapped_tools,
-                _system_instruction,
             )
 
             built_messages = _build_messages_for_request(prompt=prompt, messages=messages, system=system)
@@ -592,6 +530,8 @@ def create_vertex(
         capabilities = VERTEX_REALTIME_CAPABILITIES
 
         def __init__(self, model_id: str) -> None:
+            if model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+                raise UnsupportedFeatureError(f"{model_id} has no documented Vertex realtime route.")
             self.model_id = model_id
             if model_id == "gemini-3.5-transcribe-live-preview":
                 self.capabilities = replace(VERTEX_REALTIME_CAPABILITIES, realtime_audio_output=False, realtime_tools=False)
@@ -670,6 +610,15 @@ def create_vertex(
         ) -> RealtimeTokenResult:
             return await unsupported_browser_token(config=config, options=options)
 
+    def google_language_base(model_id: str) -> str:
+        if model_id in {"gemini-4-carbon", g4.LIVE, g4.LIVE_TRANSLATE}:
+            raise UnsupportedFeatureError(f"{model_id} has no documented Vertex language route.")
+        if model_id in g4.THINKING_LEVELS and not base_url and not express and location not in {"global", "us", "eu"}:
+            raise ConfigurationError(f"Vertex {model_id} requires location global, us, or eu.")
+        if model_id == g4.NEON and not explicit_version and not base_url:
+            return resolved_base.replace("/v1", "/v1beta1", 1)
+        return resolved_base.rstrip("/")
+
     def language_model(model_id: str) -> VertexChatLanguageModel | VertexLanguageModel:
         model_id = resolve_maas_model(model_id)
         if model_id in MISTRAL_VERTEX_MODELS:
@@ -690,7 +639,7 @@ def create_vertex(
             provider="vertex",
             model_id=model_id,
             api_key="unused",
-            base_url=resolved_base.rstrip("/"),
+            base_url=google_language_base(model_id),
             fetch=wrapped_fetch,
             capabilities=replace(GEMINI_CAPABILITIES, tools=False, tool_choice=False, embeddings=False, agent_capabilities=AgentCapabilities()) if model_id == "gemini-3.8-flash-cyber" else GEMINI_CAPABILITIES,
         )
@@ -700,7 +649,7 @@ def create_vertex(
             raise UnsupportedFeatureError("Gemini 3.8 Flash Cyber does not support grounding.")
         return VertexGroundedLanguageModel(
             provider="vertex", model_id=model_id, api_key="unused",
-            base_url=resolved_base.rstrip("/"), fetch=wrapped_fetch,
+            base_url=google_language_base(model_id), fetch=wrapped_fetch,
         )
 
     native = ProviderAdapter(
@@ -760,7 +709,7 @@ def create_vertex(
         agent_platform_client_factory=(lambda: VertexAgentPlatformClient(resolved_base, wrapped_fetch)) if not express else None,
         batches_client_factory=(lambda: VertexBatchesClient(provider="vertex", api_key="", base_url=resolved_base, fetch=wrapped_fetch)) if not express else None,
         caches_client_factory=(lambda: VertexCachedContentsClient(api_key="", base_url=resolved_base, fetch=wrapped_fetch)) if not express else None,
-        interactions_client_factory=(lambda: VertexInteractionsClient(api_key="", base_url=resolved_base.replace(f"/{api_version}/", "/v1beta1/", 1), fetch=wrapped_fetch)) if not express else None,
+        interactions_client_factory=(lambda: VertexInteractionsClient(api_key="", model_location=None if base_url else location, base_url=resolved_base.replace(f"/{api_version}/", "/v1beta1/", 1), fetch=wrapped_fetch)) if not express else None,
         realtime_model_factory=lambda model_id: VertexRealtimeModel(model_id),
     )
     return create_provider_bundle(

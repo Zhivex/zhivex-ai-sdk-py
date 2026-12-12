@@ -443,3 +443,102 @@ class CatalogFreshnessTests(TestCase):
             ).model_id,
             "qwen3.8-max",
         )
+
+
+class DecemberCatalogTests(TestCase):
+    def test_catalog_capabilities_match_the_selected_operation(self):
+        from dataclasses import fields
+        from zhivex_ai.experimental import create_openrouter
+
+        providers = {
+            "openai": create_openai(api_key="test"),
+            "gemini": create_gemini(api_key="test"),
+            "vertex": create_vertex(
+                project_id="p", location="global", access_token="test"
+            ),
+            "qwen": create_qwen(api_key="test"),
+            "openrouter": create_openrouter(api_key="test"),
+        }
+        for entry in default_model_catalog.list():
+            if entry.verified_at not in {"2026-12-08", "2026-12-12"}:
+                continue
+            with self.subTest(provider=entry.provider, model=entry.model_id):
+                native = providers[entry.provider].native
+                factory = (
+                    native.realtime_model
+                    if entry.api_surface == "realtime"
+                    else native.language_model
+                )
+                capabilities = factory(entry.model_id).capabilities
+                for field in fields(capabilities):
+                    if field.name != "agent_capabilities":
+                        self.assertEqual(
+                            getattr(entry.capabilities, field.name),
+                            getattr(capabilities, field.name),
+                            field.name,
+                        )
+
+    def test_limits_lifecycle_and_pricing_are_route_specific(self):
+        lookup = default_model_catalog.find
+        for provider, model_id, input_rate, output_rate, cached, write in (
+            ("openai", "gpt-6.3-astra", 8, 40, 0.4, 10),
+            ("openai", "gpt-6.2-astra", 8, 40, 0.4, 10),
+            ("openai", "gpt-6.2-sol", 2, 10, 0.1, 2.5),
+            ("openrouter", "openai/gpt-6.2-sol", 2, 10, 0.1, 2.5),
+        ):
+            entry = lookup(provider, model_id)
+            self.assertEqual(entry.context_window_tokens, 1_050_000)
+            self.assertEqual(entry.max_output_tokens, 128_000)
+            self.assertEqual(
+                entry.max_input_tokens, None if provider == "openrouter" else 922_000
+            )
+            price = entry.pricing
+            self.assertEqual(
+                (
+                    price.input_per_1m_tokens,
+                    price.output_per_1m_tokens,
+                    price.cached_input_per_1m_tokens,
+                    price.cache_write_per_1m_tokens,
+                ),
+                (input_rate, output_rate, cached, write),
+            )
+            self.assertEqual(price.long_context_threshold_tokens, 272_000)
+            self.assertEqual(price.long_context_output_per_1m_tokens, output_rate * 1.5)
+            self.assertEqual(price.long_context_input_per_1m_tokens, input_rate * 2)
+        for suffix, input_rate, output_rate, max_output in (
+            ("carbon", 4, 20, 65536),
+            ("argon", 4, 20, None),
+            ("hydrogen", 1.5, 7.5, 65536),
+            ("neon", 3, 15, 1048576),
+        ):
+            direct = lookup("gemini", f"gemini-4-{suffix}")
+            self.assertEqual(direct.max_output_tokens, max_output)
+            self.assertEqual(
+                (
+                    direct.pricing.input_per_1m_tokens,
+                    direct.pricing.output_per_1m_tokens,
+                ),
+                (input_rate, output_rate),
+            )
+            if suffix != "carbon":
+                vertex = lookup("vertex", direct.model_id)
+                self.assertEqual(vertex.regions, ("global", "us", "eu"))
+                self.assertEqual(vertex.availability, "stable")
+                self.assertIsNone(vertex.pricing)
+        self.assertEqual(
+            lookup("gemini", "gemini-4-argon").replacement_model_id, "gemini-4-carbon"
+        )
+        preview = lookup("qwen", "qwen4-max-preview")
+        self.assertEqual(
+            (preview.availability, preview.replacement_model_id),
+            ("retired", "qwen4-max"),
+        )
+        self.assertEqual(preview.max_output_tokens, 393216)
+        self.assertEqual(lookup("qwen", "qwen4-max").max_output_tokens, 262144)
+        for provider, model_id in (
+            ("vertex", "gemini-4-carbon"),
+            ("vertex", "gemini-4-live"),
+            ("openrouter", "openai/gpt-6.2-astra"),
+            ("azure-openai", "gpt-6.2-sol"),
+        ):
+            self.assertIsNone(lookup(provider, model_id))

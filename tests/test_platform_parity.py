@@ -156,6 +156,40 @@ class PlatformParityTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Exception, "max_concurrency"):
             await run_agent_group([], max_concurrency=0)
 
+    async def test_cancelling_fail_fast_group_joins_active_members_and_drops_queued_work(self) -> None:
+        started = asyncio.Event()
+        cleaned_up = asyncio.Event()
+        release = asyncio.Event()
+        queued_started = asyncio.Event()
+
+        async def block(_context):
+            started.set()
+            try:
+                await release.wait()
+            finally:
+                await asyncio.sleep(0)
+                cleaned_up.set()
+            return "done"
+
+        def queued(_context):
+            queued_started.set()
+            return "queued"
+
+        members = [
+            AgentGroupMember("active", Agent(name="active", model=create_mock_language_model(), instructions=block)),
+            AgentGroupMember("queued", Agent(name="queued", model=create_mock_language_model(), instructions=queued)),
+        ]
+        group = asyncio.create_task(run_agent_group(members, prompt="go", fail_fast=True, max_concurrency=1))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            group.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await group
+            self.assertTrue(cleaned_up.is_set())
+            self.assertFalse(queued_started.is_set())
+        finally:
+            release.set()
+
     async def test_replay_evaluation_and_report(self) -> None:
         state = AgentRunState(
             run_id="run",

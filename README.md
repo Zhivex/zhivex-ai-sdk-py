@@ -1,5 +1,10 @@
 # Zhivex AI SDK for Python
 
+Version 0.30.0 is in preparation. It adds GPT-6.3 Astra, GPT-6.2, Gemini 4,
+Qwen4-Max and Claude Haiku 5.5, and fixes streaming fallback, tool execution
+and session recovery. See the [0.30.0 release notes](docs/releases/0.30.0.md)
+for compatibility details and publication status.
+
 Version 0.29.0 adds **Experimental**, application-owned
 OpenAI Responses GA computer execution and independent task verification in
 `zhivex_ai.experimental`. It preserves the Stable root API and existing preview
@@ -149,6 +154,12 @@ The agent runtime, foundation and gateway accept `total_timeout_ms` for one mono
 Postgres agent stores now own a bounded lazy pool, or borrow an injected `pool=`. Initialize them during startup and close owned stores during shutdown with `await store.close()` or an async context manager. Use `await SQLiteAgentRunStore.open(path)` when constructing a run store on the event loop; the existing synchronous constructor remains compatible.
 
 The internal module boundaries and validation commands are documented in [SDK architecture](./docs/ARCHITECTURE.md).
+
+## December model refresh
+
+Use `create_openai()("gpt-6.3-astra")` for GPT-6.3 Astra on OpenAI Responses. The [Python example](./examples/text/openai_text.py) uses low reasoning effort. Astra 6.3 accepts audio input and supports uploaded video with the native `video_read` tool. Existing 6.2 IDs keep their original routes. See [Astra 6.3 examples and compatibility](./docs/MODEL_REFRESH_2026_12_08.md#gpt-63-astra).
+
+The catalog adds Gemini 4, GPT-6.2 and Qwen4-Max across 14 provider and model combinations. Choose the route for the operation you need. Gemini Live uses a realtime model, OpenAI tools use Responses, and Qwen native JSON schemas use Chat Completions. Catalog entries now expose optional token limits and cache-write pricing. See the [host and operation table, examples and limits](./docs/MODEL_REFRESH_2026_12_08.md).
 
 ## September model refresh
 
@@ -1587,7 +1598,7 @@ The canonical matrix now lives in runtime metadata:
 - `provider.portable_support`
 - `provider.native_support`
 - `provider.tier`
-- `default_model_catalog` is a source-backed Beta snapshot with per-entry review dates (latest refresh: 2026-09-16). It tracks OpenAI/Azure GPT-5.6, GPT Image and Realtime as distinct API IDs; Claude 5 and 4.x versions separately; Gemini/Vertex 3.7 Flash, GA Gemini Omni 1.1 Flash, Transcribe, media, and lifecycle replacements; Qwen3.8 Max/Flash plus distinct snapshots and embedding versions; Kimi K3/K2.x; DeepSeek V4; Meta Muse; and hosted routes. Every entry carries reviewed capabilities, lifecycle, sources, and a verification date. Only true provider aliases resolve to a canonical ID—older versions and previews are never silently remapped. When explicitly passed to `GatewayConfig.model_catalog`, the metadata drives fallback ranking and route evidence; it remains guidance rather than live certification.
+- `default_model_catalog` is a source-backed Beta snapshot with per-entry review dates (latest refresh: 2026-12-12). It tracks OpenAI/Azure GPT-5.6, GPT Image and Realtime as distinct API IDs; Claude 5 and 4.x versions separately; Gemini/Vertex 3.7 Flash, GA Gemini Omni 1.1 Flash, Transcribe, media, and lifecycle replacements; Qwen3.8 Max/Flash plus distinct snapshots and embedding versions; Kimi K3/K2.x; DeepSeek V4; Meta Muse; and hosted routes. Every entry carries reviewed capabilities, lifecycle, sources, and a verification date. Only true provider aliases resolve to a canonical ID—older versions and previews are never silently remapped. When explicitly passed to `GatewayConfig.model_catalog`, the metadata drives fallback ranking and route evidence; it remains guidance rather than live certification.
 - Catalog recommendations affect ranking, not capability authorization. Retired or non-language entries fail closed in text routing. Source-backed `ModelPricing` is available from `zhivex_ai.catalog`; it preserves per-million input/output rates and effective dates, while regional/tiered prices remain application-owned overrides.
 
 To regenerate the markdown tables used above:

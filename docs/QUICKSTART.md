@@ -224,8 +224,8 @@ From a maintainer checkout, build a candidate and run the isolated consumer:
 
 ```bash
 make build
-.venv/bin/python scripts/verify_adoption.py dist/zhivex_ai_sdk-0.29.0-py3-none-any.whl --output /tmp/adoption-sqlite.json
-.venv/bin/python scripts/verify_adoption.py dist/zhivex_ai_sdk-0.29.0-py3-none-any.whl --backend postgres --output /tmp/adoption-postgres.json
+.venv/bin/python scripts/verify_adoption.py dist/zhivex_ai_sdk-0.30.0-py3-none-any.whl --output /tmp/adoption-sqlite.json
+.venv/bin/python scripts/verify_adoption.py dist/zhivex_ai_sdk-0.30.0-py3-none-any.whl --backend postgres --output /tmp/adoption-postgres.json
 ```
 
 The Postgres command requires `DATABASE_URL`. Add `--live` only with the explicit

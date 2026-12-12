@@ -45,11 +45,13 @@ from zhivex_ai import (  # noqa: E402
     UnsupportedFeatureError,
     ValidationError,
     cancel_agent_run,
+    create_agent_session,
     create_gemini,
     create_openai,
     create_in_memory_agent_memory_store,
     create_in_memory_agent_run_store,
     create_text_message,
+    load_agent_session,
     resume_agent_run,
     stream_live_agent,
 )
@@ -669,6 +671,20 @@ class FakeLiveModel:
 
 
 class LiveAgentTests(IsolatedAsyncioTestCase):
+    async def test_live_session_by_id_preserves_stored_state(self) -> None:
+        memory = create_in_memory_agent_memory_store()
+        model = FakeLiveModel(FakeLiveSession([
+            RealtimeTextDeltaEvent(text_delta="ok"),
+            RealtimeResponseCompletedEvent(reason="done"),
+        ]))
+        agent = Agent(name="live", model=model, memory=memory)
+        session = create_agent_session(state={"ticket": 123})
+        await stream_live_agent(agent=agent, session=session).collect()
+        reopened = create_agent_session(id=session.id)
+        await stream_live_agent(agent=agent, session=reopened).collect()
+        self.assertEqual(reopened.state, {"ticket": 123})
+        self.assertEqual((await load_agent_session(agent, session.id)).state, {"ticket": 123})
+
     async def test_live_prompted_output_validates_before_durable_completion(self) -> None:
         class Answer(BaseModel):
             count: int

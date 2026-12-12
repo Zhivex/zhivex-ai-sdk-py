@@ -99,6 +99,35 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 ],
             )
 
+    async def test_parallel_branches_isolate_nested_session_state(self) -> None:
+        writer_done = asyncio.Event()
+        observed = []
+
+        async def write(context):
+            context.session.state["case"]["notes"].append("branch only")
+            writer_done.set()
+            return "Write"
+
+        async def read(context):
+            await writer_done.wait()
+            observed.extend(context.session.state["case"]["notes"])
+            return "Read"
+
+        writer = agent_with_text("writer", "written")
+        writer.instructions = write
+        reader = agent_with_text("reader", "read")
+        reader.instructions = read
+        workflow = ParallelAgent(name="review", steps=[
+            WorkflowStep("write", writer, output_key="written"),
+            WorkflowStep("read", reader),
+        ])
+        session = create_agent_session(state={"case": {"notes": ["initial"]}})
+        result = await asyncio.wait_for(workflow.run(session=session, prompt="review"), timeout=2)
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(observed, ["initial"])
+        self.assertEqual(session.state, {"case": {"notes": ["initial"]}, "written": "written"})
+
     async def test_suspended_step_stops_sequential_workflow_without_writing_output(self) -> None:
         continued = False
 

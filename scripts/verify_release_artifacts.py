@@ -150,6 +150,12 @@ def _smoke_code(expected_version: str) -> str:
         from importlib import metadata, resources
 
         import zhivex_ai
+        astra = zhivex_ai.create_openai(api_key="artifact-test")("gpt-6.3-astra")
+        assert astra.capabilities.audio_input and astra.capabilities.tools
+        assert zhivex_ai.create_gemini(api_key="artifact-test")("gemini-4-neon").capabilities.parallel_tool_calls
+        assert zhivex_ai.create_qwen(api_key="artifact-test")("qwen4-max").capabilities.files
+        from zhivex_ai.catalog import default_model_catalog
+        assert default_model_catalog.find("openai", astra.model_id).max_output_tokens == 128_000
         omni = zhivex_ai.create_qwen(api_key="artifact-test").native.language_model("qwen3.8-omni-flash")
         assert omni.capabilities.files and omni.capabilities.audio_input
         assert not omni.capabilities.audio_output and not omni.capabilities.structured_output
