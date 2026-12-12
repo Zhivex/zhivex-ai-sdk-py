@@ -3,16 +3,25 @@ from __future__ import annotations
 import asyncio
 import math
 import time
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
+from ._streaming import Broadcast, OwnedStream
 from .catalog import ModelAvailability, ModelCatalog, ModelCatalogEntry, RecommendedUse
 from .errors import ProviderHTTPError, ZhivexAIError, redact_provider_error_body
 from .generate_object import generate_object, stream_object
 from .generate_text import generate_text, stream_text
 from .providers.base import resolve_provider_adapter
-from .runtime import execution_scope, retry_delay_ms, retry_sleep
-from .types import FinishReason, ModelMessage, TokenUsage
+from .runtime import current_execution_budget, execution_scope, retry_delay_ms, retry_sleep
+from .types import (
+    FinishReason,
+    ModelMessage,
+    StreamErrorEvent,
+    StreamObjectPartialEvent,
+    StreamTextDeltaEvent,
+    TokenUsage,
+)
 
 GatewayProviderId = Literal[
     "openai",
@@ -31,6 +40,7 @@ GatewayProviderId = Literal[
 ]
 GatewayRoutingMode = Literal["speed", "balanced", "quality"]
 GatewayTaskIntent = Literal["chat", "reasoning", "tool-heavy"]
+_OBSERVER_SHUTDOWN_SECONDS = 0.1
 _GatewayAttemptReason = Literal[
     "missing_adapter",
     "model_unavailable",
@@ -53,6 +63,7 @@ _GatewayAttemptErrorType = Literal[
     "transport_error",
     "gateway_error",
     "provider_error",
+    "cancelled",
 ]
 
 
@@ -632,12 +643,16 @@ def _attempt_payload(
 
 
 async def _emit_attempt(
-    observer: Any, attempt: GatewayAttempt, retry: int, target_rank: int
+    observer: Any, attempt: GatewayAttempt, retry: int, target_rank: int, *, interrupted: bool = False,
 ) -> None:
     if observer is None:
         return
     try:
-        await _maybe_await(observer(_attempt_payload(attempt, retry, target_rank)))
+        budget = current_execution_budget()
+        remaining = None if budget is None else max(0.0, budget.deadline - time.monotonic())
+        # Allow async telemetry to flush during cleanup without hanging stream shutdown.
+        async with asyncio.timeout(_OBSERVER_SHUTDOWN_SECONDS if interrupted else remaining):
+            await _maybe_await(observer(_attempt_payload(attempt, retry, target_rank)))
     except Exception:
         # Gateway observers are non-authoritative telemetry sinks. An observer
         # failure must never turn a provider success into a failed attempt or
@@ -682,6 +697,95 @@ def _safe_attempt_error_message(
     return f'Gateway provider error ({type(error).__name__}) for "{target.provider}/{target.model_id}".'
 
 
+_ResponseT = TypeVar("_ResponseT", bound=GatewayResponse)
+
+
+class _GatewayStreamResult(OwnedStream[_ResponseT]):
+    def __init__(
+        self,
+        route: Callable[[_GatewayStreamResult], Awaitable[_ResponseT]],
+    ) -> None:
+        self._broadcast = Broadcast()
+        self.committed = False
+        self._refusal_events: list[Any] = []
+        self._runner = asyncio.create_task(self._produce(route))
+        # Event-only consumers receive the failure through the stream.
+        self._runner.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+
+    async def _produce(
+        self, route: Callable[[_GatewayStreamResult], Awaitable[_ResponseT]],
+    ) -> _ResponseT:
+        try:
+            response = await route(self)
+            if not self.committed and _is_refusal_result(response):
+                for event in self._refusal_events:
+                    await self._broadcast.publish(event)
+            return response
+        except Exception as error:
+            await self._broadcast.publish(StreamErrorEvent(error=error))
+            raise
+        finally:
+            await self._broadcast.close()
+
+    async def consume(
+        self,
+        upstream: Any,
+        *,
+        first_event_timeout: asyncio.Timeout,
+        fallback_on_refusal: bool,
+    ) -> Any:
+        # This task owns all attempts. Expose only the selected provider's replay.
+        held_refusal: list[Any] = []
+        try:
+            async for event in upstream.event_stream():
+                if isinstance(event, StreamErrorEvent):
+                    raise event.error or GatewayError("Provider stream returned an error.", False)
+                if first_event_timeout.when() is not None:
+                    first_event_timeout.reschedule(None)
+                if not self.committed and fallback_on_refusal and (
+                    held_refusal or _is_refusal_result(event)
+                ):
+                    held_refusal.append(event)
+                    continue
+                self.committed = True
+                await self._broadcast.publish(event)
+            final = await upstream.collect()
+            if held_refusal:
+                self._refusal_events = held_refusal
+            return final
+        finally:
+            await upstream.aclose()
+
+    def event_stream(self) -> AsyncIterable[Any]:
+        return self._broadcast.stream()
+
+    async def text_stream(self) -> AsyncIterable[str]:
+        async for event in self.event_stream():
+            if isinstance(event, StreamTextDeltaEvent):
+                yield event.text_delta
+            elif isinstance(event, StreamErrorEvent) and event.error is not None:
+                raise event.error
+
+    async def collect(self) -> _ResponseT:
+        try:
+            return await self._runner
+        finally:
+            if self._runner.cancelled():
+                await self._broadcast.close()
+
+
+class _GatewayStreamObjectResult(_GatewayStreamResult[GatewayObjectResponse]):
+    async def partial_object_stream(self) -> AsyncIterable[Any]:
+        async for event in self.event_stream():
+            if isinstance(event, StreamObjectPartialEvent):
+                yield event.partial_object
+            elif isinstance(event, StreamErrorEvent) and event.error is not None:
+                raise event.error
+
+
+_StreamT = TypeVar("_StreamT", bound=_GatewayStreamResult[Any])
+
+
 def create_gateway(config: GatewayConfig):
     class Gateway:
         async def _run_generate(
@@ -698,6 +802,7 @@ def create_gateway(config: GatewayConfig):
             routing_mode: GatewayRoutingMode,
             task_intent: GatewayTaskIntent,
             run: Any,
+            stream: _GatewayStreamResult | None = None,
         ) -> tuple[
             Any,
             GatewayProviderId,
@@ -830,29 +935,19 @@ def create_gateway(config: GatewayConfig):
                         if budget is not None:
                             budget.remaining_seconds()
                         attempt_started_ns = time.monotonic_ns()
+                        previous_attempt_count = len(attempts)
                         try:
-
-                            async def invoke() -> Any:
-                                return await _maybe_await(
-                                    run(
-                                        adapter,
-                                        target,
-                                        messages,
-                                        system_prompt,
-                                        temperature,
-                                        max_tokens,
-                                    )
+                            timeout_ms = config.attempt_timeouts_ms.get(target.provider, config.attempt_timeout_ms)
+                            async with asyncio.timeout(timeout_ms / 1000) as attempt_timeout:
+                                result = await _maybe_await(
+                                    run(adapter, target, messages, system_prompt, temperature, max_tokens)
                                 )
-
-                            result = await asyncio.wait_for(
-                                invoke(),
-                                timeout=(
-                                    config.attempt_timeouts_ms.get(
-                                        target.provider, config.attempt_timeout_ms
+                                if stream is not None:
+                                    result = await stream.consume(
+                                        result,
+                                        first_event_timeout=attempt_timeout,
+                                        fallback_on_refusal=config.fallback_on_refusal,
                                     )
-                                    / 1000
-                                ),
-                            )
                             if budget is not None:
                                 budget.remaining_seconds()
                             latency_ms = _attempt_latency_ms(attempt_started_ns)
@@ -872,7 +967,7 @@ def create_gateway(config: GatewayConfig):
                                 await _emit_attempt(
                                     config.on_attempt, attempts[-1], retry, target_index
                                 )
-                                if config.fallback_on_refusal:
+                                if config.fallback_on_refusal and not (stream and stream.committed):
                                     refusal_result = (
                                         result,
                                         target.provider,
@@ -909,13 +1004,23 @@ def create_gateway(config: GatewayConfig):
                                 route_decision,
                                 started_at,
                             )
+                        except asyncio.CancelledError:
+                            if stream is not None and len(attempts) == previous_attempt_count:
+                                expired = budget is not None and time.monotonic() >= budget.deadline
+                                interrupted = GatewayAttempt(
+                                    provider=target.provider,
+                                    model_id=target.model_id,
+                                    ok=False,
+                                    latency_ms=_attempt_latency_ms(attempt_started_ns),
+                                    error_type="timeout" if expired else "cancelled",
+                                    error_message="Request deadline exhausted." if expired else "Stream cancelled.",
+                                )
+                                attempts.append(interrupted)
+                                await _emit_attempt(
+                                    config.on_attempt, interrupted, retry, target_index, interrupted=True,
+                                )
+                            raise
                         except Exception as error:
-                            # Python 3.11 wait_for can surface a child scope
-                            # TimeoutError when the request deadline cancels it.
-                            # An exhausted request must never become a target
-                            # failure eligible for retries or fallback.
-                            if budget is not None:
-                                budget.remaining_seconds()
                             normalized = _normalize_error(error)
                             latency_ms = _attempt_latency_ms(attempt_started_ns)
                             timeout_ms = config.attempt_timeouts_ms.get(
@@ -930,15 +1035,18 @@ def create_gateway(config: GatewayConfig):
                                     model_id=target.model_id,
                                     ok=False,
                                     latency_ms=latency_ms,
-                                    error_message=str(normalized),
-                                    retryable=normalized.retryable,
+                                    error_message=error_message,
+                                    retryable=normalized.retryable and not (stream is not None and stream.committed),
                                     error_type=_attempt_error_type(error),
                                 )
                             )
-                            attempts[-1].error_message = error_message
                             await _emit_attempt(
                                 config.on_attempt, attempts[-1], retry, target_index
                             )
+                            if budget is not None:
+                                budget.remaining_seconds()
+                            if stream is not None and stream.committed:
+                                raise
                             if retry < max(0, config.max_retries) and normalized.retryable:
                                 await retry_sleep(retry_delay_ms(
                                     error, attempt=retry, retry_backoff_ms=config.retry_backoff_ms,
@@ -1052,69 +1160,22 @@ def create_gateway(config: GatewayConfig):
             max_cost_per_1k_tokens: float | None = None,
             routing_mode: GatewayRoutingMode = "balanced",
             task_intent: GatewayTaskIntent = "chat",
-        ):
-            async def start():
-                return await self._run_generate(
-                    messages=messages,
-                    primary=primary,
-                    fallbacks=fallbacks,
-                    system_prompt=system_prompt,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    required_capabilities=required_capabilities,
-                    max_cost_per_1k_tokens=max_cost_per_1k_tokens,
-                    routing_mode=routing_mode,
-                    task_intent=task_intent,
-                    run=lambda adapter, target, messages, system_prompt, temperature, max_tokens: (
-                        stream_text(
-                            model=resolve_provider_adapter(adapter).language_model(
-                                target.model_id
-                            ),
-                            messages=gateway_messages_to_model_messages(
-                                messages, system_prompt
-                            ),
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                        )
-                    ),
-                )
-
-            selected = asyncio.create_task(start())
-
-            class GatewayStreamTextResult:
-                async def event_stream(self):
-                    result, *_ = await selected
-                    async for event in result.event_stream():
-                        yield event
-
-                async def text_stream(self):
-                    result, *_ = await selected
-                    async for chunk in result.text_stream():
-                        yield chunk
-
-                async def collect(self):
-                    (
-                        result,
-                        provider_used,
-                        model_used,
-                        attempts,
-                        route_decision,
-                        started_at,
-                    ) = await selected
-                    final = await result.collect()
-                    return self_outer._build_response(
-                        result=final,
-                        provider_used=provider_used,
-                        model_used=model_used,
-                        attempts=attempts,
-                        route_decision=route_decision,
-                        started_at=started_at,
-                        messages=messages,
-                        system_prompt=system_prompt,
-                    )
-
-            self_outer = self
-            return GatewayStreamTextResult()
+        ) -> _GatewayStreamResult[GatewayResponse]:
+            return self._start_stream(
+                stream_class=_GatewayStreamResult,
+                open_operation=stream_text,
+                build_response=self._build_response,
+                messages=messages,
+                primary=primary,
+                fallbacks=fallbacks,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                required_capabilities=required_capabilities,
+                max_cost_per_1k_tokens=max_cost_per_1k_tokens,
+                routing_mode=routing_mode,
+                task_intent=task_intent,
+            )
 
         async def generate_object(
             self,
@@ -1169,7 +1230,7 @@ def create_gateway(config: GatewayConfig):
                     )
                 ),
             )
-            text_response = self._build_response(
+            return self._build_object_response(
                 result=result,
                 provider_used=provider_used,
                 model_used=model_used,
@@ -1179,6 +1240,9 @@ def create_gateway(config: GatewayConfig):
                 messages=messages,
                 system_prompt=system_prompt,
             )
+
+        def _build_object_response(self, *, result: Any, **metadata: Any) -> GatewayObjectResponse:
+            text_response = self._build_response(result=result, **metadata)
             return GatewayObjectResponse(
                 text=text_response.text,
                 provider_used=text_response.provider_used,
@@ -1211,89 +1275,65 @@ def create_gateway(config: GatewayConfig):
             max_cost_per_1k_tokens: float | None = None,
             routing_mode: GatewayRoutingMode = "balanced",
             task_intent: GatewayTaskIntent = "chat",
-        ):
-            async def start():
-                return await self._run_generate(
-                    messages=messages,
-                    primary=primary,
-                    fallbacks=fallbacks,
-                    system_prompt=system_prompt,
+        ) -> _GatewayStreamObjectResult:
+            return self._start_stream(
+                stream_class=_GatewayStreamObjectResult,
+                open_operation=stream_object,
+                build_response=self._build_object_response,
+                messages=messages,
+                primary=primary,
+                fallbacks=fallbacks,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                required_capabilities=required_capabilities,
+                max_cost_per_1k_tokens=max_cost_per_1k_tokens,
+                routing_mode=routing_mode,
+                task_intent=task_intent,
+                operation_options=dict(
+                    schema=schema, mode=mode, schema_name=schema_name, schema_description=schema_description,
+                ),
+            )
+
+        def _start_stream(
+            self,
+            *,
+            stream_class: type[_StreamT],
+            open_operation: Callable[..., Any],
+            build_response: Callable[..., GatewayResponse],
+            messages: list[GatewayMessage],
+            system_prompt: str | None,
+            operation_options: dict[str, Any] | None = None,
+            **routing: Any,
+        ) -> _StreamT:
+            def open_stream(adapter, target, messages, system_prompt, temperature, max_tokens):
+                return open_operation(
+                    model=resolve_provider_adapter(adapter).language_model(target.model_id),
+                    messages=gateway_messages_to_model_messages(messages, system_prompt),
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    required_capabilities=required_capabilities,
-                    max_cost_per_1k_tokens=max_cost_per_1k_tokens,
-                    routing_mode=routing_mode,
-                    task_intent=task_intent,
-                    run=lambda adapter, target, messages, system_prompt, temperature, max_tokens: (
-                        stream_object(
-                            model=resolve_provider_adapter(adapter).language_model(
-                                target.model_id
-                            ),
-                            messages=gateway_messages_to_model_messages(
-                                messages, system_prompt
-                            ),
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            schema=schema,
-                            mode=mode,
-                            schema_name=schema_name,
-                            schema_description=schema_description,
-                        )
-                    ),
+                    **(operation_options or {}),
                 )
 
-            selected = asyncio.create_task(start())
+            async def route(stream: _GatewayStreamResult) -> GatewayResponse:
+                final, provider, model_id, attempts, decision, started_at = await self._run_generate(
+                    messages=messages,
+                    system_prompt=system_prompt,
+                    run=open_stream,
+                    stream=stream,
+                    **routing,
+                )
+                return build_response(
+                    result=final,
+                    provider_used=provider,
+                    model_used=model_id,
+                    attempts=attempts,
+                    route_decision=decision,
+                    started_at=started_at,
+                    messages=messages,
+                    system_prompt=system_prompt,
+                )
 
-            class GatewayStreamObjectResult:
-                async def event_stream(self):
-                    result, *_ = await selected
-                    async for event in result.event_stream():
-                        yield event
-
-                async def text_stream(self):
-                    result, *_ = await selected
-                    async for chunk in result.text_stream():
-                        yield chunk
-
-                async def partial_object_stream(self):
-                    result, *_ = await selected
-                    async for item in result.partial_object_stream():
-                        yield item
-
-                async def collect(self):
-                    (
-                        result,
-                        provider_used,
-                        model_used,
-                        attempts,
-                        route_decision,
-                        started_at,
-                    ) = await selected
-                    final = await result.collect()
-                    text_response = self_outer._build_response(
-                        result=final,
-                        provider_used=provider_used,
-                        model_used=model_used,
-                        attempts=attempts,
-                        route_decision=route_decision,
-                        started_at=started_at,
-                        messages=messages,
-                        system_prompt=system_prompt,
-                    )
-                    return GatewayObjectResponse(
-                        text=text_response.text,
-                        provider_used=text_response.provider_used,
-                        model_used=text_response.model_used,
-                        latency_ms=text_response.latency_ms,
-                        attempts=text_response.attempts,
-                        usage=text_response.usage,
-                        usage_estimated=text_response.usage_estimated,
-                        route_decision=text_response.route_decision,
-                        object=final.object,
-                        object_mode=final.object_mode,
-                    )
-
-            self_outer = self
-            return GatewayStreamObjectResult()
+            return stream_class(route)
 
     return Gateway()

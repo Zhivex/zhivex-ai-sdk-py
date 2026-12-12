@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from string import Formatter
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -441,7 +442,7 @@ class ParallelAgent(_BaseWorkflow):
                 id=resolved_session.id,
                 messages=list(resolved_session.messages),
                 summary=resolved_session.summary,
-                state=dict(base_state),
+                state=deepcopy(base_state),
                 metadata=dict(resolved_session.metadata),
             )
             result = await self._run_step(step, session=isolated_session, fallback_prompt=prompt, parent_run_id=run_id)

@@ -15,6 +15,7 @@ from uuid import uuid4
 from ._agent_budget import enter_budget_scope, exit_budget_scope
 from ._agent_guardrail_messages import _GuardrailMessages
 from ._agent_memory import InMemoryAgentMemory as InMemoryAgentMemory, InMemoryAgentCheckpointStore as InMemoryAgentCheckpointStore
+from ._agent_memory import _restore_session_memory
 from .runtime import ExecutionBudget, budgeted, execution_scope
 from ._agent_run_state import (
     _detect_handoff as _detect_handoff,
@@ -439,19 +440,10 @@ def create_in_memory_checkpoint_store() -> InMemoryAgentCheckpointStore:
 
 
 async def load_agent_session(agent: Agent, session_id: str, *, metadata: dict[str, Any] | None = None) -> AgentSession:
-    messages: list[ModelMessage] = []
-    summary: str | None = None
-    workflow_state: dict[str, JsonValue] = {}
-    merged_metadata = dict(metadata or {})
+    session = AgentSession(id=session_id, metadata=dict(metadata or {}))
     if agent.memory is not None:
-        state = await agent.memory.load(session_id)
-        messages = list(state.messages)
-        summary = state.summary
-        raw_workflow_state = state.metadata.get("state") or state.metadata.get("workflow_state")
-        if isinstance(raw_workflow_state, dict):
-            workflow_state = dict(raw_workflow_state)
-        merged_metadata = {**state.metadata, **merged_metadata}
-    return AgentSession(id=session_id, messages=messages, summary=summary, state=workflow_state, metadata=merged_metadata)
+        await _restore_session_memory(session, agent.memory)
+    return session
 
 
 @dataclass(slots=True)
@@ -775,10 +767,7 @@ class AgentRuntime:
     ) -> AgentRunResult[Any]:
         resolved_session = session or create_agent_session()
         if agent.memory is not None and not resolved_session.messages and resolved_session.summary is None:
-            state = await agent.memory.load(resolved_session.id)
-            resolved_session.messages = list(state.messages)
-            resolved_session.summary = state.summary
-            resolved_session.metadata = {**state.metadata, **resolved_session.metadata}
+            await _restore_session_memory(resolved_session, agent.memory)
 
         run_id = _new_id("run")
         started_at_ms = _now_ms()
@@ -2331,21 +2320,22 @@ async def run_agent_group(
     pending: set[asyncio.Task[AgentGroupMemberResult]] = set(tasks)
     outputs: list[AgentGroupMemberResult | None] = [None] * len(members)
     failed_member: str | None = None
-    while pending and failed_member is None:
-        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-        for task in done:
-            index = indexed_tasks[task]
-            result = await task
-            outputs[index] = result
-            if result.error is not None and failed_member is None:
-                failed_member = result.name
-
-    if failed_member is not None and pending:
-        cancelled_tasks = list(pending)
-        for task in cancelled_tasks:
+    try:
+        while pending and failed_member is None:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                index = indexed_tasks[task]
+                result = await task
+                outputs[index] = result
+                if result.error is not None and failed_member is None:
+                    failed_member = result.name
+    finally:
+        for task in pending:
             task.cancel()
-        await asyncio.gather(*cancelled_tasks, return_exceptions=True)
-        for task in cancelled_tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    if failed_member is not None:
+        for task in pending:
             index = indexed_tasks[task]
             outputs[index] = AgentGroupMemberResult(
                 name=members[index].name,

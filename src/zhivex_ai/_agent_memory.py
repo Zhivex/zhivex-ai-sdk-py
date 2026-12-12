@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from ._agent_context import _message_text
-from ._agent_contracts import AgentCheckpoint, AgentMemoryState, SummaryConfig
+from ._agent_contracts import AgentCheckpoint, AgentMemory, AgentMemoryState, AgentSession, SummaryConfig
 
 if TYPE_CHECKING:
     from .agent import Agent
+
+
+async def _restore_session_memory(session: AgentSession, memory: AgentMemory) -> None:
+    saved = await memory.load(session.id)
+    session.messages = list(saved.messages)
+    session.summary = saved.summary
+    stored_state = saved.metadata.get("state")
+    if not isinstance(stored_state, dict):
+        stored_state = saved.metadata.get("workflow_state")
+    if isinstance(stored_state, dict):
+        session.state = {**deepcopy(stored_state), **session.state}
+    session.metadata = {**saved.metadata, **session.metadata}
 
 
 class InMemoryAgentMemory:

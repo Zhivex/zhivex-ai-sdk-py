@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
+import pytest
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +33,7 @@ from zhivex_ai.types import (
     GenerateResult,
     ModelCapabilities,
     ModelGenerateInput,
+    StreamErrorEvent,
     StreamFinishEvent,
     StreamTextDeltaEvent,
     TokenUsage,
@@ -1361,3 +1363,227 @@ class GatewayTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.object.status, "ok")
         self.assertEqual(result.provider_used, "openai")
+
+
+
+class ScriptedStreamModel(WorkingModel):
+    def __init__(self, *script):
+        self.script = script
+        self.calls = 0
+        self.started = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    async def stream(self, input):
+        self.calls += 1
+
+        async def events():
+            self.started.set()
+            try:
+                for item in self.script:
+                    if isinstance(item, asyncio.Event):
+                        await item.wait()
+                    elif isinstance(item, Exception):
+                        raise item
+                    else:
+                        yield item
+            finally:
+                self.closed.set()
+
+        return events()
+
+
+def routed_test_stream(kind, primary_model, fallback_model, attempts, **config):
+    config.setdefault("on_attempt", attempts.append)
+    gateway = create_gateway(GatewayConfig(
+        adapters={
+            "openai": ProviderAdapter(name="openai", language_model_factory=lambda _: primary_model),
+            "anthropic": ProviderAdapter(name="anthropic", language_model_factory=lambda _: fallback_model),
+        },
+        **config,
+    ))
+    route = dict(
+        messages=[GatewayMessage(role="user", content="hello")],
+        primary=GatewayModelTarget(provider="openai", model_id="primary"),
+        fallbacks=[GatewayModelTarget(provider="anthropic", model_id="fallback")],
+    )
+    if kind == "object":
+        return gateway.stream_object(schema=Payload, **route)
+    return gateway.stream_text(**route)
+
+
+@pytest.mark.parametrize("kind", ["text", "object"])
+@pytest.mark.parametrize("failure", ["exception", "error_event", "timeout"])
+async def test_gateway_stream_fails_over_before_output_and_replays_winning_stream(kind, failure):
+    error = ProviderHTTPError("Unavailable", 503)
+    startup = {"exception": error, "error_event": StreamErrorEvent(error=error), "timeout": asyncio.Event()}
+    primary = ScriptedStreamModel(startup[failure])
+    release = asyncio.Event()
+    first = StreamTextDeltaEvent(text_delta='{"status":"ok"}')
+    fallback = ScriptedStreamModel(first, release, StreamFinishEvent(finish_reason="stop"))
+    attempts = []
+    stream = routed_test_stream(kind, primary, fallback, attempts, max_retries=0, attempt_timeouts_ms={"openai": 20})
+    first_reader = stream.event_stream()
+    assert await asyncio.wait_for(anext(first_reader), 1) == first
+    assert primary.closed.is_set()
+    assert [attempt["ok"] for attempt in attempts] == [False]
+    assert attempts[0]["errorType"] == ("timeout" if failure == "timeout" else "provider_http_error")
+    assert await anext(stream.text_stream()) == first.text_delta
+    release.set()
+    result = await stream.collect()
+    assert result.text == first.text_delta
+    assert result.provider_used == "anthropic"
+    assert result.finish_reason == "stop"
+    assert result.attempts[1].ok
+    assert [attempt["ok"] for attempt in attempts] == [False, True]
+    assert [event async for event in stream.event_stream()] == [first, *[event async for event in first_reader]]
+    assert [chunk async for chunk in stream.text_stream()] == [first.text_delta]
+    if kind == "object":
+        assert result.object.status == "ok"
+        assert [partial async for partial in stream.partial_object_stream()] == [{"status": "ok"}]
+    assert fallback.calls == 1
+    assert fallback.closed.is_set()
+
+
+@pytest.mark.parametrize("kind", ["text", "object"])
+async def test_gateway_stream_failure_after_output_keeps_original_error_and_provider(kind):
+    error = ProviderHTTPError("Unavailable", 503)
+    release = asyncio.Event()
+    first = StreamTextDeltaEvent(text_delta='{"status":"partial"}')
+    primary = ScriptedStreamModel(first, release, error)
+    fallback = ScriptedStreamModel(StreamTextDeltaEvent(text_delta="unreachable"))
+    attempts = []
+    stream = routed_test_stream(kind, primary, fallback, attempts, max_retries=1)
+    async with stream:
+        reader = stream.text_stream()
+        assert await anext(reader) == first.text_delta
+        assert attempts == []
+        release.set()
+        with pytest.raises(ProviderHTTPError) as failure:
+            await stream.collect()
+        assert failure.value is error
+        with pytest.raises(ProviderHTTPError):
+            await anext(reader)
+        if kind == "object":
+            partials = stream.partial_object_stream()
+            assert await anext(partials) == {"status": "partial"}
+            with pytest.raises(ProviderHTTPError):
+                await anext(partials)
+        assert [item.type async for item in stream.event_stream()].count("error") == 1
+    assert primary.calls == 1 and fallback.calls == 0
+    assert len(attempts) == 1
+    assert (attempts[0]["ok"], attempts[0]["retryable"], attempts[0]["errorType"]) == (False, False, "provider_http_error")
+
+
+@pytest.mark.parametrize("kind", ["text", "object"])
+async def test_gateway_stream_all_targets_fail_for_filtered_subscribers(kind):
+    error = ProviderHTTPError("Unavailable", 503)
+    primary = ScriptedStreamModel(error)
+    fallback = ScriptedStreamModel(error)
+    attempts = []
+    stream = routed_test_stream(kind, primary, fallback, attempts, max_retries=1, retry_backoff_ms=0)
+    async with stream:
+        with pytest.raises(GatewayError):
+            await anext(stream.text_stream())
+        if kind == "object":
+            with pytest.raises(GatewayError):
+                await anext(stream.partial_object_stream())
+        with pytest.raises(GatewayError):
+            await stream.collect()
+    assert [a["attemptId"] for a in attempts] == ["0:0", "0:1", "1:0", "1:1"]
+    assert primary.closed.is_set() and fallback.closed.is_set()
+
+
+@pytest.mark.parametrize("kind", ["text", "object"])
+@pytest.mark.parametrize("after_output", [False, True])
+async def test_closing_gateway_stream_joins_active_provider_without_retry(kind, after_output):
+    prefix = [StreamTextDeltaEvent(text_delta='{"status":"pending"}')] if after_output else []
+    primary = ScriptedStreamModel(*prefix, asyncio.Event())
+    fallback = ScriptedStreamModel()
+    attempts = []
+    stream = routed_test_stream(kind, primary, fallback, attempts, max_retries=1)
+    await primary.started.wait()
+    if after_output:
+        assert await anext(stream.text_stream()) == prefix[0].text_delta
+    await asyncio.wait_for(stream.aclose(), 1)
+    with pytest.raises(asyncio.CancelledError):
+        await stream.collect()
+    assert primary.closed.is_set()
+    assert fallback.calls == 0
+    assert [(item["errorType"], item["ok"]) for item in attempts] == [("cancelled", False)]
+
+
+@pytest.mark.parametrize("kind", ["text", "object"])
+async def test_gateway_close_waits_for_async_attempt_observer(kind):
+    recorded = []
+
+    async def observe(attempt):
+        await asyncio.sleep(0)
+        recorded.append(attempt)
+
+    primary = ScriptedStreamModel(asyncio.Event())
+    fallback = ScriptedStreamModel()
+    stream = routed_test_stream(kind, primary, fallback, recorded, on_attempt=observe)
+    await primary.started.wait()
+    await asyncio.wait_for(stream.aclose(), 1)
+    assert [item["errorType"] for item in recorded] == ["cancelled"]
+    assert primary.closed.is_set() and fallback.calls == 0
+
+
+async def test_gateway_stream_can_fall_back_on_finish_only_refusal():
+    refusal = StreamFinishEvent(finish_reason="refusal")
+    primary = ScriptedStreamModel(refusal)
+    fallback = ScriptedStreamModel(StreamTextDeltaEvent(text_delta="ok"), StreamFinishEvent(finish_reason="stop"))
+    attempts = []
+    stream = routed_test_stream("text", primary, fallback, attempts, max_retries=0, fallback_on_refusal=True)
+    async with stream:
+        events = [event async for event in stream.event_stream()]
+        assert refusal not in events
+        assert (await stream.collect()).text == "ok"
+    assert [a["reason"] for a in attempts] == ["provider_refusal", None]
+
+
+
+async def test_gateway_stream_deadline_disposes_of_suspended_provider_and_observer():
+    recorded = []
+    observer_closed = asyncio.Event()
+
+    async def observe(attempt):
+        await asyncio.sleep(0)
+        recorded.append(attempt)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            observer_closed.set()
+
+    primary = ScriptedStreamModel(StreamTextDeltaEvent(text_delta="ready"), asyncio.Event())
+    fallback = ScriptedStreamModel()
+    stream = routed_test_stream(
+        "text", primary, fallback, recorded, total_timeout_ms=50, max_retries=1, on_attempt=observe,
+    )
+    assert await anext(stream.text_stream()) == "ready"
+    # An outer watchdog detects leaks. Distinguish it from the gateway timeout.
+    async def outcome():
+        with pytest.raises(TimeoutError):
+            await stream.collect()
+
+    await asyncio.wait_for(outcome(), 1)
+    assert [(item["ok"], item["errorType"]) for item in recorded] == [(False, "timeout")]
+    assert primary.closed.is_set() and observer_closed.is_set()
+    assert fallback.calls == 0
+
+
+async def test_gateway_attempt_timeout_ends_at_first_event():
+    release = asyncio.Event()
+    primary = ScriptedStreamModel(StreamTextDeltaEvent(text_delta="ready"), release, StreamFinishEvent(finish_reason="stop"))
+    fallback = ScriptedStreamModel()
+    attempts = []
+    stream = routed_test_stream("text", primary, fallback, attempts, attempt_timeout_ms=30)
+    reader = stream.text_stream()
+    assert await anext(reader) == "ready"
+    await asyncio.sleep(0.06)
+    assert attempts == []
+    release.set()
+    result = await asyncio.wait_for(stream.collect(), 1)
+    assert result.text == "ready"
+    assert [(a.provider, a.ok) for a in result.attempts] == [("openai", True)]
+    assert fallback.calls == 0

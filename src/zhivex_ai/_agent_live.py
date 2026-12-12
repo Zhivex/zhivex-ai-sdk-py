@@ -57,6 +57,7 @@ from ._agent_execution import (
 )
 from ._agent_execution import _resolve_tool_registry as _resolve_tool_registry
 from ._agent_execution import _should_refresh_summary as _should_refresh_summary
+from ._agent_memory import _restore_session_memory
 from ._agent_run_state import (
     _agent_run_result_from_state,
     _agent_run_state_from_result,
@@ -185,10 +186,7 @@ def stream_live_agent_impl(
             and not resolved_session.messages
             and resolved_session.summary is None
         ):
-            state = await live_agent.memory.load(resolved_session.id)
-            resolved_session.messages = list(state.messages)
-            resolved_session.summary = state.summary
-            resolved_session.metadata = {**state.metadata, **resolved_session.metadata}
+            await _restore_session_memory(resolved_session, live_agent.memory)
 
         run_id = _new_id("run")
         started_at_ms = _now_ms()

@@ -14,6 +14,7 @@ if str(SRC) not in sys.path:
 from zhivex_ai import (  # noqa: E402
     Agent,
     AgentCapabilities,
+    AgentMemoryState,
     AgentGuardrailEvent,
     AgentRegistry,
     AgentToolApprovalEvent,
@@ -404,6 +405,30 @@ class UninspectableToolCallable:
 
 
 class AgentRuntimeTests(IsolatedAsyncioTestCase):
+    async def test_session_by_id_restores_state_and_preserves_caller_overrides(self) -> None:
+        memory = create_in_memory_agent_memory_store()
+        agent = Agent(name="assistant", model=EchoAgentModel(), memory=memory)
+        session = create_agent_session(state={"ticket": 123, "phase": "open"})
+        await run_agent(agent=agent, session=session, prompt="first")
+
+        reopened = create_agent_session(id=session.id, state={"phase": "closed"})
+        await run_agent(agent=agent, session=reopened, prompt="second")
+        expected = {"ticket": 123, "phase": "closed"}
+        self.assertEqual(reopened.state, expected)
+        self.assertEqual((await load_agent_session(agent, session.id)).state, expected)
+
+    async def test_session_memory_reads_legacy_state_until_modern_state_exists(self) -> None:
+        memory = create_in_memory_agent_memory_store()
+        agent = Agent(name="assistant", model=EchoAgentModel(), memory=memory)
+        await memory.save("legacy", AgentMemoryState(metadata={"workflow_state": {"ticket": 123}}))
+        session = create_agent_session(id="legacy")
+        await run_agent(agent=agent, session=session, prompt="first")
+        self.assertEqual(session.state, {"ticket": 123})
+
+        session.state.clear()
+        await run_agent(agent=agent, session=session, prompt="second")
+        self.assertEqual((await load_agent_session(agent, session.id)).state, {})
+
     async def test_run_agent_persists_session_memory_and_summary(self) -> None:
         memory = create_in_memory_agent_memory_store(
             summary_config=SummaryConfig(max_messages=2, preserve_recent_messages=1, max_summary_chars=200)

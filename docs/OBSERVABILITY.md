@@ -75,6 +75,10 @@ Recommended span attributes:
 
 ## Gateway Attempts
 
+Streaming attempt latency covers the provider stream through completion or failure. Once the gateway publishes an event, it keeps that route for the rest of the stream. The consumer may receive chunks before the terminal attempt callback. Closing an active stream records `errorType="cancelled"`.
+
+After a stream cancellation or deadline, the gateway waits up to 100 ms for the asynchronous attempt observer during cleanup. Use a local queue for telemetry that needs a longer delivery window.
+
 `GatewayConfig(on_attempt=...)` emits exactly one terminal payload per executed retry or skipped target. Every payload has `phase="finished"`, `terminal=True`, a locally deterministic `attemptId="{targetRank}:{retry}"`, provider, model, success status, provider latency, retryability, retry number, target rank, typed `errorType`, sanitized error text, and a machine-readable `reason`. Combine `attemptId` with the application request ID; it is not globally unique by itself.
 
 Executed attempts report at least one millisecond and exclude observer execution time; targets skipped before provider invocation report zero. Success uses `ok=True`. Timeout, refusal, transport/provider errors, and policy skips use `ok=False`; refusals remain failed attempts even when the gateway returns the refusal response because fallback is disabled. Policy skips/refusals use `missing_adapter`, `model_unavailable`, `unsupported_api_surface`, `vision_unsupported`, `capability_mismatch`, `cost_unknown`, `cost_exceeds_budget`, or `provider_refusal`; ordinary executions and transport/provider failures use `reason=None`. Use `errorType` and `reason` for metrics and the redacted error text only for human diagnosis.
