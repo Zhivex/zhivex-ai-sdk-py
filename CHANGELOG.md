@@ -19,6 +19,30 @@ Related documents:
 
 ## Unreleased
 
+## 0.30.0 — Unreleased
+
+### Added
+
+- Added Claude Haiku 5.5 to the catalog with tiered pricing and a Bedrock ID. The Anthropic adapter validates adaptive thinking, effort and computer tools.
+- Added direct OpenAI `gpt-6.3-astra` support for Responses and explicit Chat Completions. Responses accepts audio and uploaded video references. Native requests validate persistent reasoning, Pro mode and service tiers. GPT-6.2 routes remain available.
+- Added 14 catalog routes for Gemini 4, GPT-6.2 and Qwen4-Max, with per-operation adapters and offline tests. Entries include provider-specific lifecycle, pricing and token limits where documented. See the [model refresh](docs/MODEL_REFRESH_2026_12_08.md).
+- Application-owned catalogs can record optional combined context, input and output token ceilings and cache-write rates per million tokens.
+
+### Changed
+
+- Refreshed the dependency lock after the release audit. The MCP extra accepts 1.30 or later on the 1.x line and 2.2 or later on the 2.x line. The OpenTelemetry extra requires API 1.45.2 or later. Development environments require setuptools 84.1 or later.
+
+### Fixed
+
+- Gateway text and object streams can retry or fall back when a provider fails before its first event. After output begins, a failure stays with the selected provider. Attempt observers receive the outcome when the stream finishes.
+- GPT-6.2, GPT-6.3 Astra and Qwen4 Responses streams process terminal output once. Incomplete function calls are rejected before dispatch in these routes and in shared Chat Completions adapters.
+- Qwen4 keeps local history when a stateless Responses turn is followed by a stored turn.
+- Gemini and Vertex preserve generated call IDs across stream chunks and map Neon citations to the combined text and source list. Limiting sources also removes out-of-range citation references.
+- Reopening an agent session by ID restores its saved state across turns, including live sessions.
+- MCP HTTP discovery uses the transport provided by the installed MCP SDK and applies the configured request headers and timeout.
+- Parallel workflow branches isolate nested values in `session.state`. Only the state entries selected by `output_key` and `metadata_key` are merged into the parent.
+- Cancelling a fail-fast agent group also cancels and joins its unfinished members.
+
 ## 0.29.0 — 2026-10-06
 
 Published Experimental application-owned computer execution and independent task

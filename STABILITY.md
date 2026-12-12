@@ -1,5 +1,9 @@
 # Stability
 
+The [0.30.0 candidate](docs/releases/0.30.0.md) keeps the Stable core and
+the Beta catalog snapshot. Persistent reasoning remains Beta on the native
+OpenAI Responses client. OpenRouter remains Experimental.
+
 The published 0.29.0 release adds an **Experimental**, application-owned OpenAI Responses GA
 computer executor and verification wrapper in `zhivex_ai.experimental`. Existing
 preview declarations remain unchanged; unhandled computer calls now fail closed.
@@ -101,6 +105,7 @@ These APIs are supported and documented, but they may still change between minor
 
 - Meta Model API native extensions: `meta_hosted_tool`, `meta_web_search_tool`, `meta_tool_search_tool`, Files, raw Responses, hosted tools, Contributor models, and multimodal/native extras. These remain Beta even though `create_meta` and the Standard `muse-spark-1.2` portable text/tool/application-supplied retrieval contract are Stable.
 - Middleware helpers. `create_file_generate_cache(...)` preserves its JSON format but now publishes complete entries with same-directory atomic replacement. Corrupt, truncated, symlinked, non-regular, or incompatible entries raise `ValidationError`; they are not cache misses. This Beta guarantee is limited to application-owned local filesystems with atomic `os.replace(...)` semantics.
+- The Stable catalog types accept optional combined context, input and output token limits and cache-write pricing. The December entries carry offline contract evidence for the operations in the [model refresh](docs/MODEL_REFRESH_2026_12_08.md).
 - Maintained catalog snapshot: `default_model_catalog` remains Beta; its entries, recommendations, lifecycle, sources, capabilities, and prices may change. Construction rejects identifier collisions, catalog reads are defensive, recommendations do not imply capabilities, and the default snapshot does not constitute live certification or automatic provider discovery.
 - Provider agent capability metadata: `get_agent_capabilities`, `get_agent_support_tier`; the returned capability types are Stable, while provider discovery metadata remains Beta
 - First-class hosted tool model: `hosted_tool`, `is_hosted_tool_definition`, `is_callable_tool_definition`, `get_hosted_tool_class`, `is_hosted_tool_class`; provider-native helpers such as `anthropic_web_fetch_tool()` remain beta
