@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import math
 from copy import deepcopy
-from dataclasses import replace, dataclass
+from dataclasses import dataclass, fields, replace
 from datetime import date
-from typing import Iterable, Literal, Sequence
+from typing import Any, Iterable, Literal, Sequence
 
 from .errors import ValidationError
 from .types import ModelCapabilities
@@ -75,6 +75,13 @@ def _validate_rate(name: str, value: float | None) -> None:
         raise ValidationError(f"{name} must be a finite, non-negative number.")
 
 
+def _restore_catalog_fields(instance: ModelCatalogEntry | ModelPricing, state: list[Any]) -> None:
+    # Frozen slotted dataclasses pickle fields positionally. Older snapshots
+    # end before the optional fields appended to the catalog contract.
+    for index, field in enumerate(fields(instance)):
+        object.__setattr__(instance, field.name, state[index] if index < len(state) else field.default)
+
+
 @dataclass(frozen=True, slots=True)
 class ModelPricing:
     """Source-backed token pricing used to derive a conservative routing rate."""
@@ -89,6 +96,10 @@ class ModelPricing:
     long_context_threshold_tokens: int | None = None
     long_context_input_per_1m_tokens: float | None = None
     long_context_output_per_1m_tokens: float | None = None
+    cache_write_per_1m_tokens: float | None = None
+
+    def __setstate__(self, state: list[Any]) -> None:
+        _restore_catalog_fields(self, state)
 
     def __post_init__(self) -> None:
         currency = self.currency.strip().upper()
@@ -103,6 +114,7 @@ class ModelPricing:
             "input_per_1m_tokens",
             "output_per_1m_tokens",
             "cached_input_per_1m_tokens",
+            "cache_write_per_1m_tokens",
             "long_context_input_per_1m_tokens",
             "long_context_output_per_1m_tokens",
         ):
@@ -148,7 +160,7 @@ class ModelPricing:
         ):
             return None
         rates = (
-            self.input_per_1m_tokens, self.output_per_1m_tokens,
+            self.input_per_1m_tokens, self.output_per_1m_tokens, self.cache_write_per_1m_tokens,
             self.long_context_input_per_1m_tokens, self.long_context_output_per_1m_tokens,
         )
         known_rates = [float(rate) for rate in rates if rate is not None]
@@ -174,6 +186,12 @@ class ModelCatalogEntry:
     pricing: ModelPricing | None = None
     verified_at: str | None = None
     replacement_model_id: str | None = None
+    context_window_tokens: int | None = None
+    max_input_tokens: int | None = None
+    max_output_tokens: int | None = None
+
+    def __setstate__(self, state: list[Any]) -> None:
+        _restore_catalog_fields(self, state)
 
     def __post_init__(self) -> None:
         provider = self.provider.strip()
@@ -200,6 +218,15 @@ class ModelCatalogEntry:
                     f"ModelCatalogEntry.{field_name} must contain non-empty strings."
                 )
             object.__setattr__(self, field_name, values)
+        for name in ("context_window_tokens", "max_input_tokens", "max_output_tokens"):
+            limit = getattr(self, name)
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValidationError(f"ModelCatalogEntry.{name} must be a positive integer.")
+        if self.context_window_tokens is not None and any(
+            limit is not None and limit > self.context_window_tokens
+            for limit in (self.max_input_tokens, self.max_output_tokens)
+        ):
+            raise ValidationError("Model token limits cannot exceed the combined context window.")
         if model_id in self.aliases:
             raise ValidationError("A canonical model_id cannot also be its own alias.")
         if self.api_surface not in _MODEL_API_SURFACES:
@@ -473,6 +500,9 @@ def _entry(
     max_tool_calls_per_turn: int | None = None,
     parallel_tool_calls: bool | None = None,
     structured_output: bool | None = None,
+    context_window_tokens: int | None = None,
+    max_input_tokens: int | None = None,
+    max_output_tokens: int | None = None,
     verified_at: str = _VERIFIED_AT,
 ) -> ModelCatalogEntry:
     return ModelCatalogEntry(
@@ -492,6 +522,9 @@ def _entry(
         pricing=pricing,
         verified_at=verified_at,
         replacement_model_id=replacement_model_id,
+        context_window_tokens=context_window_tokens,
+        max_input_tokens=max_input_tokens,
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -513,8 +546,173 @@ def _usd(
     )
 
 
+def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
+    verified = "2026-12-08"
+    input_rate: float
+    output_rate: float
+    for provider, model_id, input_rate, output_rate, cached_rate, effective_from in (
+        ("openai", "gpt-6.3-astra", 8, 40, 0.4, "2026-12-11"),
+        ("openai", "gpt-6.2-astra", 8, 40, 0.4, "2026-11-17"),
+        ("openai", "gpt-6.2-sol", 2, 10, 0.1, "2026-11-17"),
+        ("openrouter", "openai/gpt-6.2-sol", 2, 10, 0.1, "2026-12-03"),
+    ):
+        routed = provider == "openrouter"
+        astra63 = model_id == "gpt-6.3-astra"
+        source = (
+            f"https://openrouter.ai/api/v1/models/{model_id}/endpoints"
+            if routed
+            else f"https://developers.openai.com/api/docs/models/{model_id}"
+        )
+        capabilities = (
+            replace(
+                _OPENAI_LANGUAGE,
+                structured_output=False,
+                json_mode=False,
+                parallel_tool_calls=False,
+                files=False,
+                web_search=True,
+            )
+            if routed
+            else replace(_OPENAI_LANGUAGE, web_search=True, audio_input=astra63)
+        )
+        yield _entry(
+            provider,
+            model_id,
+            source_urls=(source,),
+            verified_at="2026-12-12" if astra63 else verified,
+            recommended_for=("chat", "reasoning", "tools", "vision"),
+            capabilities=capabilities,
+            support_evidence="offline-contract",
+            context_window_tokens=1_050_000,
+            max_output_tokens=128_000,
+            max_input_tokens=None if routed else 922_000,
+            pricing=ModelPricing(
+                currency="USD",
+                source_url=source
+                if routed
+                else "https://developers.openai.com/api/docs/pricing",
+                input_per_1m_tokens=input_rate,
+                output_per_1m_tokens=output_rate,
+                cached_input_per_1m_tokens=cached_rate,
+                cache_write_per_1m_tokens=input_rate * 1.25,
+                long_context_threshold_tokens=272_000,
+                long_context_input_per_1m_tokens=input_rate * 2,
+                long_context_output_per_1m_tokens=output_rate * 1.5,
+                effective_from=effective_from,
+            ),
+        )
+    for model_id, input_rate, output_rate, cached_rate, effective in (
+        ("gemini-4-carbon", 4, 20, 0.2, "2026-12-01"),
+        ("gemini-4-argon", 4, 20, 0.2, "2026-12-01"),
+        ("gemini-4-hydrogen", 1.5, 7.5, 0.075, "2026-11-12"),
+        ("gemini-4-neon", 3, 15, 0.15, "2026-11-18"),
+    ):
+        capabilities = replace(
+            _GEMINI_LANGUAGE,
+            embeddings=False,
+            parallel_tool_calls=model_id == "gemini-4-neon",
+        )
+        deprecated = model_id == "gemini-4-argon"
+        context_window = None if deprecated else 1_048_576
+        max_output = {
+            "gemini-4-carbon": 65_536,
+            "gemini-4-hydrogen": 65_536,
+            "gemini-4-neon": 1_048_576,
+        }.get(model_id)
+        sources: tuple[str, ...] = (
+            f"https://aistudio.google.com/docs/models/{model_id}"
+            if model_id in {"gemini-4-carbon", "gemini-4-neon"}
+            else "https://aistudio.google.com/docs/thinking",
+        )
+        if deprecated:
+            sources += (
+                "https://aistudio.google.com/docs/deprecations#gemini-4-models",
+            )
+        yield _entry(
+            "gemini",
+            model_id,
+            capabilities=capabilities,
+            verified_at=verified,
+            recommended_for=("chat", "reasoning", "tools", "vision"),
+            support_evidence="offline-contract",
+            source_urls=sources,
+            context_window_tokens=context_window,
+            max_output_tokens=max_output,
+            availability="deprecated" if deprecated else "stable",
+            replacement_model_id="gemini-4-carbon" if deprecated else None,
+            pricing=ModelPricing(
+                currency="USD",
+                source_url=f"https://aistudio.google.com/docs/pricing#{model_id}",
+                input_per_1m_tokens=input_rate,
+                output_per_1m_tokens=output_rate,
+                cached_input_per_1m_tokens=cached_rate,
+                effective_from=effective,
+            ),
+        )
+        if model_id != "gemini-4-carbon":
+            yield _entry(
+                "vertex",
+                model_id,
+                capabilities=capabilities,
+                verified_at=verified,
+                recommended_for=("chat", "reasoning", "tools", "vision"),
+                regions=("global", "us", "eu"),
+                support_evidence="offline-contract",
+                context_window_tokens=context_window,
+                max_output_tokens=max_output,
+                source_urls=_VERTEX_MODELS
+                if model_id == "gemini-4-argon"
+                else (
+                    f"https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/{model_id}",
+                ),
+            )
+    for model_id in ("gemini-4-live", "gemini-4-live-translate"):
+        translate = model_id.endswith("-translate")
+        yield _entry(
+            "gemini",
+            model_id,
+            api_surface="realtime",
+            verified_at=verified,
+            recommended_for=("audio", "realtime", "translation")
+            if translate
+            else ("audio", "realtime"),
+            capabilities=replace(
+                _REALTIME,
+                streaming=False,
+                tools=not translate,
+                realtime_tools=not translate,
+                web_search=not translate,
+                reasoning=not translate,
+                vision=not translate,
+                realtime_browser_tokens=True,
+            ),
+            source_urls=("https://ai.google.dev/gemini-api/docs/live", *_GEMINI_MODELS),
+            support_evidence="offline-contract",
+        )
+    for model_id in ("qwen4-max", "qwen4-max-preview"):
+        retired = model_id == "qwen4-max-preview"
+        yield _entry(
+            "qwen",
+            model_id,
+            verified_at=verified,
+            support_evidence="offline-contract",
+            recommended_for=("chat", "reasoning", "tools", "vision"),
+            capabilities=replace(
+                _QWEN_LANGUAGE, parallel_tool_calls=True, files=True, web_search=True
+            ),
+            max_output_tokens=393_216 if retired else 262_144,
+            availability="retired" if retired else "stable",
+            replacement_model_id="qwen4-max" if retired else None,
+            source_urls=(
+                "https://docs.qwencloud.com/developer-guides/getting-started/latest-model",
+                "https://docs.qwencloud.com/api-reference/chat/openai-chat",
+            ),
+        )
+
+
 default_model_catalog = create_model_catalog(
     [
+        *_december_model_refresh(),
         *(
             _entry(
                 "openai", model_id,

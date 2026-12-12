@@ -70,6 +70,7 @@ from ..types import (
     ModelGenerateInput,
     ModelMessage,
     ModerationsClient,
+    ProviderDataPart,
     ProviderFile,
     ProviderImage,
     ProviderUpload,
@@ -96,6 +97,7 @@ from ..types import (
     StreamProviderDataEvent,
     StreamTextDeltaEvent,
     StreamToolCallEvent,
+    TextPart,
     TokenUsage,
     ToolCall,
     ToolCallPart,
@@ -106,6 +108,7 @@ from ..types import (
     TranscriptionOutput,
     UploadsClient,
 )
+from ._openai_astra63 import ASTRA_63, astra_media_input, validate_astra_options
 from ._openai_responses_normalization import (
     _image_media_type_from_format,
     _is_openai_attributed_item,
@@ -122,7 +125,9 @@ from ._openai_responses_normalization import (
     _response_reference_part,
 )
 from ._payload import drop_none
+from ._qwen4 import is_qwen4, qwen4_part_options, qwen4_video_content
 from ._qwen_omni import is_qwen_omni, omni_file_content, validate_omni_input
+from ._responses_stream_items import ResponsesStreamItems
 from .base import ProviderAdapter
 
 _TERMINAL_RESPONSE_STATUSES = {"completed", "failed", "incomplete", "cancelled"}
@@ -280,7 +285,7 @@ def _map_file_part(part: FilePart) -> dict[str, Any]:
     return payload
 
 
-def _map_message_content(message: ModelMessage) -> list[dict[str, Any]]:
+def _map_message_content(message: ModelMessage, *, astra63: bool = False) -> list[dict[str, Any]]:
     content: list[dict[str, Any]] = []
     for part in message.parts:
         if part.type == "text":
@@ -288,7 +293,8 @@ def _map_message_content(message: ModelMessage) -> list[dict[str, Any]]:
         elif part.type == "image":
             content.append({"type": "input_image", "image_url": part.image})
         elif part.type == "file":
-            content.append(_map_file_part(part))
+            media = astra_media_input(part, message.role) if astra63 else None
+            content.append(media or _map_file_part(part))
     return content
 
 
@@ -315,8 +321,13 @@ def _map_qwen_responses_message_content(message: ModelMessage, model_id: str = "
                 raise UnsupportedFeatureError(
                     'Provider "qwen" Responses history does not accept assistant file input.'
                 )
-            content.append(omni_file_content(part) if is_qwen_omni(model_id) else _map_file_part(part))
-    if message.role != "assistant" and content and all(item.get("type") == "input_text" for item in content):
+            if is_qwen4(model_id):
+                content.append(qwen4_video_content(part, chat=False))
+            else:
+                content.append(omni_file_content(part) if is_qwen_omni(model_id) else _map_file_part(part))
+        if is_qwen4(model_id) and part.type in ("text", "image", "file"):
+            content[-1].update(qwen4_part_options(part))
+    if message.role != "assistant" and content and all(item.get("type") == "input_text" and len(item) == 2 for item in content):
         return "".join(text_chunks)
     return content
 
@@ -346,6 +357,9 @@ def _serialize_provider_data_input(message: ModelMessage, provider_name: str) ->
             if isinstance(data.get("item"), dict):
                 items.append(deepcopy(data["item"]))
             continue
+        if provider_name == "openai" and isinstance(data, dict) and data.get("type") == "reasoning" and data.get("encrypted_content"):
+            items.append(deepcopy(data))
+            continue
         if isinstance(data, dict) and data.get("type") in {"program", "program_output"}:
             items.append(deepcopy(data))
             continue
@@ -357,7 +371,8 @@ def _serialize_provider_data_input(message: ModelMessage, provider_name: str) ->
     return items
 
 
-def _to_responses_input(messages: list[ModelMessage], provider_name: str) -> list[dict[str, Any]]:
+def _to_responses_input(messages: list[ModelMessage], provider_name: str, model_id: str = "") -> list[dict[str, Any]]:
+    astra63 = provider_name == "openai" and model_id.strip().lower() == ASTRA_63
     items: list[dict[str, Any]] = []
     for message in messages:
         if message.role == "system":
@@ -400,9 +415,9 @@ def _to_responses_input(messages: list[ModelMessage], provider_name: str) -> lis
                     or isinstance(part, ToolCallPart) and part.tool_call.provider_metadata.get("openai_multi_agent_item")
                 )
             ]
-            content = _map_message_content(ModelMessage(role=message.role, parts=ordinary_parts))
+            content = _map_message_content(ModelMessage(role=message.role, parts=ordinary_parts), astra63=astra63)
         else:
-            content = _map_message_content(message)
+            content = _map_message_content(message, astra63=astra63)
         if content:
             items.append(
                 {
@@ -459,6 +474,12 @@ def _to_qwen_responses_input(messages: list[ModelMessage], model_id: str = "") -
                     )
             items.extend(_serialize_provider_data_input(message, "qwen"))
             continue
+        if is_qwen4(model_id) and message.role == "assistant":
+            items.extend(
+                deepcopy(part.data) for part in message.parts
+                if isinstance(part, ProviderDataPart) and part.provider == "qwen"
+                and isinstance(part.data, dict) and part.data.get("type") == "reasoning"
+            )
         content = _map_qwen_responses_message_content(message, model_id)
         if content:
             items.append(
@@ -764,19 +785,48 @@ def _validate_qwen_responses_tools(
         )
 
 
+_OPENAI_GPT6_PROFILES = frozenset({"gpt-6.2-astra", "gpt-6.2-sol", ASTRA_63})
+
+
+def _gpt6_responses_options(input: ModelGenerateInput | GroundedModelGenerateInput, options: dict[str, Any]) -> dict[str, Any]:
+    options = dict(options)
+    if "reasoning_effort" in options:
+        raise UnsupportedFeatureError("OpenAI Responses takes reasoning.effort.")
+    include = options.get("include", [])
+    if not isinstance(include, list) or not all(isinstance(item, str) for item in include):
+        raise ValidationError("OpenAI Responses include must be a list of strings.")
+    if options.get("store") is False:
+        options["include"] = list(dict.fromkeys([*include, "reasoning.encrypted_content"]))
+    if input.reasoning is not None:
+        if input.reasoning.budget_tokens is not None:
+            raise UnsupportedFeatureError("OpenAI GPT-6 does not support reasoning token budgets.")
+        if input.reasoning.effort is not None:
+            raw = options.get("reasoning", {})
+            if not isinstance(raw, dict):
+                raise ValidationError("OpenAI Responses reasoning must be an object.")
+            options["reasoning"] = {**raw, "effort": input.reasoning.effort}
+    return options
+
+
 def _validate_openai_response_body(body: dict[str, Any]) -> None:
     model_id = str(body.get("model") or "").strip().lower()
     family = next((name for name in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna")
                    if model_id == name or model_id.startswith(name + "-")), None)
-    reasoning = body.get("reasoning") or {}
+    if model_id in _OPENAI_GPT6_PROFILES:
+        family = model_id
+    reasoning = body.get("reasoning")
+    if reasoning is None:
+        reasoning = {}
     if family:
         if not isinstance(reasoning, dict):
             raise ValidationError("GPT-6 reasoning must be an object.")
+        if family == ASTRA_63:
+            validate_astra_options(body, reasoning)
         effort = reasoning.get("effort")
         allowed = {None, "low", "medium", "high", "xhigh", "max"}
         if family in {"gpt-6-sol", "gpt-6-luna"}:
             allowed.add("none")
-        if effort not in allowed:
+        if effort is not None and (not isinstance(effort, str) or effort not in allowed):
             raise UnsupportedFeatureError(f'{family} does not support reasoning effort {effort!r}.')
         unsupported: set[str] = set()
         if effort != "none":
@@ -794,8 +844,8 @@ def _validate_openai_response_body(body: dict[str, Any]) -> None:
         raise ValidationError("multi_agent must be an object with a boolean enabled field.")
     if not multi_agent.get("enabled"):
         return
-    if not (family == "gpt-6.1-sol" or model_id.startswith("gpt-5.6")):
-        raise UnsupportedFeatureError("OpenAI Multi-agent is supported on GPT-6.1 Sol and GPT-5.6 models.")
+    if not (family in _OPENAI_GPT6_PROFILES or family == "gpt-6.1-sol" or model_id.startswith("gpt-5.6")):
+        raise UnsupportedFeatureError("OpenAI Multi-agent requires a supported GPT-6, GPT-6.1 Sol, or GPT-5.6 model.")
     concurrency = multi_agent.get("max_concurrent_subagents")
     if concurrency is not None and (isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1):
         raise ValidationError("multi_agent.max_concurrent_subagents must be a positive integer.")
@@ -825,7 +875,7 @@ def _responses_body(model_id: str, provider_name: str, input: ModelGenerateInput
     body = {
         "model": model_id,
         "instructions": _system_instructions(input.messages),
-        "input": _to_qwen_responses_input(input.messages, model_id) if provider_name == "qwen" else _to_responses_input(input.messages, provider_name),
+        "input": _to_qwen_responses_input(input.messages, model_id) if provider_name == "qwen" else _to_responses_input(input.messages, provider_name, model_id),
         "tools": merged_tools or None,
         "tool_choice": _map_tool_choice(input.tool_choice, provider_name=provider_name),
         "text": _map_structured_output(input),
@@ -2747,6 +2797,21 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
 
     capabilities: ModelCapabilities = field(default_factory=lambda: OPENAI_COMPAT_CAPABILITIES)
 
+    def _response_items(self) -> ResponsesStreamItems | None:
+        if self.provider == "qwen" and is_qwen4(self.model_id):
+            return ResponsesStreamItems("Qwen4")
+        if self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+            return ResponsesStreamItems(self.model_id)
+        return None
+
+    def _replay_payload(self, request: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
+        # A stateless Qwen response can have an ID, but it cannot replace local history.
+        if self.provider == "qwen" and is_qwen4(self.model_id) and (
+            request.get("store") is False or response.get("store") is False
+        ):
+            return {**response, "id": None}
+        return response
+
     async def generate(self, input: ModelGenerateInput) -> GenerateResult:
         validate_message_parts(self, input.messages)
         body = _responses_body(self.model_id, self.provider, input, stream=False)
@@ -2769,7 +2834,21 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             if isinstance(item, dict) and item.get("type") == "computer_call" and item.get("status", "completed") != "completed":
                 raise ValidationError("Computer call has an unfinished or unsupported item status.")
         multi_agent = self.provider == "openai" and bool((body.get("multi_agent") or {}).get("enabled"))
-        assistant_message = _parse_responses_message(payload, self.provider, multi_agent=multi_agent)
+        response_items = self._response_items()
+        if response_items is not None:
+            if payload.get("status") == "failed" or payload.get("error"):
+                raise ZhivexAIError(f"{self.provider} Responses generation failed.")
+            response_items.finish(payload)
+        if self.provider == "qwen" and is_qwen4(self.model_id):
+            output = [
+                {"role": "assistant", **item} if item.get("type") == "message" else item
+                for item in payload.get("output") or []
+            ]
+            assistant_message = _parse_responses_message({**self._replay_payload(body, payload), "output": output}, self.provider)
+            if isinstance(payload.get("output_text"), str) and not any(part.type == "text" for part in assistant_message.parts):
+                assistant_message.parts.append(TextPart(text=payload["output_text"]))
+        else:
+            assistant_message = _parse_responses_message(payload, self.provider, multi_agent=multi_agent)
         finish_reason, provider_finish_reason = _parse_response_finish_reason(payload)
         return GenerateResult(
             messages=[assistant_message],
@@ -2799,6 +2878,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
 
         async def generator() -> AsyncIterable[StreamEvent]:
             terminal = False
+            stream_items = self._response_items()
             computer_seen = False
             computer_requested = any(item.get("type") == "computer" for item in body.get("tools", []))
             attributed_items: dict[Any, dict[str, Any]] = {}
@@ -2807,7 +2887,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             try:
                 async for event in parse_sse(lines):
                     if event.data == "[DONE]":
-                        if (self._require_terminal_event or computer_requested or computer_seen) and not terminal:
+                        if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
                             raise ZhivexAIError("Responses stream ended without a terminal event.")
                         return
                     payload = json.loads(event.data)
@@ -2834,6 +2914,11 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                         continue
                     if payload.get("type") in {"response.output_item.added", "response.output_item.done"}:
                         item = payload.get("item") or {}
+                        if stream_items is not None and item.get("type") in ("reasoning", "function_call"):
+                            if self.provider == "openai" and isinstance(payload.get("agent"), dict) and "agent" not in item:
+                                item = {**item, "agent": deepcopy(payload["agent"])}
+                            stream_items.record(item, payload.get("output_index"), done=payload["type"] == "response.output_item.done")
+                            continue
                         if item.get("type") == "computer_call":
                             computer_seen = True
                             # Only dispatch from the successful authoritative terminal
@@ -2882,6 +2967,15 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     if payload.get("type") in {"response.completed", "response.incomplete", "response.failed"}:
                         terminal = True
                         response_payload = payload.get("response") or {}
+                        if stream_items is not None:
+                            if response_payload.get("status") != payload["type"].removeprefix("response.") or payload["type"] == "response.failed":
+                                raise ZhivexAIError(f"{self.provider} Responses stream failed or returned an inconsistent terminal status.")
+                            for item in stream_items.finish(response_payload):
+                                for part in _parse_output_item(item, self.provider, multi_agent=multi_agent):
+                                    if isinstance(part, ToolCallPart):
+                                        yield StreamToolCallEvent(tool_call=part.tool_call)
+                                    elif isinstance(part, ProviderDataPart):
+                                        yield StreamProviderDataEvent(provider=part.provider, data=part.data)
                         computer_calls = [item for item in response_payload.get("output", []) if isinstance(item, dict) and item.get("type") == "computer_call"]
                         if computer_seen or computer_calls:
                             if payload["type"] != "response.completed" or response_payload.get("status") != "completed" or not computer_calls:
@@ -2892,7 +2986,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                                 yield StreamToolCallEvent(tool_call=_provider_managed_tool_call(item))
                         if self._require_terminal_event and response_payload.get("status") != payload["type"].removeprefix("response."):
                             raise ZhivexAIError("Responses terminal event has an inconsistent status.")
-                        response_reference = _response_reference_part(response_payload, self.provider)
+                        response_reference = _response_reference_part(self._replay_payload(body, response_payload), self.provider)
                         if response_reference is not None:
                             yield StreamProviderDataEvent(provider=response_reference.provider, data=response_reference.data)
                         finish_reason, provider_finish_reason = _parse_response_finish_reason(response_payload)
@@ -2901,7 +2995,10 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                             provider_finish_reason=provider_finish_reason,
                             usage=_parse_responses_usage(response_payload),
                         )
-                if (self._require_terminal_event or computer_requested or computer_seen) and not terminal:
+                        if stream_items is not None:
+                            # The terminal output is authoritative. Never dispatch a replayed frame.
+                            return
+                if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
                     raise ZhivexAIError("Responses stream ended without a terminal event.")
             finally:
                 closer = getattr(lines, "aclose", None)
@@ -3110,18 +3207,24 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
         web_search_tool = provider_options.pop("web_search", None)
         if web_search_tool is None:
             web_search_tool = deepcopy(self.default_web_search_tool)
+        body = {
+            "model": self.model_id,
+            "input": _to_responses_input(input.messages, self.provider, self.model_id),
+            "tools": [web_search_tool],
+            "temperature": input.temperature,
+            "max_output_tokens": input.max_tokens,
+            **provider_options,
+        }
+        if self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+            if body.get("model") != self.model_id or body.pop("api_mode", "responses") != "responses":
+                raise ValidationError("GPT-6 grounding requires the selected model on the Responses API.")
+            body = drop_none(_gpt6_responses_options(input, body))
+            _validate_openai_response_body(body)
         response = await with_retry(
             lambda: self.fetch(
                 f"{self.base_url}/responses",
                 headers=self._headers(),
-                json_body={
-                    "model": self.model_id,
-                    "input": _to_responses_input(input.messages, self.provider),
-                    "tools": [web_search_tool],
-                    "temperature": input.temperature,
-                    "max_output_tokens": input.max_tokens,
-                    **provider_options,
-                },
+                json_body=body,
                 timeout_ms=input.timeout_ms,
             ),
             max_retries=input.max_retries or 0,
@@ -3131,8 +3234,12 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
             raise _parse_json_error(self.provider, response.status_code, await response.text())
         payload = await response.json()
         usage = payload.get("usage") or {}
+        text = payload.get("output_text")
+        if text is None and self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+            message = _parse_responses_message(payload, self.provider)
+            text = "".join(part.text for part in message.parts if isinstance(part, TextPart))
         return GroundedGenerateResult(
-            text=payload.get("output_text"),
+            text=text,
             sources=_extract_sources(payload),
             finish_reason=normalize_finish_reason(payload.get("status")),
             provider_finish_reason=payload.get("status"),

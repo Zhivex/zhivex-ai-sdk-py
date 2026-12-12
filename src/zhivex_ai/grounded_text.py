@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .errors import UnsupportedFeatureError, ValidationError
 from .generate_text import _apply_retrieval
 from .messages import create_text_message
@@ -72,11 +74,17 @@ async def generate_grounded_text(
         )
     )
     sources = result.sources[: config.max_sources] if config and config.max_sources is not None else result.sources
+    supports = result.supports
+    if len(sources) < len(result.sources):
+        supports = [
+            replace(support, source_indices=[i for i in support.source_indices if 0 <= i < len(sources)])
+            for support in supports
+        ]
     return GenerateGroundedTextOutput(
         text=result.text or "",
         sources=sources,
         queries=result.queries,
-        supports=result.supports,
+        supports=supports,
         search_entry_point=result.search_entry_point,
         finish_reason=result.finish_reason,
         provider_finish_reason=result.provider_finish_reason,

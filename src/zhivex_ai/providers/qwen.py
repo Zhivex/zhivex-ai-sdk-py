@@ -58,6 +58,7 @@ from ._qwen_omni import is_qwen_omni, omni_file_content, prepare_omni_input, val
 from .base import ProviderBundle, create_provider_bundle
 from ._qwen_realtime import QwenLiveTranslateModel
 from ._qwen_rerank import QwenRerankClient, qwen_rerank_base_url
+from ._qwen4 import check_qwen4_chat_calls, check_qwen4_endpoint, is_qwen4, prepare_qwen4, qwen4_chat_ciphertext, qwen4_part_options, qwen4_video_content
 from .openai_compat import (
     OPENAI_COMPAT_CAPABILITIES,
     OPENAI_COMPAT_SPEECH_CAPABILITIES,
@@ -221,10 +222,15 @@ def _qwen_chat_message_content(message: ModelMessage, model_id: str = "") -> str
         elif isinstance(part, ImagePart):
             content.append({"type": "image_url", "image_url": {"url": part.image}})
         elif isinstance(part, FilePart):
-            content.append(omni_file_content(part, chat=True) if is_qwen_omni(model_id) else _qwen_chat_file_content(part))
+            if is_qwen4(model_id):
+                content.append(qwen4_video_content(part, chat=True))
+            else:
+                content.append(omni_file_content(part, chat=True) if is_qwen_omni(model_id) else _qwen_chat_file_content(part))
+        if is_qwen4(model_id) and isinstance(part, (TextPart, ImagePart, FilePart)):
+            content[-1].update(qwen4_part_options(part))
     if not content:
         return None
-    if all(item.get("type") == "text" for item in content):
+    if all(item.get("type") == "text" and len(item) == 2 for item in content):
         return "".join(text_chunks)
     return content
 
@@ -262,6 +268,9 @@ def _qwen_chat_messages(messages: list[ModelMessage], model_id: str = "") -> lis
         reasoning_content = _qwen_chat_provider_data(message, "reasoning_content")
         if reasoning_content is not None:
             payload["reasoning_content"] = reasoning_content
+        if is_qwen4(model_id) and message.role == "assistant":
+            if cipher := qwen4_chat_ciphertext(message):
+                payload["encrypted_content"] = cipher
         if "content" in payload or "tool_calls" in payload:
             mapped.append(payload)
     return mapped
@@ -418,6 +427,8 @@ def _qwen_chat_body(model_id: str, input: ModelGenerateInput, *, stream: bool) -
         "temperature",
         "stream",
     }.intersection(provider_options)
+    if is_qwen4(model_id):
+        reserved.discard("response_format")
     if reserved:
         raise ValidationError(
             "Qwen provider_options cannot override SDK-owned fields: " + ", ".join(sorted(reserved)) + "."
@@ -425,19 +436,19 @@ def _qwen_chat_body(model_id: str, input: ModelGenerateInput, *, stream: bool) -
     if is_qwen_omni(model_id):
         validate_omni_input(input)
     structured_output = input.structured_output is not None and input.structured_output.mode == "native"
+    reasoning_options: dict[str, Any] = {}
     if is_qwen_omni(model_id):
-        reasoning_options: dict[str, Any] = {}
         if input.reasoning is not None:
             if input.reasoning.budget_tokens is not None:
                 reasoning_options["thinking_budget"] = input.reasoning.budget_tokens
             elif input.reasoning.effort is not None:
                 reasoning_options["reasoning_effort"] = input.reasoning.effort
-    else:
+    elif not is_qwen4(model_id):
         reasoning_options = _qwen_38_reasoning_options(
             input, provider_options, structured_output=structured_output,
         )
     forced_tool_choice = input.tool_choice == "required" or isinstance(input.tool_choice, ToolChoiceName)
-    if forced_tool_choice:
+    if forced_tool_choice and not is_qwen4(model_id):
         if _qwen_38_explicit_thinking_enabled(
             provider_options,
             reasoning_options,
@@ -514,7 +525,7 @@ def _qwen_chat_tool_call(value: dict[str, Any]) -> ToolCall:
     )
 
 
-def _qwen_chat_message(payload: dict[str, Any]) -> ModelMessage:
+def _qwen_chat_message(payload: dict[str, Any], model_id: str) -> ModelMessage:
     parts: list[Any] = []
     content = payload.get("content")
     if isinstance(content, str) and content:
@@ -527,6 +538,8 @@ def _qwen_chat_message(payload: dict[str, Any]) -> ModelMessage:
                 data={"reasoning_content": reasoning_content},
             )
         )
+    if is_qwen4(model_id) and payload.get("encrypted_content"):
+        parts.append(ProviderDataPart(provider="qwen", data={"encrypted_content": payload["encrypted_content"]}))
     for item in payload.get("tool_calls") or []:
         if isinstance(item, dict):
             parts.append(ToolCallPart(tool_call=_qwen_chat_tool_call(item)))
@@ -586,8 +599,10 @@ class QwenChatLanguageModel(LanguageModel):
             raise _parse_json_error(self.provider, response.status_code, await response.text())
         payload = await response.json()
         choice = ((payload.get("choices") or [{}])[0] or {})
-        message = _qwen_chat_message(choice.get("message") or {})
+        message = _qwen_chat_message(choice.get("message") or {}, self.model_id)
         finish_reason = choice.get("finish_reason")
+        if is_qwen4(self.model_id):
+            check_qwen4_chat_calls([part.tool_call for part in message.parts if isinstance(part, ToolCallPart)], finish_reason)
         return GenerateResult(
             messages=[message],
             text="".join(part.text for part in message.parts if isinstance(part, TextPart)),
@@ -620,8 +635,13 @@ class QwenChatLanguageModel(LanguageModel):
             usage: dict[str, Any] | None = None
 
             async def terminal_events() -> AsyncIterable[StreamEvent]:
-                for item in tool_calls.values():
-                    yield StreamToolCallEvent(tool_call=_qwen_chat_tool_call(item))
+                calls = [_qwen_chat_tool_call(item) for item in tool_calls.values()]
+                if is_qwen4(self.model_id):
+                    if not finish_reason or finish_reason == "null":
+                        raise ValidationError("Qwen4 Chat stream ended without a terminal finish reason.")
+                    check_qwen4_chat_calls(calls, finish_reason)
+                for call in calls:
+                    yield StreamToolCallEvent(tool_call=call)
                 if finish_reason is not None or usage is not None:
                     yield StreamFinishEvent(
                         finish_reason=normalize_finish_reason(finish_reason),
@@ -649,6 +669,8 @@ class QwenChatLanguageModel(LanguageModel):
                         provider="qwen",
                         data={"reasoning_content": delta.get("reasoning_content")},
                     )
+                if is_qwen4(self.model_id) and delta.get("encrypted_content"):
+                    yield StreamProviderDataEvent(provider="qwen", data={"encrypted_content": delta["encrypted_content"]})
                 for item in delta.get("tool_calls") or []:
                     index = int(item.get("index") or 0)
                     current = tool_calls.setdefault(
@@ -687,29 +709,32 @@ def _qwen_38_requires_chat(input: ModelGenerateInput) -> bool:
 
 
 @dataclass(slots=True)
-class Qwen38LanguageModel(LanguageModel):
+class QwenRoutedLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    responses_model: LanguageModel
-    chat_model: LanguageModel
+    responses_model: OpenAICompatibleLanguageModel
+    chat_model: QwenChatLanguageModel
     capabilities: ModelCapabilities
 
-    async def generate(self, input: ModelGenerateInput) -> GenerateResult:
+    def _route(self, input: ModelGenerateInput, *, streaming: bool) -> tuple[LanguageModel, ModelGenerateInput]:
+        if is_qwen4(self.model_id):
+            route, prepared = prepare_qwen4(self.model_id, input, streaming=streaming)
+            selected = self.chat_model if route == "chat" else self.responses_model
+            check_qwen4_endpoint(self.model_id, selected.base_url)
+            return selected, prepared
         if is_qwen_omni(self.model_id):
             input = prepare_omni_input(input)
-        requires_chat = _qwen_38_requires_chat(input)
-        if is_qwen_omni(self.model_id):
             requires_chat = (input.reasoning is not None and input.reasoning.budget_tokens is not None)
-        model = self.chat_model if requires_chat else self.responses_model
+        else:
+            requires_chat = _qwen_38_requires_chat(input)
+        return (self.chat_model if requires_chat else self.responses_model), input
+
+    async def generate(self, input: ModelGenerateInput) -> GenerateResult:
+        model, input = self._route(input, streaming=False)
         return await model.generate(input)
 
     async def stream(self, input: ModelGenerateInput) -> AsyncIterable[StreamEvent]:
-        if is_qwen_omni(self.model_id):
-            input = prepare_omni_input(input)
-        requires_chat = _qwen_38_requires_chat(input)
-        if is_qwen_omni(self.model_id):
-            requires_chat = (input.reasoning is not None and input.reasoning.budget_tokens is not None)
-        model = self.chat_model if requires_chat else self.responses_model
+        model, input = self._route(input, streaming=True)
         return await model.stream(input)
 
 
@@ -1011,42 +1036,36 @@ def create_qwen(
     def qwen_language_model(model_id: str) -> LanguageModel:
         if model_id == "qwen3.8-livetranslate-flash-realtime":
             raise UnsupportedFeatureError("Use provider.native.realtime_model for Qwen LiveTranslate.")
-        responses_model = responses_language_model_factory(model_id)
         if is_qwen_omni(model_id):
-            omni_capabilities = replace(
+            model_capabilities = replace(
                 shared_capabilities, files=True, audio_input=True,
                 audio_output=False, embeddings=False, structured_output=False, json_mode=False,
                 agent_capabilities=AgentCapabilities(
                     support_tier="tier-b", tool_choice_none=True, hosted_web_search=True,
                 ),
             )
-            return Qwen38LanguageModel(
-                provider="qwen", model_id=model_id, capabilities=omni_capabilities,
-                responses_model=OpenAICompatibleLanguageModel(
-                    provider="qwen", model_id=model_id, api_key=resolved_key,
-                    base_url=resolved_responses_base_url, fetch=requester, capabilities=omni_capabilities,
-                ),
-                chat_model=QwenChatLanguageModel(
-                    provider="qwen", model_id=model_id, api_key=resolved_key,
-                    base_url=resolved_base_url, fetch=requester, capabilities=omni_capabilities,
-                ),
-            )
-        if not _is_qwen_38_max(model_id):
-            return responses_model
-        qwen_38_capabilities = replace(shared_capabilities, files=True)
-        return Qwen38LanguageModel(
+        elif is_qwen4(model_id):
+            model_capabilities = replace(shared_capabilities, files=True, parallel_tool_calls=True, embeddings=False)
+        elif _is_qwen_38_max(model_id):
+            model_capabilities = replace(shared_capabilities, files=True)
+        else:
+            return responses_language_model_factory(model_id)
+        return QwenRoutedLanguageModel(
             provider="qwen",
             model_id=model_id,
-            responses_model=responses_model,
+            responses_model=OpenAICompatibleLanguageModel(
+                provider="qwen", model_id=model_id, api_key=resolved_key, base_url=resolved_responses_base_url,
+                fetch=requester, capabilities=model_capabilities,
+            ),
             chat_model=QwenChatLanguageModel(
                 provider="qwen",
                 model_id=model_id,
                 api_key=resolved_key,
                 base_url=resolved_base_url,
                 fetch=requester,
-                capabilities=qwen_38_capabilities,
+                capabilities=model_capabilities,
             ),
-            capabilities=qwen_38_capabilities,
+            capabilities=model_capabilities,
         )
 
     native = replace(

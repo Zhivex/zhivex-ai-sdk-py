@@ -241,6 +241,39 @@ COMPATIBILITY_ROOT_EXPORTS_SHA256 = "4821040f56026b228b1c6424ad9dc95a571525fd6a7
 
 
 class PublicContractTests(TestCase):
+    def test_catalog_token_limits_and_cache_write_rate_are_optional(self) -> None:
+        from dataclasses import fields
+
+        price = zhivex_ai.ModelPricing("USD", "https://example.org/pricing", 1.0)
+        entry = zhivex_ai.ModelCatalogEntry("custom", "v1", pricing=price)
+        self.assertIsNone(entry.max_input_tokens)
+        self.assertIsNone(price.cache_write_per_1m_tokens)
+
+        # Slotted dataclasses write positional pickle states. Restore the state
+        # layout from before the four optional fields were added.
+        for record, new_fields in ((entry, 3), (price, 1)):
+            state = [getattr(record, field.name) for field in fields(record)]
+            restored = type(record).__new__(type(record))
+            restored.__setstate__(state[:-new_fields])
+            self.assertEqual(restored, record)
+
+        with self.assertRaises(ValidationError):
+            zhivex_ai.ModelCatalogEntry("custom", "v1", max_output_tokens=True)
+        with self.assertRaises(ValidationError):
+            zhivex_ai.ModelCatalogEntry(
+                "custom", "v1", context_window_tokens=10, max_input_tokens=11
+            )
+        with self.assertRaises(ValidationError):
+            zhivex_ai.ModelPricing(
+                "USD", "https://example.org/pricing", 1.0, cache_write_per_1m_tokens=-1
+            )
+        self.assertEqual(
+            zhivex_ai.ModelPricing(
+                "USD", "https://example.org/pricing", 1.0, cache_write_per_1m_tokens=2
+            ).conservative_cost_per_1k_tokens(),
+            0.002,
+        )
+
     def test_stream_metadata_is_additive_and_beta_helpers_stay_focused(self) -> None:
         from zhivex_ai.types import StreamTextDeltaEvent
         from zhivex_ai.experimental.gemini import GeminiVoicesClient

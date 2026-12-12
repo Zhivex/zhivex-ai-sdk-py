@@ -609,7 +609,28 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
             ("openai", "gpt-live-1"), ("gemini", "gemini-3.8-live"),
             ("gemini", "gemini-3.8-live-extended-thinking"), ("gemini", "lyria-3.5"),
         }
+        december_refresh = {
+            ("openai", "gpt-6.2-astra"), ("openai", "gpt-6.2-sol"),
+            ("openrouter", "openai/gpt-6.2-sol"),
+            ("gemini", "gemini-4-carbon"), ("gemini", "gemini-4-argon"),
+            ("gemini", "gemini-4-hydrogen"), ("gemini", "gemini-4-neon"),
+            ("gemini", "gemini-4-live"), ("gemini", "gemini-4-live-translate"),
+            ("vertex", "gemini-4-argon"), ("vertex", "gemini-4-hydrogen"),
+            ("vertex", "gemini-4-neon"), ("qwen", "qwen4-max"), ("qwen", "qwen4-max-preview"),
+        }
+        self.assertEqual(december_refresh, {
+            (entry.provider, entry.model_id) for entry in entries if entry.verified_at == "2026-12-08"
+        })
         for entry in entries:
+            if (entry.provider, entry.model_id) == ("openai", "gpt-6.3-astra"):
+                self.assertEqual(entry.verified_at, "2026-12-12")
+                self.assertEqual(entry.support_evidence, "offline-contract")
+                self.assertTrue(entry.capabilities.audio_input)
+                self.assertEqual(entry.pricing.effective_from, "2026-12-11")
+                continue
+            if (entry.provider, entry.model_id) in december_refresh:
+                self.assertEqual(entry.support_evidence, "offline-contract")
+                continue
             if (entry.provider, entry.model_id) in {
                 ("openai", "gpt-6-sol"), ("openai", "gpt-6-luna"), ("openai", "gpt-6.1-sol"),
                 ("anthropic", "claude-opus-5-5"), ("anthropic", "claude-sonnet-5-5"),

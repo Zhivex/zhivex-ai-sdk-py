@@ -9,11 +9,11 @@ from pydantic import BaseModel, ConfigDict
 
 from zhivex_ai import (
     ReasoningConfig, UnsupportedFeatureError,
-    create_openai, generate_text, stream_text, tool, user,
+    create_openai, generate_grounded_text, generate_object, generate_text, stream_object, stream_text, tool, user, openai_hosted_tool,
 )
 from zhivex_ai.catalog import ModelPricing, default_model_catalog
 from zhivex_ai.errors import ValidationError, ZhivexAIError
-from zhivex_ai.types import ModelGenerateInput
+from zhivex_ai.types import FilePart, ImagePart, ModelGenerateInput, ModelMessage, TextPart
 from tests.test_openai_provider import FakeResponse
 
 
@@ -35,6 +35,287 @@ class Lookup(BaseModel):
 
 
 class OpenAILatestModelTests(IsolatedAsyncioTestCase):
+    async def test_astra63_audio_and_uploaded_video_use_responses(self):
+        requests = []
+
+        async def fetch(url, **kwargs):
+            self.assertTrue(url.endswith("/responses"))
+            requests.append(kwargs["json_body"])
+            payload = {"status": "completed", "output": []}
+            if kwargs.get("stream"):
+                return sse([{"type": "response.completed", "response": payload}])
+            return FakeResponse(200, payload=payload)
+
+        provider = create_openai(api_key="test", fetch=fetch)
+        model = provider("gpt-6.3-astra")
+        self.assertTrue(model.capabilities.audio_input)
+        self.assertFalse(provider("gpt-6.2-astra").capabilities.audio_input)
+        audio = ModelMessage(role="user", parts=[
+            FilePart(media_type="audio/mpeg", file_id="file-a"),
+            FilePart(media_type="audio/wav", data="YQ=="),
+            FilePart(media_type="audio/pcm", data="data:audio/pcm;base64,YWI=", provider_metadata={"sample_rate": 16000}),
+        ])
+        await generate_text(model=model, messages=[audio])
+        self.assertEqual(requests[-1]["input"][0]["content"], [
+            {"type": "input_audio", "file_id": "file-a"},
+            {"type": "input_audio", "audio_url": "data:audio/wav;base64,YQ=="},
+            {"type": "input_audio", "audio_url": "data:audio/pcm;base64,YWI=",
+             "format": {"type": "audio/pcm", "sample_rate": 16000}},
+        ])
+        video = ModelMessage(role="user", parts=[FilePart(media_type="video/mp4", file_id="file-v")])
+        await stream_text(
+            model=provider.native.language_model("gpt-6.3-astra"), messages=[video],
+            tools={"video_read": openai_hosted_tool("video_read", execution="server")},
+        ).collect()
+        self.assertEqual(requests[-1]["tools"], [{"type": "video_read", "execution": "server"}])
+        self.assertEqual(requests[-1]["input"][0]["content"], [
+            {"type": "input_video_reference", "execution": "server", "file_id": "file-v"},
+        ])
+        with self.assertRaises(UnsupportedFeatureError):
+            await generate_text(model=provider("gpt-6.2-astra"), messages=[audio])
+        with self.assertRaises(UnsupportedFeatureError):
+            await generate_text(model=provider.native.language_model("gpt-6.3-astra"), messages=[audio],
+                                provider_options={"api_mode": "chat"})
+        with self.assertRaises(ValidationError):
+            await generate_text(model=model, messages=[video])
+        with self.assertRaises(ValidationError):
+            await generate_text(model=model, messages=[ModelMessage(role="user", parts=[
+                FilePart(media_type="audio/pcm", data="YWI=")
+            ])])
+        self.assertEqual(len(requests), 2)
+
+    async def test_astra63_tier_and_persistent_reasoning_validation(self):
+        requests = []
+
+        async def fetch(url, **kwargs):
+            requests.append(kwargs["json_body"])
+            return FakeResponse(200, payload={"id": "resp_1", "status": "queued"})
+
+        provider = create_openai(api_key="test", fetch=fetch)
+        model_id = "gpt-6.3-astra"
+        native = provider.native.language_model(model_id)
+        for options in ({"service_tier": "ultrafast"}, {"reasoning": {"mode": "pro"}}):
+            with self.assertRaises(UnsupportedFeatureError):
+                await generate_text(model=native, prompt="test", provider_options=options)
+        with self.assertRaises(UnsupportedFeatureError):
+            await stream_text(model=native, prompt="test",
+                              provider_options={"api_mode": "chat", "service_tier": "ultrafast"}).collect()
+        reasoning = {"experimental": {"persistent": {"deadline": "24h"}}}
+        body = {"model": model_id, "input": "test", "tools": [{"type": "clock"}], "reasoning": reasoning}
+        responses = provider.native.responses()
+        for invalid in ({"tools": []}, {"reasoning": {**reasoning, "effort": "low"}},
+                        {"reasoning": {"experimental": {"persistent": {"deadline": "1h"}}}}):
+            with self.assertRaises(ValidationError):
+                await responses.create({**body, **invalid})
+        await responses.create_background(body)
+        self.assertEqual(requests, [{**body, "background": True}])
+
+    async def test_gpt6_ignores_repeated_terminal_and_rejects_unfinished_calls(self):
+        call = {"type": "function_call", "id": "fc1", "call_id": "a", "name": "lookup",
+                "arguments": '{"name":"report"}'}
+        response = {"status": "completed", "output": [call]}
+        terminal = {"type": "response.completed", "response": response}
+        executions = []
+
+        async def fetch(url, **kwargs):
+            if kwargs.get("stream"):
+                return sse([terminal, terminal])
+            return FakeResponse(200, payload=response)
+
+        args = dict(model=create_openai(api_key="test", fetch=fetch)("gpt-6.2-sol"), prompt="lookup",
+                    tools={"lookup": tool(name="lookup", schema=Lookup, execute=lambda arg: executions.append(arg.name))})
+        stream = stream_text(**args)
+        self.assertEqual([event.type async for event in stream.event_stream()].count("finish"), 1)
+        await stream.collect()
+        self.assertEqual(executions, ["report"])
+        executions.clear()
+        response["status"] = "incomplete"
+        with self.assertRaises(ValidationError):
+            await generate_text(**args)
+        response["status"] = "completed"
+        call["status"] = "incomplete"
+        with self.assertRaises(ValidationError):
+            await generate_text(**args)
+        with self.assertRaises(ValidationError):
+            await stream_text(**args).collect()
+        self.assertEqual(executions, [])
+
+    async def test_gpt6_responses_generation_streaming_tools_and_objects(self):
+        tools = {"lookup": tool(name="lookup", schema=Lookup, execute=lambda arg: arg.name)}
+        output = '{"name":"report"}'
+        requests = []
+
+        async def fetch(url, **kwargs):
+            body = kwargs["json_body"]
+            requests.append((url, body, kwargs["headers"]))
+            if kwargs.get("stream"):
+                return sse([{"type": "response.output_text.delta", "delta": output},
+                            {"type": "response.completed", "response": {"status": "completed"}}])
+            return FakeResponse(200, payload={"status": "completed", "output": [{
+                "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": output}],
+            }]})
+
+        provider = create_openai(api_key="test", fetch=fetch)
+        for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+            with self.subTest(model_id=model_id):
+                model = provider(model_id)
+                self.assertFalse(model.capabilities.embeddings)
+                self.assertTrue(model.capabilities.vision)
+                self.assertTrue(model.capabilities.web_search)
+                self.assertEqual((await generate_text(model=model, prompt="report", tools=tools)).text, output)
+                async with stream_text(model=model, prompt="report", tools=tools) as stream:
+                    self.assertEqual((await stream.collect()).text, output)
+                for url, body, _ in requests[-2:]:
+                    self.assertTrue(url.endswith("/responses"))
+                    self.assertEqual(body["tools"][0]["type"], "function")
+                    self.assertEqual(body["tools"][0]["name"], "lookup")
+                    self.assertNotIn("reasoning", body)
+                tier = "fast" if model_id == "gpt-6.3-astra" else "ultrafast"
+                options = {"store": False, "service_tier": tier, "prompt_cache_options": {"ttl": "12h"},
+                           "include": ["web_search_call.action.sources"]}
+                args = dict(model=provider.native.language_model(model_id), schema=Lookup, mode="native",
+                            prompt="object", reasoning=ReasoningConfig(effort="max"), provider_options=options)
+                self.assertEqual((await generate_object(**args)).object.name, "report")
+                async with stream_object(**args) as streamed:
+                    self.assertEqual((await streamed.collect()).object.name, "report")
+                for _, body, _ in requests[-2:]:
+                    self.assertEqual(body["text"]["format"]["type"], "json_schema")
+                    self.assertEqual(body["reasoning"], {"effort": "max"})
+                    self.assertEqual(body["service_tier"], tier)
+                    self.assertEqual(body["prompt_cache_options"], {"ttl": "12h"})
+                    self.assertEqual(body["include"], ["web_search_call.action.sources", "reasoning.encrypted_content"])
+                self.assertEqual(options["include"], ["web_search_call.action.sources"])
+                await provider.native.responses().create({"model": model_id, "input": "x", "multi_agent": {"enabled": True}})
+                self.assertEqual(requests[-1][2]["OpenAI-Beta"], "responses_multi_agent=v1")
+
+    async def test_gpt6_chat_text_stream_and_native_schema(self):
+        requests = []
+        output = '{"name":"chat"}'
+        async def fetch(url, **kwargs):
+            requests.append((url, kwargs["json_body"]))
+            if kwargs.get("stream"):
+                return sse([{"choices": [{"delta": {"content": output}, "finish_reason": "stop"}]},
+                            {"choices": [], "usage": {"total_tokens": 11}}])
+            return FakeResponse(200, payload={"choices": [{"message": {"content": output}, "finish_reason": "stop"}]})
+        for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+            with self.subTest(model_id=model_id):
+                native = create_openai(api_key="test", fetch=fetch).native.language_model(model_id)
+                args = dict(model=native, max_tokens=96, provider_options={"api_mode": "chat"}, messages=[
+                    ModelMessage(role="user", parts=[TextPart(text="Describe"), ImagePart(image="https://example.com/p.png"),
+                                                     FilePart(file_id="file-a")])])
+                self.assertEqual((await generate_object(**args, schema=Lookup, mode="native")).object.name, "chat")
+                self.assertEqual(requests[-1][1]["response_format"]["type"], "json_schema")
+                self.assertNotIn("reasoning_effort", requests[-1][1])
+                async with stream_text(**args, reasoning=ReasoningConfig(effort="low")) as streamed:
+                    result = await streamed.collect()
+                self.assertEqual(result.text, output)
+                self.assertEqual(result.usage.total_tokens, 11)
+                self.assertEqual(requests[-1][1]["reasoning_effort"], "low")
+                for url, body in requests[-2:]:
+                    self.assertTrue(url.endswith("/chat/completions"))
+                    self.assertEqual(body["max_completion_tokens"], 96)
+                    self.assertNotIn("max_tokens", body)
+                    self.assertNotIn("api_mode", body)
+                    self.assertEqual(body["messages"][0]["content"][-1], {"type": "file", "file": {"file_id": "file-a"}})
+
+    async def test_gpt6_grounded_generation_and_responses_vision(self):
+        requests = []
+        async def fetch(url, **kwargs):
+            requests.append(kwargs["json_body"])
+            if requests[-1]["model"] == "gpt-6.3-astra":
+                return FakeResponse(200, payload={"status": "completed", "output": [
+                    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "result"}]}
+                ]})
+            return FakeResponse(200, payload={"status": "completed", "output": [], "output_text": "result"})
+        provider = create_openai(api_key="test", fetch=fetch)
+        for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+            with self.subTest(model_id=model_id):
+                await generate_text(model=provider(model_id), messages=[
+                    ModelMessage(role="user", parts=[ImagePart(image="aGVsbG8=", media_type="image/png")])])
+                self.assertEqual(requests[-1]["input"][0]["content"][0]["image_url"], "data:image/png;base64,aGVsbG8=")
+                grounded = provider.native.grounded_language_model(model_id)
+                result = await generate_grounded_text(model=grounded, prompt="source?", reasoning=ReasoningConfig(effort="high"),
+                                                     provider_options={"store": False})
+                self.assertEqual(result.text, "result")
+                self.assertEqual(requests[-1]["tools"][0]["type"], "web_search")
+                self.assertEqual(requests[-1]["reasoning"], {"effort": "high"})
+                self.assertIn("reasoning.encrypted_content", requests[-1]["include"])
+                count = len(requests)
+                with self.assertRaises(UnsupportedFeatureError):
+                    await generate_grounded_text(model=grounded, prompt="source?", reasoning=ReasoningConfig(effort="none"))
+                self.assertEqual(len(requests), count)
+
+    async def test_gpt6_tool_continuations_replay_ciphertext_and_execute_once(self):
+        reason = {"type": "reasoning", "id": "rs_1", "encrypted_content": "ciphertext", "summary": []}
+        call = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "lookup",
+                "arguments": '{"name":"report"}', "status": "completed"}
+        final = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]}
+        for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+            for stream in (False, True):
+                with self.subTest(model=model_id, stream=stream):
+                    requests = []
+                    executions = []
+                    async def fetch(url, **kwargs):
+                        requests.append(kwargs["json_body"])
+                        items = [reason, call] if len(requests) == 1 else [final]
+                        response = {"status": "completed", "output": items}
+                        if kwargs.get("stream"):
+                            events = []
+                            if len(requests) == 1:
+                                events.extend([
+                                    {"type": "response.output_item.added", "output_index": 1, "item": {**call, "arguments": ""}},
+                                    {"type": "response.output_item.done", "output_index": 1, "item": call},
+                                ])
+                            else:
+                                events.append({"type": "response.output_text.delta", "delta": "done"})
+                            return sse([*events, {"type": "response.completed", "response": response}])
+                        return FakeResponse(200, payload=response)
+
+                    native = create_openai(api_key="test", fetch=fetch).native.language_model(model_id)
+                    args = dict(model=native, prompt="lookup", max_steps=2, provider_options={"store": False},
+                                tools={"lookup": tool(name="lookup", schema=Lookup, execute=lambda value: executions.append(value.name))})
+                    if stream:
+                        async with stream_text(**args) as streamed:
+                            result = await streamed.collect()
+                    else:
+                        result = await generate_text(**args)
+                    self.assertEqual(result.text, "done")
+                    self.assertEqual(executions, ["report"])
+                    replay = requests[-1]["input"]
+                    self.assertIn(reason, replay)
+                    self.assertLess(replay.index(reason), next(i for i, item in enumerate(replay) if item["type"] == "function_call"))
+                    self.assertEqual(sum(item["type"] == "function_call_output" for item in replay), 1)
+
+    async def test_gpt6_rejects_unsupported_settings_before_http(self):
+        async def fetch(*args, **kwargs):
+            self.fail("unsupported operation reached the network")
+        provider = create_openai(api_key="test", fetch=fetch)
+        for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+            native = provider.native.language_model(model_id)
+            for mode in ("responses", "chat"):
+                invalid = [dict(temperature=0), dict(reasoning=ReasoningConfig(effort="none")),
+                           dict(reasoning=ReasoningConfig(budget_tokens=16))]
+                invalid_options = [{"top_p": 0.2}, {"top_logprobs": 1}, {"logprobs": False}]
+                if mode == "responses":
+                    invalid_options.extend([{"reasoning": {"effort": "minimal"}}, {"include": ["message.output_text.logprobs"]}])
+                else:
+                    invalid_options.extend([{"reasoning_effort": "minimal"}, {"tools": [{"type": "web_search"}]}])
+                    invalid.append(dict(tools={"lookup": tool(name="lookup", schema=Lookup, execute=lambda arg: arg.name)}))
+                for fields in invalid + [dict(provider_options=options) for options in invalid_options]:
+                    options = {"api_mode": mode, **fields.get("provider_options", {})}
+                    input = ModelGenerateInput(**{**fields, "provider_options": options})
+                    for operation in (native.generate, native.stream):
+                        with self.subTest(model_id=model_id, mode=mode, fields=fields), self.assertRaises(UnsupportedFeatureError):
+                            await operation(input)
+            with self.assertRaises(UnsupportedFeatureError):
+                await provider.native.responses().create({"model": model_id, "temperature": 0})
+        for unprofiled in ("gpt-6.3", "gpt-6.3-sol", "gpt-6.3-astra-preview", "gpt-6.2", "gpt-6.2-terra", "gpt-6.2-astra-preview", "gpt-6.2-sol-2026-11-17"):
+            model = provider(unprofiled)
+            self.assertFalse(model.capabilities.tools)
+            self.assertFalse(model.capabilities.reasoning)
+            with self.assertRaises(UnsupportedFeatureError):
+                await generate_text(model=model, prompt="hi", reasoning=ReasoningConfig(effort="low"))
+
     async def test_ordinary_final_phase_without_agent_preserves_generation_and_stream_text(self):
         final = {"type": "message", "id": "ordinary-final", "role": "assistant",
                  "phase": "final_answer", "content": [{"type": "output_text", "text": "OPENAI_SMOKE_OK."}]}
