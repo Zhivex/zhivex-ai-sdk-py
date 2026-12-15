@@ -11,7 +11,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from scripts import run_live_smoke
-from zhivex_ai import create_mock_language_model, create_text_message
+from zhivex_ai import ProviderHTTPError, create_mock_language_model, create_text_message
 from zhivex_ai.types import GenerateResult, ModelMessage, ToolCall, ToolCallPart
 
 
@@ -287,6 +287,50 @@ class LiveSmokeControlTests(IsolatedAsyncioTestCase):
         schema = captured["schema"].model_json_schema()
         self.assertIs(schema["additionalProperties"], False)
         self.assertEqual(schema["required"], ["nonce"])
+
+    async def test_qwen_reports_failing_stage_and_preserves_successes_without_payloads(self) -> None:
+        for stage, code, passed in (
+            ("generation", "SMOKE_OUTPUT_MISMATCH", set()),
+            ("streaming", "PROVIDER_TIMEOUT", {"generation"}),
+            ("structured-output", "SMOKE_OUTPUT_MISMATCH", {"generation", "streaming"}),
+            ("agent-tool", "PROVIDER_RATE_LIMITED", {"generation", "streaming", "structured-output"}),
+        ):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                evidence = Path(directory) / "evidence.json"
+                env = {
+                    "QWEN_API_KEY": "test-key", "ZHIVEX_SMOKE_PROVIDERS": "qwen",
+                    "ZHIVEX_SMOKE_QWEN_MODEL": "qwen4-max", "ZHIVEX_SMOKE_AGENTS": "1",
+                    "ZHIVEX_SMOKE_PORTABLE_CERTIFICATION": "1", "ZHIVEX_SMOKE_STRICT": "1",
+                    "ZHIVEX_SMOKE_EVIDENCE_PATH": str(evidence), "ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS": "1",
+                }
+                response = MagicMock(text="private-body" if stage == "generation" else "QWEN_SMOKE_OK")
+                stream = MagicMock()
+                stream.collect = AsyncMock(
+                    side_effect=TimeoutError("private-body") if stage == "streaming" else None,
+                    return_value=MagicMock(text="ZHIVEX_QWEN_STREAM_OK"),
+                )
+                structured = MagicMock()
+                structured.object.nonce = "private-body" if stage == "structured-output" else "zhivex-qwen-structured-smoke"
+                output = io.StringIO()
+                with (
+                    patch.dict(os.environ, env, clear=True),
+                    patch.object(run_live_smoke, "_load_dotenv_if_available"),
+                    patch.object(run_live_smoke, "create_qwen"),
+                    patch.object(run_live_smoke, "generate_text", new=AsyncMock(return_value=response)),
+                    patch.object(run_live_smoke, "stream_text", return_value=stream),
+                    patch.object(run_live_smoke, "generate_object", new=AsyncMock(return_value=structured)),
+                    patch.object(run_live_smoke, "_run_agent_tool_smoke", side_effect=ProviderHTTPError("private-body", 429)) as agent,
+                    redirect_stdout(output),
+                ):
+                    self.assertEqual(await run_live_smoke.main(), 1)
+                self.assertEqual(agent.await_count, int(stage == "agent-tool"))
+                serialized = evidence.read_text()
+                self.assertNotIn("private-body", serialized + output.getvalue())
+                self.assertIn(code, output.getvalue())
+                target = json.loads(serialized)["targets"][0]
+                self.assertEqual(target["diagnostic_code"], code)
+                statuses = {item["name"]: item["status"] for item in target["operations"]}
+                self.assertEqual(statuses, {**dict.fromkeys(passed, "passed"), stage: "blocked" if stage == "agent-tool" else "failed"})
 
     async def test_qwen_smoke_accepts_exact_token_without_optional_period(self) -> None:
         provider = MagicMock()

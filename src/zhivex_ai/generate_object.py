@@ -17,6 +17,7 @@ from .types import (
     StreamObjectCompleteEvent,
     StreamObjectDeltaEvent,
     StreamObjectPartialEvent,
+    StreamEvent,
     StreamTextDeltaEvent,
     StructuredOutputConfig,
     StreamTextResult,
@@ -129,6 +130,21 @@ def _parse_partial_object(text: str) -> Any | None:
         return None
 
 
+async def _object_events(events: AsyncIterable[ObjectStreamEvent]) -> AsyncIterable[ObjectStreamEvent]:
+    """Rebuild cumulative values per reader so replay retains only the deltas."""
+    text = ""
+    last_partial: Any = None
+    async for event in events:
+        yield event
+        if isinstance(event, StreamTextDeltaEvent):
+            text += event.text_delta
+            yield StreamObjectDeltaEvent(text_delta=event.text_delta, partial_text=text)
+            partial = _parse_partial_object(text)
+            if partial is not None and partial != last_partial:
+                last_partial = partial
+                yield StreamObjectPartialEvent(partial_object=partial)
+
+
 class _StreamObjectResult(OwnedStream[GenerateObjectOutput]):
     def __init__(self, task: asyncio.Task[GenerateObjectOutput], broadcast: Broadcast[ObjectStreamEvent], upstream: StreamTextResult) -> None:
         self._runner = task
@@ -142,12 +158,12 @@ class _StreamObjectResult(OwnedStream[GenerateObjectOutput]):
             await self._upstream.aclose()
 
     def event_stream(self) -> AsyncIterable[ObjectStreamEvent]:
-        return self._broadcast.stream()
+        return _object_events(self._broadcast.stream())
 
     def text_stream(self) -> AsyncIterable[str]:
         async def generator() -> AsyncIterable[str]:
-            async for event in self.event_stream():
-                if isinstance(event, StreamObjectDeltaEvent):
+            async for event in self._broadcast.stream():
+                if isinstance(event, StreamTextDeltaEvent):
                     yield event.text_delta
 
         return generator()
@@ -235,29 +251,26 @@ def stream_object(
         else None
     )
     broadcast = Broadcast[ObjectStreamEvent](max_events=stream_buffer_size)
+    on_event = kwargs.pop("on_event", None)
+
+    async def forward(event: StreamEvent) -> None:
+        if on_event is not None:
+            await on_event(event)
+        await broadcast.publish(event)
+
     text_result = stream_text(
         model=model,
         prompt=prompt,
         messages=messages,
         system=system,
         structured_output=structured_output,
-        stream_buffer_size=stream_buffer_size,
+        stream_buffer_size=1,
+        on_event=forward,
         **kwargs,
     )
 
     async def runner() -> GenerateObjectOutput:
         try:
-            text_buffer = ""
-            last_partial: Any = None
-            async for event in text_result.event_stream():
-                await broadcast.publish(event)
-                if isinstance(event, StreamTextDeltaEvent):
-                    text_buffer += event.text_delta
-                    await broadcast.publish(StreamObjectDeltaEvent(text_delta=event.text_delta, partial_text=text_buffer))
-                    partial = _parse_partial_object(text_buffer)
-                    if partial is not None and partial != last_partial:
-                        last_partial = partial
-                        await broadcast.publish(StreamObjectPartialEvent(partial_object=partial))
             final = await text_result.collect()
             obj = _parse_object(final.text, schema)
             await broadcast.publish(StreamObjectCompleteEvent(object=obj))

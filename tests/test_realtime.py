@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest import IsolatedAsyncioTestCase
 
+import pytest
 from pydantic import BaseModel, ValidationError as PydanticValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,7 @@ from zhivex_ai import (  # noqa: E402
     ApprovalDecision,
     AudioFrame,
     GenerateResult,
+    GuardrailTripwireTriggered,
     ModelCapabilities,
     ModelGenerateInput,
     RealtimeAudioOutputEvent,
@@ -44,7 +46,12 @@ from zhivex_ai import (  # noqa: E402
     TextPart,
     UnsupportedFeatureError,
     ValidationError,
+    apply_safety_policy_to_agent,
     cancel_agent_run,
+    create_budget_guard,
+    create_safety_policy,
+    create_sqlite_agent_memory_store,
+    tool,
     create_agent_session,
     create_gemini,
     create_openai,
@@ -1117,3 +1124,127 @@ class LiveAgentTests(IsolatedAsyncioTestCase):
         self.assertIsNotNone(state)
         self.assertEqual(state.status, "failed")  # type: ignore[union-attr]
         self.assertIn("external outcome is unknown", state.error or "")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("origin", ["history", "intermediate"])
+async def test_live_persists_guarded_text(tmp_path, origin):
+    path = str(tmp_path / "memory.db")
+    memory = create_sqlite_agent_memory_store(path)
+    marker = "token=synthetic12345"
+    session = create_agent_session(
+        messages=[
+            create_text_message("user", marker if origin == "history" else "hello")
+        ]
+    )
+    live = FakeLiveSession(
+        [
+            RealtimeTranscriptEvent(
+                text=marker if origin == "intermediate" else "ok",
+                role="assistant",
+                is_final=True,
+            ),
+            RealtimeTextDeltaEvent(text_delta="token=final12345"),
+            RealtimeResponseCompletedEvent(reason="done"),
+        ]
+    )
+    agent = apply_safety_policy_to_agent(
+        Agent(name="live", model=FakeLiveModel(live), memory=memory),
+        create_safety_policy(approval=False, budget=False),
+    )
+    result = await stream_live_agent(
+        agent=agent, session=session, prompt="token=prompt12345"
+    ).collect()
+    assert live.sent_text == ["[REDACTED]"]
+    assert result.text == "[REDACTED]"
+    saved = await create_sqlite_agent_memory_store(path).load(session.id)
+    assert saved.messages
+    assert marker not in repr(saved.messages)
+
+
+async def _failed_lookup(payload):
+    raise ValueError("synthetic error")
+
+
+@pytest.mark.parametrize("registered", [True, False])
+async def test_live_tool_error_budget(registered):
+    stream = FakeLiveSession(
+        [
+            RealtimeToolCallEvent(tool_call=ToolCall(id="c1", name="lookup" if registered else "unknown", input={})),
+            RealtimeTextDeltaEvent(text_delta="done"),
+            RealtimeResponseCompletedEvent(reason="done"),
+        ]
+    )
+    agent = apply_safety_policy_to_agent(
+        Agent(
+            name="live",
+            model=FakeLiveModel(stream),
+            tools={"lookup": tool(name="lookup", schema=dict, execute=_failed_lookup)},
+        ),
+        create_safety_policy(
+            approval=False, budget=create_budget_guard(max_tool_errors=0)
+        ),
+    )
+    with pytest.raises(GuardrailTripwireTriggered, match="tool errors"):
+        await stream_live_agent(agent=agent).collect()
+    assert not stream.sent_tool_results
+    assert stream.closed
+
+
+@pytest.mark.parametrize("terminal", ["failed", "suspended", "cancelled"])
+async def test_live_run_store_redacts_transcripts_on_early_exit(terminal):
+    marker = "token=temporary12345"
+    events = [
+        RealtimeTranscriptEvent(role="user", text=marker, is_final=True),
+        RealtimeTranscriptEvent(role="assistant", text=marker, is_final=True),
+    ]
+    if terminal == "suspended":
+        events.append(RealtimeToolCallEvent(tool_call=ToolCall(id="call", name="lookup", input={})))
+    elif terminal == "cancelled":
+        events.append(asyncio.CancelledError())
+    else:
+        events.append(RuntimeError(marker))
+    store = create_in_memory_agent_run_store()
+    live = FakeLiveSession(events)
+    agent = apply_safety_policy_to_agent(
+        Agent(
+            name="live",
+            model=FakeLiveModel(live),
+            run_store=store,
+            tools={"lookup": tool(name="lookup", schema=dict, execute=_failed_lookup)},
+            approval_policy=lambda _: ApprovalDecision.require_human(),
+        ),
+        create_safety_policy(approval=False, budget=False),
+    )
+    result = stream_live_agent(agent=agent, idempotency_key="redacted")
+    if terminal == "suspended":
+        await result.collect()
+    else:
+        with pytest.raises(asyncio.CancelledError if terminal == "cancelled" else RuntimeError):
+            await result.collect()
+    state = await store.find_by_idempotency_key("redacted")
+    assert state.status == terminal
+    assert marker not in repr(state)
+    if terminal != "cancelled":
+        assert "[REDACTED]" in repr(state.metadata)
+    assert live.closed
+
+
+async def test_live_budget_accumulates_errors_before_dispatching_another_tool():
+    live = FakeLiveSession([
+        RealtimeToolCallEvent(tool_call=ToolCall(id=str(i), name="lookup", input={}))
+        for i in range(3)
+    ])
+    calls = []
+
+    async def lookup(payload):
+        calls.append(payload)
+        raise ValueError("temporary")
+
+    agent = apply_safety_policy_to_agent(
+        Agent(name="live", model=FakeLiveModel(live), tools={"lookup": tool(name="lookup", schema=dict, execute=lookup)}),
+        create_safety_policy(approval=False, budget=create_budget_guard(max_tool_errors=1)),
+    )
+    with pytest.raises(GuardrailTripwireTriggered, match="tool errors"):
+        await stream_live_agent(agent=agent).collect()
+    assert len(calls) == 2
+    assert len(live.sent_tool_results) == 1

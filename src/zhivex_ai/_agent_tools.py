@@ -9,11 +9,12 @@ import json
 from collections.abc import AsyncIterator, Iterable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import asdict, fields, is_dataclass
-from functools import lru_cache, partial
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ._agent_contracts import ToolRuntime
 from ._http import default_fetch
+from ._tool_execution import _invoke_tool_callable_async
 from ._serde import (
     serialize_mcp_server_config,
     serialize_tool_definition,
@@ -41,17 +42,6 @@ def _json_dumps(value: Any) -> str:
 
 async def _maybe_await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
-
-
-def _invoke_tool_callable(
-    execute: Any, parsed: Any, context: ToolExecutionContext
-) -> Any:
-    mode = _tool_callable_mode(execute)
-    if mode == "kwargs":
-        return execute(parsed, context=context)
-    if mode == "positional":
-        return execute(parsed, context)
-    return execute(parsed)
 
 
 def _stable_fingerprint_value(value: Any, _seen: set[int] | None = None) -> Any:
@@ -159,28 +149,6 @@ def _tool_definition_fingerprint(definition: ToolDefinition) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-@lru_cache(maxsize=256)
-def _tool_callable_mode(execute: Any) -> str:
-    try:
-        signature = inspect.signature(execute)
-    except (TypeError, ValueError):
-        return "single"
-    parameters = list(signature.parameters.values())
-    if any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters):
-        return "kwargs"
-    if any(parameter.name == "context" for parameter in parameters):
-        return "kwargs"
-    positional = [
-        parameter
-        for parameter in parameters
-        if parameter.kind
-        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    if len(positional) >= 2:
-        return "positional"
-    return "single"
-
-
 class LocalToolRuntime:
     async def execute(
         self, definition: AnyToolDefinition, input: Any, context: ToolExecutionContext
@@ -193,16 +161,7 @@ class LocalToolRuntime:
             raise RuntimeError(
                 f'Tool "{definition.name}" does not define a local executor.'
             )
-        is_async = inspect.iscoroutinefunction(
-            definition.execute
-        ) or inspect.iscoroutinefunction(getattr(definition.execute, "__call__", None))
-        if is_async:
-            result = _invoke_tool_callable(definition.execute, input, context)
-        else:
-            result = await asyncio.to_thread(
-                _invoke_tool_callable, definition.execute, input, context
-            )
-        return await _maybe_await(result)
+        return await _invoke_tool_callable_async(definition.execute, input, context)
 
     async def aclose(self) -> None:
         return None

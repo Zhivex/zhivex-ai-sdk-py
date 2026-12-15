@@ -43,6 +43,12 @@ With this setting, a missing adapter raises `GatewayError` instead of silently m
 
 Gateway routing returns generated refusals by default. When a provider returns `finish_reason="refusal"` or `provider_finish_reason="refusal"`, the attempt is recorded with `ok=False`, `reason="provider_refusal"`, and `error_type="refusal"`, while the refusal response is returned from the selected target. Set `GatewayConfig(fallback_on_refusal=True)` to explicitly retry refusals on fallback models.
 
+## Stream retention
+
+Set `GatewayConfig(adapters=adapters, stream_buffer_size=4096)` for a shared replay limit. A positive integer on `gateway.stream_text(...)` or `gateway.stream_object(...)` overrides the configured limit. Passing `None` inherits the config, whose default enables full replay. A reader that falls behind receives `ValidationError`. Awaiting `collect()` remains independent of replay.
+
+The buffer counts source events and terminal events. Each object reader reconstructs cumulative JSON text and partial objects from deltas in order. The SDK retains no sequence of full JSON snapshots. Reading every partial still incurs parsing work. Use `text_stream()` or `collect()` when intermediate objects are unnecessary, and cap output tokens separately.
+
 ## Catalog-Driven Routing
 
 `GatewayConfig.model_catalog` accepts a typed `ModelCatalog`. The caller's primary target always remains first. For fallback targets found in the catalog, the gateway scores `ModelCatalogEntry.recommended_for` for the requested `routing_mode` and `task_intent`; it does not inspect substrings such as `pro`, `flash`, or `lite`. Targets absent from the configured catalog keep the legacy name heuristic so existing configurations do not change silently.

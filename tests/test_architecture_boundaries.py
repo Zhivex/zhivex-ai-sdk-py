@@ -18,7 +18,7 @@ _EXTENSION_LAYERS = {
 }
 _FOUNDATION_MODULES = {
     "types", "errors", "schema", "messages", "runtime", "transport", "_http",
-    "_streaming", "generate_text", "generate_object", "embed", "grounded_text",
+    "_streaming", "_tool_execution", "generate_text", "generate_object", "embed", "grounded_text",
     "protocols", "audio", "agent", "agent_state",
 }
 

@@ -1,6 +1,10 @@
 # Versioning
 
-The [0.30.0 candidate](docs/releases/0.30.0.md) preserves the Stable root
+The [0.31.0 candidate](docs/releases/0.31.0.md) adds optional gateway replay
+limits. The tool key format changes for agent steps with whole-step retries.
+[Reconcile pending effects](docs/releases/0.31.0.md#upgrading) before switching versions.
+
+The [0.30.0 release](docs/releases/0.30.0.md) preserves the Stable root
 imports and adds optional catalog fields. Consumers that exhaustively match
 gateway attempt errors should handle `cancelled`. Check the optional dependency
 minimums before refreshing an application lockfile.
@@ -111,6 +115,8 @@ This policy governs the current `Beta` phase of the SDK. The goal is to keep the
 `HTTPTransport` and `aclose_default_clients` are additive Stable root exports. Default HTTP pools are owned by the running event loop and request timeouts no longer create additional pools. Applications must close the default pool before closing its event loop, or use an application-owned `HTTPTransport` lifespan. Borrowed httpx clients remain caller-owned.
 
 Built-in text/object/agent stream results add `aclose()` and async context management. Full replay remains the default; `stream_buffer_size` opts into bounded event retention with an explicit `ValidationError` on overrun. Existing `collect()` output and single-subscriber detachment semantics are preserved. Internal persistence extraction keeps the original `zhivex_ai` and `zhivex_ai.agent` names available.
+
+Gateway replay limits are additive. Existing calls keep full replay, and object streams reconstruct partial events per reader. For workflow agent steps configured for whole-step retries, the tool key now survives regenerated provider call IDs. Complete or reconcile active retryable steps before upgrading so an operation cannot straddle two key formats. Existing approval records remain readable. See [workflow step keys](docs/WORKFLOWS.md#step-retries-and-idempotency).
 
 The September model refresh adds distinct API IDs, not replacements for previous IDs. Claude Fable/Mythos 5.1 forced tool selection and GPT-6 Astra unsupported sampling/reasoning options now fail before dispatch. Gemini 3.8 Flash rejects `minimal` thinking. The Qwen September snapshot retains the same operation-aware routing as Qwen3.8-Max. DeepSeek vision remains model-specific Experimental support.
 

@@ -331,6 +331,21 @@ class CoreTests(IsolatedAsyncioTestCase):
         self.assertEqual(final.object.city, "Madrid")
         self.assertEqual(final.object_mode, "native")
 
+    async def test_object_stream_bounded_replay_keeps_final_result_and_callback(self) -> None:
+        events = []
+
+        async def on_event(event):
+            events.append(event.type)
+
+        result = stream_object(
+            model=FakeObjectStreamingModel(), prompt="JSON", schema=Forecast,
+            stream_buffer_size=1, on_event=on_event,
+        )
+        self.assertEqual((await result.collect()).object.city, "Madrid")
+        self.assertEqual(events, ["text-delta", "text-delta", "finish"])
+        with self.assertRaisesRegex(ValidationError, "retained event history"):
+            await anext(result.event_stream())
+
     async def test_stream_text_collects_text(self) -> None:
         model = FakeLanguageModel()
         result = stream_text(model=model, prompt="hello")

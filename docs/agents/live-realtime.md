@@ -69,6 +69,8 @@ adds a local tool.
   rejected. Text output guards buffer text before publication. They do not inspect
   or redact audio frames or arbitrary provider metadata.
 
+The Beta redaction policy filters normalized retained session history, intermediate text transcripts and tool results before storage. It also filters tool results before sending them back to the live model. Protect wire events, audio, pending approval arguments and application metadata separately. A configured `max_tool_errors` budget counts both failed and unknown tools. Exceeding it stops the run before sending the failed result or dispatching another call.
+
 ## Approval recovery and limitations
 
 Suspension closes the realtime connection and saves the pending tool approval.
@@ -101,6 +103,14 @@ and unknown tool outcomes. Public-contract tests pin Stable classification and a
 identity. These deterministic tests do not establish live provider availability.
 Run exact-model live checks only with configured credentials and record the wheel,
 model, operation and result separately from API stability.
+
+In `scripts/certify_live_runtime.py`, the `cancel-active` probe requests cancellation
+only after receiving nonempty audio. `first_audio_ms` measures the time from the
+start of the probe to the first audio frame. If the agent reaches its wall time
+limit before that frame, the probe records `AGENT_WALL_TIME_EXCEEDED` and
+`cancel_requested=false`. Check `failure_stage` and the sent and received event
+counts before investigating cancellation. A successful send alone cannot confirm
+that the provider processed a turn.
 
 Protocol references: [OpenAI server events](https://platform.openai.com/docs/api-reference/realtime-server-events)
 and [Gemini Live protocol](https://ai.google.dev/api/live).

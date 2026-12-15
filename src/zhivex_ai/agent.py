@@ -161,11 +161,9 @@ from ._agent_contracts import (
     AgentLiveEvent as AgentLiveEvent,
 )
 from ._agent_tools import (
-    _invoke_tool_callable as _invoke_tool_callable,
     _stable_fingerprint_value as _stable_fingerprint_value,
     _callable_fingerprint as _callable_fingerprint,
     _tool_definition_fingerprint as _tool_definition_fingerprint,
-    _tool_callable_mode as _tool_callable_mode,
     LocalToolRuntime as LocalToolRuntime,
     UnsupportedToolRuntime as UnsupportedToolRuntime,
     HTTPRemoteToolRuntime as HTTPRemoteToolRuntime,
@@ -332,12 +330,9 @@ class _LifecycleLanguageModel:
         self.provider = model.provider
         self.model_id = model.model_id
         self.capabilities = model.capabilities
-        from .safety import RedactionPolicy
+        from .safety import _redaction_policies
 
-        self._redactions = [
-            owner for guardrail in agent.input_guardrails
-            if isinstance(owner := getattr(guardrail, "__self__", None), RedactionPolicy)
-        ]
+        self._redactions = _redaction_policies(agent.input_guardrails)
 
     def _redact_input(self, input: ModelGenerateInput) -> None:
         for policy in self._redactions:
@@ -1048,7 +1043,7 @@ class AgentRuntime:
                     reverse=True,
                 )
                 await publish(AgentHandoffEvent(handoff=handoff))
-                current_agent = next_agent
+                current_agent = _inherit_workflow_step(agent, next_agent)
                 trace.orchestration_path.append(next_agent.name)
                 current_prompt = handoff.input or f"Continue the delegated task from {trace.orchestration_path[-2]}."
                 current_messages = None
@@ -1996,6 +1991,8 @@ class AgentRuntime:
                         if decision.suspend
                         else None
                     )
+                    if pending_approval is not None and agent.metadata.get("zhivex_workflow_step_idempotency_key"):
+                        pending_approval.metadata["zhivex_workflow_tool_key"] = tool_context.idempotency_key
                     await emit(
                         AgentToolApprovalEvent(
                             tool_name=_tool_name,
@@ -2497,6 +2494,16 @@ def _resume_messages_from_state(state: AgentRunState) -> list[ModelMessage]:
     return deserialize_messages(cast(list[dict[str, Any]], raw_messages))
 
 
+def _inherit_workflow_step(root: Agent, target: Agent) -> Agent:
+    step_key = root.metadata.get("zhivex_workflow_step_idempotency_key")
+    if not step_key or root is target:
+        return target
+    return replace(
+        target,
+        metadata={**target.metadata, "zhivex_workflow_step_idempotency_key": step_key},
+    )
+
+
 def _find_agent_for_resume(root: Agent, agent_name: str, registry: AgentRegistry) -> Agent | None:
     seen: set[int] = set()
 
@@ -2575,7 +2582,7 @@ def resume_agent_run(
         # Continue with the suspended agent's tools and instructions, while the
         # caller's root agent still owns the output contract across handoffs.
         resume_agent_instance = replace(
-            approval_agent,
+            _inherit_workflow_step(agent, approval_agent),
             run_store=run_store,
             output_type=agent.output_type,
             output_mode=agent.output_mode,
@@ -2588,6 +2595,7 @@ def resume_agent_run(
                 "For a suspended realtime run, reconstruct the agent with a compatible "
                 "language model and the same tools and run store before approving."
             )
+        approval_options = tool_execution if tool_execution is not None else approval_agent.tool_execution
         if approved:
             _validate_resolved_approval_tool(agent=resume_agent_instance, pending=selected_pending, tools=tools)
         claim_pending_approval = getattr(run_store, "claim_pending_approval", None)
@@ -2646,12 +2654,12 @@ def resume_agent_run(
                 approved=approved,
                 reason=reason,
                 tools=tools,
-                tool_execution=tool_execution,
+                tool_execution=approval_options,
                 deps=deps,
                 cancellation_token=cancellation_token,
                 hooks=approval_hooks,
             )
-            if tool_execution is not None and tool_execution.stop_on_error and approval_result.is_error:
+            if approval_options is not None and approval_options.stop_on_error and approval_result.is_error:
                 raise RuntimeError(
                     f'Tool "{approval_result.tool_name}" failed: '
                     f'{approval_result.error.message if approval_result.error else "Unknown tool error."}'

@@ -1,6 +1,12 @@
 # Zhivex AI SDK for Python
 
-Version 0.30.0 is in preparation. It adds GPT-6.3 Astra, GPT-6.2, Gemini 4,
+Version 0.31.0 is in preparation. It adds optional gateway replay limits and
+fixes live-agent redaction, approval recovery and workflow retry keys.
+**Before upgrading**, finish or reconcile in-flight retryable agent steps.
+See the [0.31.0 upgrade guide](docs/releases/0.31.0.md#upgrading).
+
+[Version 0.30.0](https://pypi.org/project/zhivex-ai-sdk/0.30.0/) was published
+on 2026-12-12. It adds GPT-6.3 Astra, GPT-6.2, Gemini 4,
 Qwen4-Max and Claude Haiku 5.5, and fixes streaming fallback, tool execution
 and session recovery. See the [0.30.0 release notes](docs/releases/0.30.0.md)
 for compatibility details and publication status.
@@ -148,6 +154,8 @@ For reproducible development and the minimum/latest dependency matrix, see [depe
 Use `async with HTTPTransport() as transport` and pass `fetch=transport` to provider factories when the application owns the connection pool. For default pools, call `await aclose_default_clients()` on the same event loop during shutdown. Both helpers are available from `zhivex_ai`.
 
 Use stream results as async context managers, or call `await result.aclose()` in a `finally` block, to cancel upstream work on disconnect. Set `stream_buffer_size=4096` for bounded event retention; full replay remains the compatibility default. A lagging consumer receives `ValidationError` instead of silently missing events. See [the streaming example](./examples/text/stream_text.py) and [production guidance](./PRODUCTION_APIS.md).
+
+Set `GatewayConfig(adapters=..., stream_buffer_size=4096)` to limit replay across gateway routes. A positive `stream_buffer_size` on `gateway.stream_text` or `gateway.stream_object` overrides that limit. Object readers rebuild partial JSON from retained deltas. See [gateway streaming](./docs/GATEWAY.md#stream-retention).
 
 The agent runtime, foundation and gateway accept `total_timeout_ms` for one monotonic budget across awaited work, tools, retries and fallbacks. `timeout_ms` retains its per-call meaning; `retry_jitter` is opt-in. Set `Agent(trace_event_limit=4096, ...)` to bound retained trace events and supply the default agent stream buffer limit. The agent's private generation stream retains only its latest event because the runtime consumes callbacks and the final result. Full response text and messages still grow with output; apply output and run limits separately.
 
@@ -1817,6 +1825,8 @@ state = await store.load(result.run_id)
 Built-in stores use optimistic revisions and atomic idempotency/cancellation claims. Pair `AgentCancellationToken` with `cancel_agent_run_tree(..., cancellation_token=token)` when the same process should also interrupt an active provider wait and signal cooperative tools. If an operator cancellation wins while a worker is still active, the durable state remains `cancelled` and the worker raises `AgentRunCancelled` instead of publishing or persisting a late success.
 
 Tools can suspend a run for human approval by returning `ApprovalDecision.require_human(...)` from `approval_policy`. A tool with `requires_approval=True` fails closed if the agent has no approval policy. Load the pending request with `get_pending_agent_approvals(...)`, then call `resume_agent_run(...)` after the user approves or denies the tool call. Built-in run stores atomically claim the approval before executing it, so concurrent resume attempts cannot invoke the same tool twice.
+
+Approval resume inherits the suspended agent's `tool_execution` defaults. When enabling whole-step retries, read [workflow idempotency](./docs/WORKFLOWS.md#step-retries-and-idempotency) before upgrading or retrying writes.
 
 Safety policies compose approval, redaction, and budget defaults without mutating the original agent. Redacted prompt/messages and retained session history are used for persistence and summaries as well as provider input. Runtime instructions remain separate from the saved transcript. Budget checks run between model/tool operations and accumulate across handoffs; local children share the budget when `include_child_runs=True`. See [budget limits and overshoot](docs/OPERATIONS.md#cost-and-budgets).
 

@@ -48,6 +48,13 @@ def safe_code(value):
     return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,100}", value) else None
 
 
+def _resume_command():
+    # The approval fingerprint includes the tool executor's module name.
+    if __package__:
+        return [sys.executable, "-m", f"{__package__}.resume_live_certification"]
+    return [sys.executable, str(Path(__file__).with_name("resume_live_certification.py"))]
+
+
 async def probe(provider_name, model_id, operation, resume_model=None):
     recovery = operation in {"approval-allow-restart", "approval-deny-restart", "approval-concurrent"}
     if recovery and not resume_model:
@@ -64,6 +71,9 @@ async def probe(provider_name, model_id, operation, resume_model=None):
         if not 4800 <= len(audio_input) <= 480000:
             raise ValueError("invalid_audio_fixture_duration")
     wire = Counter()
+    sent = Counter()
+    first_audio_ms = None
+    cancel_requested = False
     diagnostics = []
     connections = []
     executions = []
@@ -77,6 +87,11 @@ async def probe(provider_name, model_id, operation, resume_model=None):
 
         async def send_json(self, payload):
             await self.inner.send_json(payload)
+            for key in ("setup", "clientContent", "realtimeInput", "toolResponse"):
+                if key in payload:
+                    sent[key] += 1
+            if payload.get("type") == "response.create":
+                sent["response.create"] += 1
 
         async def recv_json(self):
             payload = await self.inner.recv_json()
@@ -85,7 +100,7 @@ async def probe(provider_name, model_id, operation, resume_model=None):
                 if event_type:
                     wire[event_type] += 1
                 else:
-                    for key in ("serverContent", "toolCall", "setupComplete", "error"):
+                    for key in ("serverContent", "toolCall", "setupComplete", "sessionResumptionUpdate", "error"):
                         if key in payload:
                             wire[key] += 1
                 error = payload.get("error")
@@ -130,7 +145,9 @@ async def probe(provider_name, model_id, operation, resume_model=None):
             }
     prompt = "Say only: live check passed."
     if operation == "cancel-active":
-        prompt = "Count slowly from one to one hundred."
+        # Leave time to interrupt speech while respecting the brief response
+        # instruction and the audio output budget.
+        prompt = "Please count aloud from one to ten, starting now. Pause briefly between numbers."
     tools = {}
     approval = None
     if operation in {"tool-loop", "approval-suspend"} or recovery:
@@ -169,7 +186,9 @@ async def probe(provider_name, model_id, operation, resume_model=None):
                 ) as stream:
                     async for event in stream.event_stream():
                         events[event.type] += 1
-                        if event.type == "realtime-audio-output":
+                        if event.type == "realtime-audio-output" and event.audio:
+                            if first_audio_ms is None:
+                                first_audio_ms = round((time.monotonic() - started) * 1000)
                             audio_bytes += len(event.audio)
                         if audio_input is not None and event.type == "realtime-start":
                             # Pace microphone-sized frames so provider VAD sees speech and trailing silence.
@@ -183,12 +202,17 @@ async def probe(provider_name, model_id, operation, resume_model=None):
                                 ))
                                 await asyncio.sleep(0.1)
                         if (operation == "cancel" and event.type == "realtime-start") or (
-                            operation == "cancel-active" and event.type == "realtime-audio-output"
+                            operation == "cancel-active" and audio_bytes > 0
                         ):
+                            cancel_requested = True
                             await stream.aclose()
                             break
-                    if operation not in {"cancel", "cancel-active"}:
+                    # A failed stream can end before the cancellation trigger. Collect
+                    # its original exception before checking the durable state.
+                    if not cancel_requested:
                         result = await stream.collect()
+                        if operation in {"cancel", "cancel-active"}:
+                            raise AssertionError("missing_cancellation_trigger")
                         outcome["output_nonempty"] = bool(result.text)
                         normalized = re.sub(r"[^A-Z0-9]", "", result.text.upper())
                         outcome["marker_matched"] = "ORBITSEVEN" in normalized or "ORBIT7" in normalized
@@ -212,12 +236,12 @@ async def probe(provider_name, model_id, operation, resume_model=None):
                 assert connections and all(connection.closed for connection in connections), "connection_not_closed"
                 if recovery:
                     effects = Path(directory) / "effects.log"
-                    helper = Path(__file__).with_name("resume_live_certification.py")
                     async def resume_in_process():
                         process = await asyncio.create_subprocess_exec(
-                            sys.executable, str(helper), "--database", str(Path(directory) / "runs.sqlite3"),
+                            *_resume_command(), "--database", str(Path(directory) / "runs.sqlite3"),
                             "--effects", str(effects), "--provider", provider_name, "--model", resume_model,
                             "--approved", "no" if operation == "approval-deny-restart" else "yes",
+                            cwd=Path(__file__).resolve().parents[1],
                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                         )
                         try:
@@ -244,12 +268,22 @@ async def probe(provider_name, model_id, operation, resume_model=None):
                 outcome.update(status="passed", durable_status=state.status)
         except Exception as error:
             state = await store.find_by_idempotency_key("probe")
+            if operation == "cancel-active":
+                if cancel_requested:
+                    outcome["failure_stage"] = "cancellation"
+                elif sent["clientContent"] or sent["response.create"]:
+                    outcome["failure_stage"] = "awaiting-first-audio"
+                else:
+                    outcome["failure_stage"] = "connection-or-send"
+            if isinstance(error, RuntimeError) and str(error) == "Agent run exceeded max wall time.":
+                outcome["diagnostic_code"] = "AGENT_WALL_TIME_EXCEEDED"
             response = getattr(error, "response", None)
             outcome.update(status="failed", error_type=type(error).__name__, http_status=getattr(response, "status_code", None),
                            durable_status=state.status if state else None)
             if isinstance(error, AssertionError):
                 outcome["assertion"] = safe_code(str(error))
         outcome.update(duration_ms=round((time.monotonic()-started)*1000), audio_bytes=audio_bytes,
+                       first_audio_ms=first_audio_ms, sent_events=dict(sent), cancel_requested=cancel_requested,
                        tool_executions=len(executions), events=dict(events), wire_events=dict(wire),
                        diagnostics=diagnostics, connections_closed=bool(connections) and all(c.closed for c in connections))
     return outcome

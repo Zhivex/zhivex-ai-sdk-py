@@ -1090,3 +1090,86 @@ class WorkflowGraphTests(unittest.IsolatedAsyncioTestCase):
                 ],
                 edges=[WorkflowEdge("one", "two", definition_revision="")],
             )
+
+
+async def test_retry_keeps_logical_effect_identity():
+    keys = []
+
+    async def record(payload, context):
+        keys.append(context.idempotency_key)
+        return "ok"
+
+    class RetryModel:
+        provider = "mock"
+        model_id = "retry"
+        capabilities = create_mock_language_model().capabilities
+        calls = 0
+
+        async def generate(self, input):
+            self.calls += 1
+            if self.calls == 2:
+                raise ProviderHTTPError("retry", 503)
+            if self.calls == 4:
+                return GenerateResult(text="done", finish_reason="stop")
+            payload = {"a": 1, "b": 2} if self.calls == 1 else {"b": 2, "a": 1}
+            parts = [
+                ToolCallPart(tool_call=ToolCall(id=f"call-{self.calls}-{i}", name="write", input=data))
+                for i, data in enumerate([payload, payload, {"a": 3}])
+            ]
+            return GenerateResult(
+                messages=[ModelMessage(role="assistant", parts=parts)],
+                finish_reason="tool-calls",
+            )
+
+    agent = Agent(
+        name="worker",
+        model=RetryModel(),
+        tools={"write": tool(name="write", schema=dict, execute=record)},
+    )
+    step = WorkflowStep(
+        "step",
+        agent,
+        max_retries=0,
+        retry_policy=WorkflowRetryPolicy(max_attempts=2, backoff_ms=0),
+    )
+    graph = WorkflowBuilder("retry").add_step(step, entrypoint=True).build()
+    result = await graph.run(prompt="test")
+    assert result.status == "completed"
+    assert len(keys) == 6
+    assert all(keys)
+    assert len(set(keys[:3])) == 3
+    assert keys[:3] == keys[3:]
+
+
+async def test_retryable_step_keeps_pending_operation_key_through_approval():
+    keys = []
+
+    async def record(payload, context):
+        keys.append(context.idempotency_key)
+        return "ok"
+
+    store = create_in_memory_agent_run_store()
+    call = ToolCall(id="provider-id", name="write", input={})
+    model = create_mock_language_model(responses=[
+        GenerateResult(
+            messages=[ModelMessage(role="assistant", parts=[ToolCallPart(tool_call=call)])],
+            finish_reason="tool-calls",
+        ),
+        GenerateResult(text="done", finish_reason="stop"),
+    ])
+    agent = Agent(
+        name="worker", model=model, run_store=store,
+        tools={"write": tool(name="write", schema=dict, execute=record)},
+        approval_policy=lambda _: ApprovalDecision.require_human(),
+    )
+    step = WorkflowStep("step", agent, retry_policy=WorkflowRetryPolicy(max_attempts=2))
+    graph = WorkflowBuilder("retry").add_step(step, entrypoint=True).build()
+    suspended = await graph.run(prompt="test")
+    state = await store.load(suspended.checkpoint.nodes["step"].child_run_id)
+    pending = state.pending_approvals[0]
+    assert pending.tool_call_id == "provider-id"
+    assert not keys
+    result = await resume_workflow(graph, suspended.run_id, approval_id=pending.id, approved=True)
+    assert result.status == "completed"
+    assert keys == [pending.metadata["zhivex_workflow_tool_key"]]
+    assert keys[0].startswith(suspended.checkpoint.nodes["step"].idempotency_key + ":op:")
