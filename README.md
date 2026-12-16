@@ -1,6 +1,6 @@
 # Zhivex AI SDK for Python
 
-[Version 0.31.0](https://pypi.org/project/zhivex-ai-sdk/0.31.0/) was published
+Version 0.31.0 was published on [PyPI](https://pypi.org/project/zhivex-ai-sdk/0.31.0/)
 on 2026-12-16 (UTC). It adds optional gateway replay limits and fixes
 live-agent redaction, approval recovery and workflow retry keys.
 
