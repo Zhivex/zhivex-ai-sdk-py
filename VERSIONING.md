@@ -1,6 +1,6 @@
 # Versioning
 
-The [0.31.0 candidate](docs/releases/0.31.0.md) adds optional gateway replay
+The [0.31.0 release](docs/releases/0.31.0.md) adds optional gateway replay
 limits. The tool key format changes for agent steps with whole-step retries.
 [Reconcile pending effects](docs/releases/0.31.0.md#upgrading) before switching versions.
 
@@ -110,7 +110,7 @@ Experimental APIs are intended for evaluation. They should be consumed behind an
 
 This policy governs the current `Beta` phase of the SDK. The goal is to keep the documented stable surface predictable while release evidence is captured from built artifacts before a future stable release.
 
-## Unreleased resource lifecycle additions
+## Resource lifecycle and replay compatibility
 
 `HTTPTransport` and `aclose_default_clients` are additive Stable root exports. Default HTTP pools are owned by the running event loop and request timeouts no longer create additional pools. Applications must close the default pool before closing its event loop, or use an application-owned `HTTPTransport` lifespan. Borrowed httpx clients remain caller-owned.
 

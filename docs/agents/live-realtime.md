@@ -127,6 +127,6 @@ Every `RealtimeEvent` variant is importable from `zhivex_ai.live`, including
 these notifications to manage connections; the runtime does not reconnect or
 replay external effects automatically.
 
-The [current Stable candidate status](../releases/2026-09-18-realtime-stable-candidate.md)
-separates the unreleased compatibility promotion from local live validation and
-outstanding protected release certification.
+The [September compatibility report](../releases/2026-09-18-realtime-stable-candidate.md)
+documents the original Stable proposal. The [0.31.0 release checks](../releases/0.31.0.md#verification-and-publication)
+covered text and agent operations. Realtime provider sessions require separate validation.

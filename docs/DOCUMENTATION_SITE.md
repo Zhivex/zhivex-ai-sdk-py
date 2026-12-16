@@ -13,8 +13,8 @@ frontend, generated reference, documentation tests and Vercel deployment.
 
 The versioned reference describes a published wheel, not the current checkout.
 The links above target Python 0.28.3 (`59580d2`). For later releases, consult
-the repository notes for [0.28.4](releases/0.28.4.md), [0.29.0](releases/0.29.0.md)
-and [0.30.0](releases/0.30.0.md).
+the repository notes for [0.28.4](releases/0.28.4.md), [0.29.0](releases/0.29.0.md),
+[0.30.0](releases/0.30.0.md) and [0.31.0](releases/0.31.0.md).
 This repository does not build or deploy sdk.zhivex.ai.
 The package remains Beta; individual public APIs retain Stable/Beta/Experimental
 labels. Documentation checks do not certify live provider availability.

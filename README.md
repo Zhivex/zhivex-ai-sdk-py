@@ -1,9 +1,12 @@
 # Zhivex AI SDK for Python
 
-Version 0.31.0 is in preparation. It adds optional gateway replay limits and
-fixes live-agent redaction, approval recovery and workflow retry keys.
+[Version 0.31.0](https://pypi.org/project/zhivex-ai-sdk/0.31.0/) was published
+on 2026-12-16 (UTC). It adds optional gateway replay limits and fixes
+live-agent redaction, approval recovery and workflow retry keys.
+
 **Before upgrading**, finish or reconcile in-flight retryable agent steps.
-See the [0.31.0 upgrade guide](docs/releases/0.31.0.md#upgrading).
+See the [upgrade guide](docs/releases/0.31.0.md#upgrading) and
+[verified distribution hashes](docs/releases/0.31.0.md#verification-and-publication).
 
 [Version 0.30.0](https://pypi.org/project/zhivex-ai-sdk/0.30.0/) was published
 on 2026-12-12. It adds GPT-6.3 Astra, GPT-6.2, Gemini 4,
@@ -390,6 +393,9 @@ Tool support now follows the same rule everywhere:
 ```bash
 pip install zhivex-ai-sdk
 ```
+
+To install the exact [0.31.0 release](https://pypi.org/project/zhivex-ai-sdk/0.31.0/),
+run `python -m pip install "zhivex-ai-sdk==0.31.0"`.
 
 Optional extras:
 
