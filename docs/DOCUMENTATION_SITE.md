@@ -12,8 +12,9 @@ frontend, generated reference, documentation tests and Vercel deployment.
 - [Release notes](https://sdk.zhivex.ai/doc/releases)
 
 The versioned reference describes a published wheel, not the current checkout.
-The portal's current Python documentation is 0.28.3 (`59580d2`). PyPI 0.28.4 and
-0.29.0 are published from this repository; their guides are not on the portal yet.
+The links above target Python 0.28.3 (`59580d2`). For later releases, consult
+the repository notes for [0.28.4](releases/0.28.4.md), [0.29.0](releases/0.29.0.md)
+and [0.30.0](releases/0.30.0.md).
 This repository does not build or deploy sdk.zhivex.ai.
 The package remains Beta; individual public APIs retain Stable/Beta/Experimental
 labels. Documentation checks do not certify live provider availability.

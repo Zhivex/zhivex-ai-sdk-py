@@ -1,6 +1,10 @@
 # Support Policy
 
-The [0.30.0 candidate](docs/releases/0.30.0.md) preserves the provider tiers.
+The [0.31.0 candidate](docs/releases/0.31.0.md) keeps Python 3.11 as the minimum
+and preserves provider tiers. Local integration results apply to the tested
+models and package builds only.
+
+The [0.30.0 release](docs/releases/0.30.0.md) preserves the provider tiers.
 Check the release notes for updated MCP and OpenTelemetry dependency ranges.
 
 The published 0.29.0 release adds an **Experimental**, application-owned OpenAI Responses GA

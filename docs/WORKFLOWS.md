@@ -330,6 +330,10 @@ step = WorkflowStep(
 
 Without `retry_if`, step retries are limited to retryable `ProviderHTTPError` failures. A custom sync or async predicate can opt into other errors. The logical step idempotency identity remains stable across attempts and is propagated to agent tool execution, but the application must use it when deduplicating writes. Do not retry an operation whose external outcome is unknown unless the destination supports idempotency or reconciliation.
 
+For agent steps configured with `max_attempts > 1`, the SDK derives each tool's `ToolExecutionContext.idempotency_key` from the logical step key, tool name, a digest of the model's JSON arguments with sorted object keys, and the occurrence number of that combination in the attempt. The provider's `tool_call_id` is still available for correlation. Repeated identical operations in one attempt have distinct keys. A pending approval preserves the allocated key.
+
+The key matches across attempts when the model requests the same operation and occurrence. Changed inputs, omitted repetitions, or a different business intent can make that mapping ambiguous. Use a durable application operation ID and reconcile uncertain effects before retrying. Destinations must enforce deduplication. Before upgrading from provider-ID-based keys, finish or reconcile active retryable steps. Ordinary agent calls and steps without whole-step retries keep their previous key format.
+
 ## External Runtime Adapter Contracts
 
 The adapter layer defines JSON envelopes and callback boundaries for dispatching a graph step through an application-owned workflow engine integration:

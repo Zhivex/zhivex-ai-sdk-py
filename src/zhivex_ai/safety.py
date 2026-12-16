@@ -24,6 +24,7 @@ from .types import (
     TextPart,
     ToolCallPart,
     ToolExecutionOptions,
+    ToolExecutionResult,
     ToolResultPart,
 )
 
@@ -72,21 +73,19 @@ class RedactionPolicy:
                         )
                     )
                 elif isinstance(part, ToolResultPart):
-                    error = part.tool_result.error
-                    parts.append(
-                        replace(
-                            part,
-                            tool_result=replace(
-                                part.tool_result,
-                                output=self.redact_json(part.tool_result.output),
-                                error=replace(error, message=self.redact_text(error.message)) if error else None,
-                            ),
-                        )
-                    )
+                    parts.append(replace(part, tool_result=self._redact_tool_result(part.tool_result)))
                 else:
                     parts.append(part)
             redacted.append(ModelMessage(role=message.role, parts=parts))
         return redacted
+
+    def _redact_tool_result(self, result: ToolExecutionResult) -> ToolExecutionResult:
+        error = result.error
+        return replace(
+            result,
+            output=self.redact_json(result.output),
+            error=replace(error, message=self.redact_text(error.message)) if error else None,
+        )
 
     async def input_guardrail(self, request: InputGuardrailRequest) -> GuardrailResult:
         request.messages[:] = self.redact_messages(request.messages)
@@ -111,6 +110,12 @@ class RedactionPolicy:
             for step in request.result.steps:
                 step.request.messages = self.redact_messages(step.request.messages)
         return GuardrailResult()
+
+
+def _redaction_policies(guardrails: list[Any]) -> list[RedactionPolicy]:
+    # The same instance can own both the input and output guardrails.
+    owners = (getattr(guardrail, "__self__", None) for guardrail in guardrails)
+    return list({id(owner): owner for owner in owners if isinstance(owner, RedactionPolicy)}.values())
 
 
 @dataclass(slots=True)

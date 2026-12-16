@@ -1,6 +1,10 @@
 # Stability
 
-The [0.30.0 candidate](docs/releases/0.30.0.md) keeps the Stable core and
+The [0.31.0 candidate](docs/releases/0.31.0.md) preserves the Stable exports,
+workflow checkpoint schema and replay defaults. The live-agent redaction policy
+remains Beta.
+
+The [0.30.0 release](docs/releases/0.30.0.md) keeps the Stable core and
 the Beta catalog snapshot. Persistent reasoning remains Beta on the native
 OpenAI Responses client. OpenRouter remains Experimental.
 
@@ -79,6 +83,8 @@ These APIs are the supported public contract for application code and production
 - Workflow failures: `WorkflowConflictError`, `WorkflowLeaseLostError`, `WorkflowDefinitionMismatchError`, `WorkflowRunNotFoundError`, and `WorkflowInterruptError`
 - Core errors: `AgentEventDeliveryError`, `AgentRunCancelled`, `ProviderHTTPError`, `ToolExecutionOutcomeUnknown`, `ConfigurationError`, `ValidationError`, `UnsupportedFeatureError`
 - HTTP and SSE helpers: `HTTPResponse`, `stream_sse`, `to_sse_response`, `to_sse_stream`, `to_text_stream`, `to_text_stream_response`, `to_ui_message_stream_response`
+
+Gateway text and object streams accept the optional `stream_buffer_size` setting on `GatewayConfig` and individual calls. The Stable default preserves full replay. A positive limit bounds stored source and terminal events. Derived object deltas and partials retain their public event shapes.
 
 The Stable surface is the agent-first core contract plus the application-owned workflow orchestration primitives required to coordinate it durably. Stable workflows do not turn external effects into distributed transactions: destinations still need idempotency, fencing, an outbox, or reconciliation.
 

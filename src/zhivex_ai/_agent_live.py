@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
+from ._agent_budget import after_tool, before_tool, enter_budget_scope, exit_budget_scope
 from ._agent_context import _text_from_message as _text_from_message
 from ._agent_contracts import AgentCancellationToken as AgentCancellationToken
 from ._agent_contracts import AgentContext as AgentContext
@@ -215,7 +216,20 @@ def stream_live_agent_impl(
             updated_at_ms=started_at_ms,
             metadata={"orchestration_path": [live_agent.name], "realtime": True},
         )
-        transcript = list(resolved_session.messages)
+        from .safety import _redaction_policies
+
+        policies = _redaction_policies(
+            [*live_agent.input_guardrails, *live_agent.output_guardrails]
+        )
+
+        def retained_text(text: str) -> str:
+            for policy in policies:
+                text = policy.redact_text(text)
+            return text
+
+        # Input guardrails can replace the session history. Never persist a
+        # stale snapshot, including when an earlier hook fails.
+        transcript: list[ModelMessage] = []
         tool_results: list[ToolExecutionResult] = []
         assistant_buffer: list[str] = []
         last_assistant_text = ""
@@ -390,6 +404,7 @@ def stream_live_agent_impl(
                 structured_output_instructions=structured_output_instructions,
             )
             _persist_active_skills(resolved_session, active_skill_activations)
+            guarded_new_messages: list[ModelMessage] = []
             guarded_input = await resolved_runtime._run_input_guardrails(
                 agent=live_agent,
                 run_id=run_id,
@@ -399,11 +414,13 @@ def stream_live_agent_impl(
                 context=context,
                 trace=trace,
                 emit=emit_agent,
+                caller_message_count=(
+                    len(live_messages) if live_messages is not None else int(live_prompt is not None)
+                ),
+                caller_messages=guarded_new_messages,
             )
             input_messages = guarded_input.messages
-            guarded_new_messages = (
-                input_messages[-len(live_messages) :] if live_messages else []
-            )
+            transcript = list(resolved_session.messages)
             wrapped_tools = resolved_runtime._wrap_agent_tools(
                 agent=live_agent,
                 registry=registry_instance,
@@ -536,12 +553,12 @@ def stream_live_agent_impl(
                         if not event.is_final:
                             transcript_buffer.append(event.text)
                     if event.role == "user" and event.is_final and event.text:
-                        transcript.append(create_text_message("user", event.text))
+                        transcript.append(create_text_message("user", retained_text(event.text)))
                     if event.role == "assistant" and event.is_final:
                         text = event.text or "".join(assistant_buffer)
                         if text:
                             last_assistant_text = text
-                            transcript.append(create_text_message("assistant", text))
+                            transcript.append(create_text_message("assistant", retained_text(text)))
                             assistant_buffer.clear()
                             transcript_buffer.clear()
                     continue
@@ -557,6 +574,7 @@ def stream_live_agent_impl(
                         raise ValidationError(
                             "Realtime tool calls require a non-empty ID."
                         )
+                    before_tool()
                     seen_tool_calls[event.tool_call.id] = event.tool_call
                     awaiting_tool_response = True
                     await emit_agent(AgentToolCallEvent(tool_call=event.tool_call))
@@ -622,15 +640,18 @@ def stream_live_agent_impl(
                             ]
                             raise
                         await check_cancelled()
-                        if (
-                            live_tool_execution is not None
-                            and live_tool_execution.stop_on_error
-                            and tool_result.is_error
-                        ):
-                            raise RuntimeError(
-                                f'Tool "{tool_result.tool_name}" failed: '
-                                f"{tool_result.error.message if tool_result.error else 'Unknown tool error.'}"
-                            )
+                    after_tool(is_error=tool_result.is_error)
+                    for policy in policies:
+                        tool_result = policy._redact_tool_result(tool_result)
+                    if (
+                        live_tool_execution is not None
+                        and live_tool_execution.stop_on_error
+                        and tool_result.is_error
+                    ):
+                        raise RuntimeError(
+                            f'Tool "{tool_result.tool_name}" failed: '
+                            f"{tool_result.error.message if tool_result.error else 'Unknown tool error.'}"
+                        )
                     tool_results.append(tool_result)
                     transcript.append(
                         ModelMessage(role="tool", parts=[tool_result_part(tool_result)])
@@ -668,7 +689,7 @@ def stream_live_agent_impl(
                 last_assistant_text = "".join(assistant_buffer)
                 if last_assistant_text:
                     transcript.append(
-                        create_text_message("assistant", last_assistant_text)
+                        create_text_message("assistant", retained_text(last_assistant_text))
                     )
             guarded_output = await resolved_runtime._run_output_guardrails(
                 agent=live_agent,
@@ -848,6 +869,10 @@ def stream_live_agent_impl(
                     await persist_cancelled("Realtime agent task cancelled.")
                     raise
             failure_error = _execution_error(caught)
+            if not transcript:
+                transcript = list(resolved_session.messages)
+                for policy in policies:
+                    transcript = policy.redact_messages(transcript)
             trace.finished_at_ms = _now_ms()
             resolved_session.messages = _strip_runtime_system_messages(
                 transcript, resolved_instructions
@@ -857,7 +882,7 @@ def stream_live_agent_impl(
                     run_id=run_id,
                     agent_name=live_agent.name,
                     session=resolved_session,
-                    text=last_assistant_text,
+                    text=retained_text(last_assistant_text),
                     finish_reason="error",
                     steps=[],
                     messages=list(resolved_session.messages),
@@ -875,7 +900,7 @@ def stream_live_agent_impl(
                             idempotency_key=idempotency_key,
                             started_at_ms=started_at_ms,
                             finished_at_ms=trace.finished_at_ms,
-                            error=str(failure_error),
+                            error=retained_text(str(failure_error)),
                         ),
                     )
                 except AgentRunCancelled as cancelled:
@@ -920,7 +945,11 @@ def stream_live_agent_impl(
         index: int, current: AgentRunRequest[Any, Any]
     ) -> AgentRunResult[Any]:
         if index >= len(resolved_middleware):
-            return await run_live_impl(current)
+            _, token = enter_budget_scope(current.agent.output_guardrails)
+            try:
+                return await run_live_impl(current)
+            finally:
+                exit_budget_scope(token)
 
         async def call_next(
             next_request: AgentRunRequest[Any, Any],

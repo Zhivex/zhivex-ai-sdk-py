@@ -197,12 +197,15 @@ async def _execute_resolved_approval_tool(
             f'Pending approval "{pending.id}" no longer matches the registered tool definition. '
             "Start a new agent run to approve the current tool version."
         )
+    step_key = agent.metadata.get("zhivex_workflow_step_idempotency_key")
+    saved_key = pending.metadata.get("zhivex_workflow_tool_key")
     context = ToolExecutionContext(
         tool_name=pending.name,
         tool_call_id=pending.tool_call_id or pending.id,
         idempotency_key=(
-            f"{agent.metadata.get('zhivex_workflow_step_idempotency_key') or state.run_id}:"
-            f"{pending.tool_call_id or pending.name}"
+            saved_key
+            if step_key and isinstance(saved_key, str) and saved_key.startswith(f"{step_key}:")
+            else f"{step_key or state.run_id}:{pending.tool_call_id or pending.name}"
         ),
         run_id=state.run_id,
         session_id=state.session_id or "",

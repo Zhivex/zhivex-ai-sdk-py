@@ -26,6 +26,7 @@ flowchart TD
 | --- | --- |
 | `_agent_contracts` | Context, approvals, guardrails, events, trace and result contracts |
 | `_agent_context` | Shared message formatting |
+| `_tool_execution` | Shared sync/async callable dispatch without retaining request closures, and per-attempt workflow tool identities |
 | `_agent_tools` | Local/HTTP/MCP runtimes, discovery and tool fingerprints |
 | `_agent_execution` | Cancellation, lifecycle hooks, instructions and context preparation |
 | `_agent_approvals` | Approval policy normalization and approved-tool execution |

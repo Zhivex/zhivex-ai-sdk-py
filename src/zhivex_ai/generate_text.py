@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from copy import deepcopy
-from functools import lru_cache
 from typing import Any, cast
 
 from ._agent_budget import before_model, after_model, before_tool, after_tool
 from ._agent_contracts import GuardrailTripwireTriggered
+from ._tool_execution import _invoke_tool_callable_async, tool_idempotency_key
 from ._streaming import Broadcast, DEFAULT_STREAM_BUFFER_SIZE, OwnedStream
 from ._computer_execution import computer_effect_scope
 from .errors import (
@@ -254,15 +253,6 @@ def _to_request(
     )
 
 
-async def _invoke_tool_callable_async(execute: Any, parsed: Any, context: ToolExecutionContext) -> Any:
-    is_async = inspect.iscoroutinefunction(execute) or inspect.iscoroutinefunction(getattr(execute, "__call__", None))
-    if is_async:
-        output = _invoke_tool_callable(execute, parsed, context)
-    else:
-        output = await asyncio.to_thread(_invoke_tool_callable, execute, parsed, context)
-    return await output if inspect.isawaitable(output) else output
-
-
 async def _execute_tool(call: ToolCall, tools: ToolSet | None, timeout_ms: int | None = None) -> ToolExecutionResult:
     tool = tools.get(call.name) if tools else None
     if tool is None:
@@ -285,11 +275,7 @@ async def _execute_tool(call: ToolCall, tools: ToolSet | None, timeout_ms: int |
     with computer_effect_scope(enabled=call.provider_metadata.get("item_type") == "computer_call"):
         try:
             idempotency_prefix = str(callable_tool.metadata.get("zhivex_tool_idempotency_prefix") or "").strip()
-            idempotency_key = (
-                f"{idempotency_prefix}:{call.id or call.name}"
-                if idempotency_prefix
-                else call.id or f"{call.name}:tool-call"
-            )
+            idempotency_key = tool_idempotency_key(idempotency_prefix, call)
             context: ToolExecutionContext[Any] = ToolExecutionContext(
                 tool_name=call.name,
                 tool_call_id=call.id,
@@ -338,37 +324,6 @@ async def _execute_tool(call: ToolCall, tools: ToolSet | None, timeout_ms: int |
                 is_error=True,
                 provider_metadata=dict(call.provider_metadata),
             )
-
-
-def _invoke_tool_callable(execute: Any, parsed: Any, context: ToolExecutionContext) -> Any:
-    mode = _tool_callable_mode(execute)
-    if mode == "kwargs":
-        return execute(parsed, context=context)
-    if mode == "positional":
-        return execute(parsed, context)
-    return execute(parsed)
-
-
-@lru_cache(maxsize=256)
-def _tool_callable_mode(execute: Any) -> str:
-    try:
-        signature = inspect.signature(execute)
-    except (TypeError, ValueError):
-        return "single"
-
-    parameters = list(signature.parameters.values())
-    if any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters):
-        return "kwargs"
-    if any(parameter.name == "context" for parameter in parameters):
-        return "kwargs"
-    positional = [
-        parameter
-        for parameter in parameters
-        if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    if len(positional) >= 2:
-        return "positional"
-    return "single"
 
 
 async def _execute_tools(

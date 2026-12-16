@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zhivex-ai-sdk"
-version = "0.30.0"
+version = "0.31.0"
 description = "Provider-portable Python runtime for building reliable AI agents"
 readme = "README.md"
 license = { text = "MIT" }
@@ -144,6 +144,7 @@ files = [
   "src/zhivex_ai/_http.py",
   "src/zhivex_ai/_sse.py",
   "src/zhivex_ai/_streaming.py",
+  "src/zhivex_ai/_tool_execution.py",
   "src/zhivex_ai/_agent_persistence.py",
   "src/zhivex_ai/_agent_contracts.py",
   "src/zhivex_ai/_agent_context.py",

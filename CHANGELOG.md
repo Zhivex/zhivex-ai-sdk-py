@@ -19,7 +19,24 @@ Related documents:
 
 ## Unreleased
 
-## 0.30.0 — Unreleased
+## 0.31.0 — Unreleased
+
+### Added
+
+- Gateway text and object streams accept an optional `stream_buffer_size` on the config or call. Full replay remains the default.
+
+### Changed
+
+- Retrying an agent step with `WorkflowRetryPolicy(max_attempts>1)` now derives tool keys from the step, tool name, canonical JSON input and occurrence instead of the provider call ID. Finish or reconcile in-flight retries before upgrading. See [workflow idempotency](docs/WORKFLOWS.md#step-retries-and-idempotency).
+
+### Fixed
+
+- Qwen smoke reports retain completed operations and identify the failed step with a sanitized diagnostic code. Live cancellation probes preserve errors raised before audio arrives. Recovery probes keep tool module names consistent when launched as scripts or modules.
+- Live agents retain redacted history, intermediate transcripts and tool results across completion, suspension and failure. Tool errors, including unknown tools, count toward the live error budget.
+- Approval resume inherits the suspended agent's tool timeout and error policy unless the caller supplies options. Tool dispatch releases request-scoped executors after use.
+- Object streams reconstruct partial JSON for each reader without retaining a snapshot per delta.
+
+## 0.30.0 — 2026-12-12
 
 ### Added
 

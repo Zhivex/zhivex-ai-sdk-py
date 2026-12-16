@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import time
+import weakref
 from collections.abc import AsyncIterable
 from unittest import IsolatedAsyncioTestCase
 
+import pytest
+
 from zhivex_ai import (
     Agent,
+    ApprovalDecision,
     ToolExecutionOptions,
     ToolExecutionOutcomeUnknown,
     create_in_memory_agent_run_store,
     create_text_message,
+    resume_agent_run,
     run_agent,
     tool,
 )
@@ -126,3 +132,74 @@ class ToolTimeoutSafetyTests(IsolatedAsyncioTestCase):
                 prompt="write",
                 tool_execution=ToolExecutionOptions(timeout_ms=0),
             )
+
+
+async def slow(payload):
+    await asyncio.sleep(0.1)
+    return "ok"
+
+
+async def failed(payload):
+    raise ValueError("synthetic error")
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize(
+    "executor,expected", [(slow, ToolExecutionOutcomeUnknown), (failed, RuntimeError)]
+)
+async def test_resume_inherits_tool_options_unless_overridden(executor, expected, explicit):
+    options = ToolExecutionOptions(timeout_ms=20, stop_on_error=True)
+    agent = Agent(
+        name="worker",
+        model=TimeoutToolModel(),
+        run_store=create_in_memory_agent_run_store(),
+        tools={"write": tool(name="write", schema=dict, execute=executor)},
+        approval_policy=lambda _: ApprovalDecision.require_human(),
+        tool_execution=None if explicit else options,
+    )
+    res = await run_agent(agent=agent, prompt="test")
+    assert res.state.status == "suspended"
+    with pytest.raises(expected):
+        await resume_agent_run(
+            agent=agent,
+            run_id=res.run_id,
+            approved=True,
+            tool_execution=options if explicit else None,
+        )
+    assert agent.model.calls == 1
+
+
+async def test_resume_explicit_options_override_agent_defaults():
+    agent = Agent(
+        name="worker",
+        model=TimeoutToolModel(),
+        run_store=create_in_memory_agent_run_store(),
+        tools={"write": tool(name="write", schema=dict, execute=failed)},
+        approval_policy=lambda _: ApprovalDecision.require_human(),
+        tool_execution=ToolExecutionOptions(stop_on_error=True),
+    )
+    pending = await run_agent(agent=agent, prompt="test")
+    result = await resume_agent_run(
+        agent=agent, run_id=pending.run_id, tool_execution=ToolExecutionOptions(stop_on_error=False)
+    )
+    assert result.text == "done"
+
+
+async def test_release_request_dependency():
+    class Dependency:
+        pass
+
+    async def invoke():
+        dep = Dependency()
+        agent = Agent(
+            name="worker",
+            model=TimeoutToolModel(),
+            tools={"write": tool(name="write", schema=dict, execute=lambda _: "ok")},
+        )
+        await run_agent(agent=agent, prompt="test", deps=dep)
+        return weakref.ref(dep)
+
+    ref = await invoke()
+    await asyncio.sleep(0)
+    gc.collect()
+    assert ref() is None

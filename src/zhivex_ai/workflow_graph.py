@@ -7,12 +7,13 @@ import inspect
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 from uuid import uuid4
 
+from ._tool_execution import workflow_tool_scope
 from .agent import AgentObserver, AgentRunResult, AgentSession, create_agent_session, resume_agent_run, run_agent
 from .agent_state import AgentChildRun, AgentRunState, AgentRunStep, AgentRunStore
 from .errors import (
@@ -1231,17 +1232,19 @@ class WorkflowGraph:
                     "workflow_step": node_name,
                 },
             )
-            result = await run_agent(
-                agent=step_agent,
-                session=isolated_session,
-                prompt=prompt,
-                deps=deps,
-                parent_run_id=checkpoint.run_id,
-                timeout_ms=step.timeout_ms,
-                max_retries=step.max_retries,
-                idempotency_key=f"{step_key}:attempt:{attempt}",
-                observer=self.observer,
-            )
+            retryable_step = step.retry_policy is not None and step.retry_policy.max_attempts > 1
+            with workflow_tool_scope(step_key) if retryable_step else nullcontext():
+                result = await run_agent(
+                    agent=step_agent,
+                    session=isolated_session,
+                    prompt=prompt,
+                    deps=deps,
+                    parent_run_id=checkpoint.run_id,
+                    timeout_ms=step.timeout_ms,
+                    max_retries=step.max_retries,
+                    idempotency_key=f"{step_key}:attempt:{attempt}",
+                    observer=self.observer,
+                )
         except Exception as error:
             return _NodeExecution(status="failed", error=error)
         status: Literal["completed", "suspended"] = (

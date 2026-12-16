@@ -8,12 +8,15 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
 from pydantic import BaseModel, ConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +31,7 @@ from zhivex_ai import (  # noqa: E402
     Agent,
     AudioInput,
     LanguageModel,
+    ParseError,
     PortableDocument,
     PortableRetrievalConfig,
     ReasoningConfig,
@@ -105,11 +109,30 @@ class _PortableStructuredSmokeOutput(BaseModel):
     nonce: str
 
 
+class _SmokeOutputMismatch(RuntimeError):
+    """A successful request did not produce the expected synthetic marker."""
+
+
 class _ProviderOperationError(RuntimeError):
-    def __init__(self, *, completed_operations: set[str], cause: BaseException) -> None:
+    def __init__(self, *, completed_operations: set[str], cause: BaseException, operation: str | None = None) -> None:
         super().__init__(str(cause))
         self.completed_operations = frozenset(completed_operations)
         self.cause = cause
+        self.operation = operation
+
+
+@contextmanager
+def _record_operation(completed: set[str] | None, name: str) -> Iterator[None]:
+    if completed is None:
+        yield
+        return
+    try:
+        yield
+    except Exception as error:
+        raise _ProviderOperationError(
+            completed_operations=completed, operation=name, cause=error,
+        ) from error
+    completed.add(name)
 
 
 def _source_package_version() -> str:
@@ -312,6 +335,7 @@ def _write_release_smoke_evidence(
     executed_operations: dict[str, set[str]],
     blocked_providers: set[str] | dict[str, str] | None = None,
     failed_providers: set[str] | dict[str, str] | None = None,
+    failed_operations: dict[str, str] | None = None,
     failures: int,
 ) -> None:
     raw_path = os.getenv("ZHIVEX_SMOKE_EVIDENCE_PATH")
@@ -387,6 +411,8 @@ def _write_release_smoke_evidence(
             operation: "passed"
             for operation in sorted(executed_operations.get(provider, set()))
         }
+        if failed_operations and provider in failed_operations:
+            operations[failed_operations[provider]] = operation_status
         if policy is not None:
             requirement = policy.get("required_providers", {}).get(provider, {})
             for operation in requirement.get("operations", []):
@@ -535,6 +561,14 @@ def _failure_diagnostic_code(provider: str, error: BaseException) -> str:
             }:
                 return "VLLM_DEPLOYMENT_UNAVAILABLE"
             current = current.__cause__ or current.__context__
+    if isinstance(error, (TimeoutError, httpx.TimeoutException)) or status == 408:
+        return "PROVIDER_TIMEOUT"
+    if isinstance(error, _SmokeOutputMismatch):
+        return "SMOKE_OUTPUT_MISMATCH"
+    if isinstance(error, ParseError):
+        return "PROVIDER_PARSE_FAILED"
+    if isinstance(status, int) and 400 <= status < 500:
+        return "PROVIDER_REQUEST_REJECTED"
     return "PROVIDER_EXECUTION_FAILED"
 
 
@@ -617,13 +651,13 @@ async def _run_agent_tool_smoke(*, provider: str, model: LanguageModel) -> None:
     )
     matching_results = [item for item in result.tool_results if item.tool_name == "validate_agent_smoke"]
     if executions != [{"nonce": nonce}]:
-        raise RuntimeError("agent tool executed with unexpected inputs or count")
+        raise _SmokeOutputMismatch("agent tool executed with unexpected inputs or count")
     if len(matching_results) != 1 or matching_results[0].is_error:
-        raise RuntimeError("agent smoke did not return exactly one successful local tool result")
+        raise _SmokeOutputMismatch("agent smoke did not return exactly one successful local tool result")
     if matching_results[0].output != {"nonce": nonce, "validated": True}:
-        raise RuntimeError("agent smoke returned an unexpected tool result")
+        raise _SmokeOutputMismatch("agent smoke returned an unexpected tool result")
     if not _matches_smoke_token(result.text, "AGENT_SMOKE_OK"):
-        raise RuntimeError("agent smoke returned unexpected final text")
+        raise _SmokeOutputMismatch("agent smoke returned unexpected final text")
 
 
 async def _run_portable_certification(
@@ -637,38 +671,36 @@ async def _run_portable_certification(
     marker = provider.replace("-", "_")
     stream_token = f"ZHIVEX_{marker.upper()}_STREAM_OK"
     structured_nonce = f"zhivex-{marker}-structured-smoke"
-    streamed = await stream_text(
-        model=model,
-        prompt=f"Reply with exactly {stream_token}.",
-        reasoning=reasoning,
-        max_tokens=512,
-        max_retries=1,
-        retry_backoff_ms=250,
-        timeout_ms=20_000,
-    ).collect()
-    if not _matches_smoke_token(streamed.text, stream_token):
-        raise RuntimeError(f"{provider} streaming smoke returned unexpected text")
-    if completed_operations is not None:
-        completed_operations.add("streaming")
+    with _record_operation(completed_operations, "streaming"):
+        streamed = await stream_text(
+            model=model,
+            prompt=f"Reply with exactly {stream_token}.",
+            reasoning=reasoning,
+            max_tokens=512,
+            max_retries=1,
+            retry_backoff_ms=250,
+            timeout_ms=20_000,
+        ).collect()
+        if not _matches_smoke_token(streamed.text, stream_token):
+            raise _SmokeOutputMismatch(f"{provider} streaming smoke returned unexpected text")
 
-    structured = await generate_object(
-        model=model,
-        prompt=(
-            "Return only JSON with the exact shape "
-            f'{{"nonce":"{structured_nonce}"}}.'
-        ),
-        schema=_PortableStructuredSmokeOutput,
-        schema_name=f"{marker}_release_smoke",
-        reasoning=reasoning,
-        max_tokens=structured_max_tokens,
-        max_retries=1,
-        retry_backoff_ms=250,
-        timeout_ms=20_000,
-    )
-    if structured.object.nonce != structured_nonce:
-        raise RuntimeError(f"{provider} structured-output smoke returned unexpected data")
-    if completed_operations is not None:
-        completed_operations.add("structured-output")
+    with _record_operation(completed_operations, "structured-output"):
+        structured = await generate_object(
+            model=model,
+            prompt=(
+                "Return only JSON with the exact shape "
+                f'{{"nonce":"{structured_nonce}"}}.'
+            ),
+            schema=_PortableStructuredSmokeOutput,
+            schema_name=f"{marker}_release_smoke",
+            reasoning=reasoning,
+            max_tokens=structured_max_tokens,
+            max_retries=1,
+            retry_backoff_ms=250,
+            timeout_ms=20_000,
+        )
+        if structured.object.nonce != structured_nonce:
+            raise _SmokeOutputMismatch(f"{provider} structured-output smoke returned unexpected data")
 
 
 async def _run_portable_retrieval_certification(
@@ -976,24 +1008,26 @@ async def _run_qwen() -> tuple[str, bool, str, bool]:
             "skip: set DASHSCOPE_API_KEY (or QWEN_API_KEY) and ZHIVEX_SMOKE_QWEN_MODEL",
             False,
         )
-    provider = create_qwen(
-        api_key=api_key,
-        region=region,  # type: ignore[arg-type]
-        base_url=base_url,
-        responses_base_url=responses_base_url,
-    )
-    language_model = provider(model)
-    result = await generate_text(
-        model=language_model,
-        prompt="Reply with exactly QWEN_SMOKE_OK.",
-        reasoning=ReasoningConfig(effort="none"),
-        max_tokens=20,
-        max_retries=1,
-        retry_backoff_ms=250,
-        timeout_ms=20_000,
-    )
-    if not _matches_smoke_token(result.text, "QWEN_SMOKE_OK."):
-        raise RuntimeError(f"unexpected response: {result.text!r}")
+    completed_operations: set[str] = set()
+    with _record_operation(completed_operations, "generation"):
+        provider = create_qwen(
+            api_key=api_key,
+            region=region,  # type: ignore[arg-type]
+            base_url=base_url,
+            responses_base_url=responses_base_url,
+        )
+        language_model = provider(model)
+        result = await generate_text(
+            model=language_model,
+            prompt="Reply with exactly QWEN_SMOKE_OK.",
+            reasoning=ReasoningConfig(effort="none"),
+            max_tokens=20,
+            max_retries=1,
+            retry_backoff_ms=250,
+            timeout_ms=20_000,
+        )
+        if not _matches_smoke_token(result.text, "QWEN_SMOKE_OK."):
+            raise _SmokeOutputMismatch("Qwen generation smoke returned unexpected text")
 
     details = [f"ok: {model}", f"region={region}"]
     certification_ran = _enabled("ZHIVEX_SMOKE_PORTABLE_CERTIFICATION")
@@ -1003,57 +1037,62 @@ async def _run_qwen() -> tuple[str, bool, str, bool]:
             model=language_model,
             reasoning=ReasoningConfig(effort="none"),
             structured_max_tokens=None,
+            completed_operations=completed_operations,
         )
         details.append("portable-certification=ok")
     embedding_model = os.getenv("ZHIVEX_SMOKE_QWEN_EMBEDDING_MODEL")
     if embedding_model:
-        embedding = await embed(
-            model=provider.native.embedding_model(embedding_model),
-            value="smoke",
-            max_retries=1,
-            retry_backoff_ms=250,
-            timeout_ms=20_000,
-        )
-        if not embedding.embedding:
-            raise RuntimeError("Qwen embedding smoke returned an empty vector")
+        with _record_operation(completed_operations, "embeddings"):
+            embedding = await embed(
+                model=provider.native.embedding_model(embedding_model),
+                value="smoke",
+                max_retries=1,
+                retry_backoff_ms=250,
+                timeout_ms=20_000,
+            )
+            if not embedding.embedding:
+                raise RuntimeError("Qwen embedding smoke returned an empty vector")
         details.append(f"embedding={embedding_model}")
 
     asr_model = os.getenv("ZHIVEX_SMOKE_QWEN_ASR_MODEL")
     asr_audio_path = os.getenv("ZHIVEX_SMOKE_QWEN_ASR_AUDIO_PATH")
     if asr_model and asr_audio_path:
-        audio_path = Path(asr_audio_path)
-        if not audio_path.exists():
-            raise RuntimeError(f"Qwen ASR audio path does not exist: {asr_audio_path}")
-        transcript = await transcribe_audio(
-            model=provider.native.transcription_model(asr_model),
-            audio=AudioInput(data=audio_path.read_bytes(), media_type=os.getenv("ZHIVEX_SMOKE_QWEN_ASR_MEDIA_TYPE", "audio/wav"), filename=audio_path.name),
-            max_retries=1,
-            retry_backoff_ms=250,
-            timeout_ms=30_000,
-        )
-        if not transcript.text.strip():
-            raise RuntimeError("Qwen ASR smoke returned empty text")
+        with _record_operation(completed_operations, "transcription"):
+            audio_path = Path(asr_audio_path)
+            if not audio_path.exists():
+                raise RuntimeError(f"Qwen ASR audio path does not exist: {asr_audio_path}")
+            transcript = await transcribe_audio(
+                model=provider.native.transcription_model(asr_model),
+                audio=AudioInput(data=audio_path.read_bytes(), media_type=os.getenv("ZHIVEX_SMOKE_QWEN_ASR_MEDIA_TYPE", "audio/wav"), filename=audio_path.name),
+                max_retries=1,
+                retry_backoff_ms=250,
+                timeout_ms=30_000,
+            )
+            if not transcript.text.strip():
+                raise RuntimeError("Qwen ASR smoke returned empty text")
         details.append(f"asr={asr_model}")
     elif asr_model:
         details.append(f"asr={asr_model}:skip-audio")
 
     tts_model = os.getenv("ZHIVEX_SMOKE_QWEN_TTS_MODEL")
     if tts_model:
-        speech = await generate_speech(
-            model=provider.native.speech_model(tts_model),
-            input="Zhivex Qwen smoke test.",
-            provider_options={"language_type": os.getenv("ZHIVEX_SMOKE_QWEN_TTS_LANGUAGE_TYPE", "English")},
-            max_retries=1,
-            retry_backoff_ms=250,
-            timeout_ms=30_000,
-        )
-        if not speech.audio:
-            raise RuntimeError("Qwen TTS smoke returned empty audio")
+        with _record_operation(completed_operations, "speech"):
+            speech = await generate_speech(
+                model=provider.native.speech_model(tts_model),
+                input="Zhivex Qwen smoke test.",
+                provider_options={"language_type": os.getenv("ZHIVEX_SMOKE_QWEN_TTS_LANGUAGE_TYPE", "English")},
+                max_retries=1,
+                retry_backoff_ms=250,
+                timeout_ms=30_000,
+            )
+            if not speech.audio:
+                raise RuntimeError("Qwen TTS smoke returned empty audio")
         details.append(f"tts={tts_model}")
 
     agent_ran = _enabled("ZHIVEX_SMOKE_AGENTS")
     if agent_ran:
-        await _run_agent_tool_smoke(provider="qwen", model=language_model)
+        with _record_operation(completed_operations, "agent-tool"):
+            await _run_agent_tool_smoke(provider="qwen", model=language_model)
         details.append("agent-tool=ok")
     return ("qwen", True, ", ".join(details), agent_ran)
 
@@ -1266,6 +1305,8 @@ async def _run_vllm() -> tuple[str, bool, str, bool]:
         if agent_ran:
             await _run_agent_tool_smoke(provider="vllm", model=language_model)
             completed_operations.add("agent-tool")
+    except _ProviderOperationError:
+        raise
     except Exception as error:
         raise _ProviderOperationError(
             completed_operations=completed_operations,
@@ -1323,6 +1364,7 @@ async def main() -> int:
     executed_operations: dict[str, set[str]] = {}
     blocked_providers: dict[str, str] = {}
     failed_providers: dict[str, str] = {}
+    failed_operations: dict[str, str] = {}
     for check in checks:
         provider_name = check.__name__.removeprefix("_run_").replace("_", "-")
         try:
@@ -1343,6 +1385,8 @@ async def main() -> int:
             completed_operations = getattr(error, "completed_operations", ())
             if completed_operations:
                 executed_operations[provider_name] = set(completed_operations)
+            if isinstance(error, _ProviderOperationError) and error.operation:
+                failed_operations[provider_name] = error.operation
             diagnostic_error = getattr(error, "cause", error)
             diagnostic_code = _failure_diagnostic_code(provider_name, diagnostic_error)
             if _is_external_blocker(diagnostic_code):
@@ -1350,7 +1394,9 @@ async def main() -> int:
             else:
                 failed_providers[provider_name] = diagnostic_code
             if _enabled("ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS"):
-                print(f"[{provider_name}] fail: PROVIDER_EXECUTION_FAILED")
+                stage = failed_operations.get(provider_name)
+                suffix = f" ({stage})" if stage else ""
+                print(f"[{provider_name}] fail: {diagnostic_code}{suffix}")
             else:
                 print(f"[{provider_name}] fail: {_safe_error_message(diagnostic_error)}")
     if strict and selected is not None:
@@ -1393,6 +1439,7 @@ async def main() -> int:
             executed_operations=executed_operations,
             blocked_providers=blocked_providers,
             failed_providers=failed_providers,
+            failed_operations=failed_operations,
             failures=failures,
         )
     except (OSError, ValueError) as error:

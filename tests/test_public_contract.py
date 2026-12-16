@@ -274,6 +274,10 @@ class PublicContractTests(TestCase):
             0.002,
         )
 
+    def test_gateway_stream_buffer_is_optional_and_defaults_to_full_replay(self) -> None:
+        self.assertIsNone(zhivex_ai.GatewayConfig({}).stream_buffer_size)
+        self.assertEqual(zhivex_ai.GatewayConfig({}, stream_buffer_size=32).stream_buffer_size, 32)
+
     def test_stream_metadata_is_additive_and_beta_helpers_stay_focused(self) -> None:
         from zhivex_ai.types import StreamTextDeltaEvent
         from zhivex_ai.experimental.gemini import GeminiVoicesClient

@@ -16,6 +16,7 @@ if str(SRC) not in sys.path:
 from zhivex_ai import (
     GatewayConfig,
     GatewayError,
+    ValidationError,
     GatewayImageAttachment,
     GatewayMessage,
     GatewayModelTarget,
@@ -1587,3 +1588,50 @@ async def test_gateway_attempt_timeout_ends_at_first_event():
     assert result.text == "ready"
     assert [(a.provider, a.ok) for a in result.attempts] == [("openai", True)]
     assert fallback.calls == 0
+
+
+async def test_gateway_object_replay_reconstructs_prefixes_without_retaining_snapshots():
+    deltas = ['{"status":"', *(["x" * 8] * 1024), '"}']
+    model = ScriptedStreamModel(
+        *(StreamTextDeltaEvent(text_delta=d) for d in deltas), StreamFinishEvent(finish_reason="stop")
+    )
+    stream = routed_test_stream("object", model, None, [])
+    result = await stream.collect()
+    assert result.text == "".join(deltas)
+    assert not any(e.type in {"object-delta", "object-partial"} for e in stream._broadcast.history)
+    prefix = ""
+    async for event in stream.event_stream():
+        if event.type == "object-delta":
+            prefix += event.text_delta
+            assert event.partial_text == prefix
+    assert prefix == result.text
+    assert [value async for value in stream.partial_object_stream()][-1] == {"status": "x" * 8192}
+
+
+@pytest.mark.parametrize("kind", ["text", "object"])
+async def test_gateway_finite_replay_preserves_collection_on_bursts(kind):
+    model = ScriptedStreamModel(
+        *(StreamTextDeltaEvent(text_delta=c) for c in '{"status":"ok"}'),
+        StreamFinishEvent(finish_reason="stop"),
+    )
+    stream = routed_test_stream(kind, model, None, [], stream_buffer_size=2)
+    assert (await stream.collect()).text == '{"status":"ok"}'
+    assert len(stream._broadcast.history) == 2
+    with pytest.raises(ValidationError, match="retained event history"):
+        await anext(stream.event_stream())
+
+
+async def test_gateway_stream_buffer_override_and_validation():
+    model = ScriptedStreamModel(StreamTextDeltaEvent(text_delta="ok"), StreamFinishEvent(finish_reason="stop"))
+    gateway = create_gateway(GatewayConfig(
+        adapters={"openai": ProviderAdapter(name="openai", language_model_factory=lambda _: model)},
+        stream_buffer_size=1,
+    ))
+    route = dict(messages=[GatewayMessage(role="user", content="hi")],
+                 primary=GatewayModelTarget(provider="openai", model_id="primary"))
+    with pytest.raises(ValidationError, match="stream_buffer_size"):
+        gateway.stream_object(schema=Payload, stream_buffer_size=0, **route)
+    assert not model.calls
+    stream = gateway.stream_text(stream_buffer_size=2, **route)
+    assert (await stream.collect()).text == "ok"
+    assert [item async for item in stream.text_stream()] == ["ok"]
