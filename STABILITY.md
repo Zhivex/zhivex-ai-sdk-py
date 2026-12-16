@@ -1,6 +1,6 @@
 # Stability
 
-The [0.31.0 candidate](docs/releases/0.31.0.md) preserves the Stable exports,
+The [0.31.0 release](docs/releases/0.31.0.md) preserves the Stable exports,
 workflow checkpoint schema and replay defaults. The live-agent redaction policy
 remains Beta.
 
@@ -95,7 +95,7 @@ The Stable surface is the agent-first core contract plus the application-owned w
 
 ### Realtime compatibility cohort
 
-The unreleased Stable cohort freezes the following public shapes and operations.
+The Stable realtime contract covers the following public shapes and operations.
 It does not change the package Beta classifier or certify a provider release.
 Hosted-tool and skill types below stabilize data envelopes, not provider-native
 execution or installation features.

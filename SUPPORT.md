@@ -1,8 +1,10 @@
 # Support Policy
 
-The [0.31.0 candidate](docs/releases/0.31.0.md) keeps Python 3.11 as the minimum
-and preserves provider tiers. Local integration results apply to the tested
-models and package builds only.
+The [0.31.0 release](https://pypi.org/project/zhivex-ai-sdk/0.31.0/) keeps
+Python 3.11 as the minimum and preserves provider tiers. The
+[protected checks](docs/releases/0.31.0.md#verification-and-publication)
+cover the tested operations on OpenAI `gpt-6-luna` and Meta
+`muse-spark-1.2-contributor` for this wheel.
 
 The [0.30.0 release](docs/releases/0.30.0.md) preserves the provider tiers.
 Check the release notes for updated MCP and OpenTelemetry dependency ranges.

@@ -4,20 +4,20 @@ This guide takes you from installation to one portable agent, then separates det
 
 ## 1. Install The SDK
 
-For an application:
+The SDK requires Python 3.11 or newer. To follow this guide with the
+[published 0.31.0 package](https://pypi.org/project/zhivex-ai-sdk/0.31.0/),
+create a virtual environment and install that version.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install zhivex-ai-sdk
+.venv/bin/python -m pip install "zhivex-ai-sdk==0.31.0"
 ```
 
-For a repository checkout:
+For a repository checkout, install the development dependencies instead.
 
 ```bash
 make dev
 ```
-
-The SDK requires Python 3.11 or newer.
 
 ## 2. Run A Portable Agent
 
@@ -220,10 +220,11 @@ authorization and UI; possession of a run ID is not authorization.
 
 ### Reproduce the acceptance evidence
 
-From a maintainer checkout, build a candidate and run the isolated consumer:
+From a maintainer checkout, download the published wheel and run the isolated
+consumer. Compare the recorded SHA-256 with the [release hashes](releases/0.31.0.md#verification-and-publication).
 
 ```bash
-make build
+.venv/bin/python -m pip download --no-deps --only-binary=:all: --dest dist "zhivex-ai-sdk==0.31.0"
 .venv/bin/python scripts/verify_adoption.py dist/zhivex_ai_sdk-0.31.0-py3-none-any.whl --output /tmp/adoption-sqlite.json
 .venv/bin/python scripts/verify_adoption.py dist/zhivex_ai_sdk-0.31.0-py3-none-any.whl --backend postgres --output /tmp/adoption-postgres.json
 ```
