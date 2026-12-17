@@ -126,21 +126,6 @@
       "stability": "stable",
       "surface": "deployment",
       "tier1": true
-    },
-    {
-      "expected_model": "muse-spark-1.2-contributor",
-      "id": "meta-contributor",
-      "provider": "meta",
-      "stability": "beta",
-      "surface": "contributor",
-      "tier1": false,
-      "required_operations": [
-        "generation",
-        "streaming",
-        "structured-output",
-        "portable-retrieval",
-        "agent-tool"
-      ]
     }
   ]
 }

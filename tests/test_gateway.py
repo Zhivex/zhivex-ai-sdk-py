@@ -978,6 +978,40 @@ class GatewayTests(IsolatedAsyncioTestCase):
         self.assertEqual(evidence.pricing_source_url, "https://example.test/pricing")
         self.assertEqual(evidence.pricing_effective_until, "2026-08-31")
 
+    @patch("zhivex_ai.catalog.date")
+    async def test_flash_rollover_updates_cost_and_evidence_without_restarting(self, mock_date):
+        from datetime import date
+        from zhivex_ai import default_model_catalog
+
+        mock_date.fromisoformat.side_effect = date.fromisoformat
+        model = RecordingModel()
+        gateway = create_gateway(GatewayConfig(
+            adapters={"gemini": ProviderAdapter(name="gemini", language_model_factory=lambda _: model)},
+            model_catalog=default_model_catalog, max_retries=0,
+        ))
+        for day, cost, start, end in (
+            (date(2026, 12, 31), 0.00375, "2026-09-02", "2026-12-31"),
+            (date(2027, 1, 1), 0.00750, "2027-01-01", None),
+        ):
+            mock_date.today.return_value = day
+            result = await gateway.generate(
+                messages=[GatewayMessage(role="user", content="hello")],
+                primary=GatewayModelTarget(provider="gemini", model_id="gemini-3.8-flash"),
+                max_cost_per_1k_tokens=cost,
+            )
+            evidence = result.route_decision.target_evidence[0]
+            self.assertEqual(evidence.cost_per_1k_tokens, cost)
+            self.assertEqual(evidence.pricing_effective_from, start)
+            self.assertEqual(evidence.pricing_effective_until, end)
+            self.assertTrue(evidence.pricing_source_url.endswith("#gemini-3.8-flash"))
+        with self.assertRaises(GatewayError):
+            await gateway.generate(
+                messages=[GatewayMessage(role="user", content="over budget")],
+                primary=GatewayModelTarget(provider="gemini", model_id="gemini-3.8-flash"),
+                max_cost_per_1k_tokens=0.00375,
+            )
+        self.assertEqual(model.generate_calls, 2)
+
     async def test_gateway_treats_expired_catalog_pricing_as_unknown(self) -> None:
         model = RecordingModel()
         catalog = create_model_catalog(

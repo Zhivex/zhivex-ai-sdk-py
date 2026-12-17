@@ -1,5 +1,7 @@
 # December model refresh
 
+See the [December 16 update](releases/0.32.0.md) for Carbon continuations, Vertex availability and current model migrations. This page records the earlier December 8 and 12 contracts.
+
 ## GPT-6.3 Astra
 
 The December 12 update adds [`gpt-6.3-astra`](https://developers.openai.com/api/docs/models/gpt-6.3-astra) on direct OpenAI. Choose the exact ID to opt in. Its catalog entry records a combined 1,050,000-token context, a 922,000-token input ceiling and a 128,000-token output ceiling. It retains the standard GPT-6.2 Astra token rates and long-context threshold. Use `fast` or the default service tier when migrating. Remove Pro mode and Ultrafast settings as described in the [migration guide](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra).

@@ -15,6 +15,8 @@ from zhivex_ai import (
     create_azure_openai,
     create_deepseek,
     create_gemini,
+    create_kimi,
+    create_meta,
     create_openai,
     create_qwen,
     create_vertex,
@@ -405,24 +407,57 @@ class CatalogFreshnessTests(TestCase):
                 pricing.conservative_cost_per_1k_tokens(as_of=day), expected
             )
 
-    def test_freshness_alerts_anticipate_expiry(self):
-        self.assertEqual(
-            pricing_alerts(default_model_catalog, as_of=date(2026, 9, 5)), []
-        )
-        upcoming = pricing_alerts(default_model_catalog, as_of=date(2026, 12, 15))
-        self.assertTrue(
-            any(
-                item["model_id"] == "gemini-3.8-flash" and item["status"] == "expiring"
-                for item in upcoming
-            )
-        )
-        expired = pricing_alerts(default_model_catalog, as_of=date(2027, 1, 1))
-        self.assertTrue(
-            any(
-                item["model_id"] == "gemini-3.8-flash" and item["status"] == "expired"
-                for item in expired
-            )
-        )
+    def test_flash_rates_are_continuous_and_host_specific(self):
+        for model in ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
+                      "gemini-3.5-flash", "gemini-flash-latest"):
+            with self.subTest(model=model):
+                entry = default_model_catalog.find("gemini", model)
+                self.assertEqual((entry.max_input_tokens, entry.max_output_tokens), (1_048_576, 65_536))
+                self.assertIsNone(default_model_catalog.find("vertex", model).pricing)
+                for day, rates in (
+                    (date(2026, 12, 31), (0.75, 3.75, 0.075)),
+                    (date(2027, 1, 1), (1.50, 7.50, 0.15)),
+                ):
+                    price = entry.pricing.for_date(day)
+                    self.assertEqual((price.input_per_1m_tokens, price.output_per_1m_tokens,
+                                      price.cached_input_per_1m_tokens), rates)
+                    self.assertEqual(entry.pricing.conservative_cost_per_1k_tokens(as_of=day), rates[1] / 1000)
+                    self.assertEqual(pricing_alerts(default_model_catalog, as_of=day), [])
+        flash37 = default_model_catalog.find("gemini", "gemini-3.7-flash").pricing
+        self.assertIsNone(flash37.for_date(date(2026, 8, 12)))
+        self.assertEqual(flash37.for_date(date(2026, 8, 13)).output_per_1m_tokens, 3.75)
+        redirected = default_model_catalog.find("gemini", "gemini-2.5-pro").pricing
+        self.assertIsNone(redirected.for_date(date(2026, 11, 30)))
+        self.assertEqual(redirected.for_date(date(2027, 1, 1)).output_per_1m_tokens, 7.5)
+        lite = default_model_catalog.find("gemini", "gemini-3.5-flash-lite")
+        self.assertEqual(lite.pricing.for_date(date(2027, 1, 1)).output_per_1m_tokens, 2.5)
+
+    def test_reviewed_rates_and_vertex_location_example(self):
+        from examples.integrations.model_catalog import vertex_flash_pricing
+        for location, old, new in (("global", 3.75, 7.5), ("us", 4.125, 8.25), ("eu", 4.125, 8.25)):
+            pricing = vertex_flash_pricing(location)
+            self.assertEqual(pricing.for_date(date(2026, 12, 31)).output_per_1m_tokens, old)
+            self.assertEqual(pricing.for_date(date(2027, 1, 1)).output_per_1m_tokens, new)
+        with self.assertRaises(ValueError):
+            vertex_flash_pricing("unknown")
+        lookup = default_model_catalog.find
+        self.assertEqual(lookup("anthropic", "claude-sonnet-5-5").pricing.cached_input_per_1m_tokens, 0.10)
+        self.assertEqual(lookup("openai", "gpt-5.5").pricing.conservative_cost_per_1k_tokens(), 0.045)
+        self.assertEqual(lookup("meta", "muse-spark-1.2").pricing.output_per_1m_tokens, 4.25)
+        self.assertIsNone(lookup("meta", "muse-spark-1.2-contributor").pricing)
+
+    def test_lifecycle_depends_on_the_host_and_redirect(self):
+        for host, model, status, replacement in (
+            ("gemini", "gemini-2.5-flash", "deprecated", "gemini-3.5-flash-lite"),
+            ("vertex", "gemini-2.5-flash", "retired", "gemini-3.8-flash"),
+            ("vertex", "gemini-3.7-flash", "deprecated", "gemini-4-hydrogen"),
+            ("gemini", "gemini-3.7-flash", "deprecated", "gemini-3.8-flash"),
+            ("qwen", "qwen3.8-max-preview", "deprecated", "qwen3.8-max"),
+            ("openai", "gpt-image-1.5", "retired", "gpt-image-2.6-sunburst"),
+            ("azure-openai", "gpt-image-1.5", "stable", None),
+        ):
+            entry = default_model_catalog.find(host, model)
+            self.assertEqual((entry.availability, entry.replacement_model_id), (status, replacement))
 
     def test_restricted_models_and_snapshot_aliases_remain_distinct(self):
         self.assertEqual(
@@ -458,17 +493,18 @@ class DecemberCatalogTests(TestCase):
             ),
             "qwen": create_qwen(api_key="test"),
             "openrouter": create_openrouter(api_key="test"),
+            "azure-openai": create_azure_openai(api_key="test", endpoint="https://example.test"),
+            "anthropic": create_anthropic(api_key="test"),
+            "kimi": create_kimi(api_key="test"),
+            "meta": create_meta(api_key="test"),
+            "deepseek": create_deepseek(api_key="test"),
         }
         for entry in default_model_catalog.list():
-            if entry.verified_at not in {"2026-12-08", "2026-12-12"}:
+            if entry.api_surface not in ("language", "realtime", "transcription") or entry.support_evidence != "offline-contract":
                 continue
             with self.subTest(provider=entry.provider, model=entry.model_id):
                 native = providers[entry.provider].native
-                factory = (
-                    native.realtime_model
-                    if entry.api_surface == "realtime"
-                    else native.language_model
-                )
+                factory = getattr(native, f"{entry.api_surface}_model")
                 capabilities = factory(entry.model_id).capabilities
                 for field in fields(capabilities):
                     if field.name != "agent_capabilities":
@@ -506,7 +542,7 @@ class DecemberCatalogTests(TestCase):
             self.assertEqual(price.long_context_output_per_1m_tokens, output_rate * 1.5)
             self.assertEqual(price.long_context_input_per_1m_tokens, input_rate * 2)
         for suffix, input_rate, output_rate, max_output in (
-            ("carbon", 4, 20, 65536),
+            ("carbon", 4, 20, 1048576),
             ("argon", 4, 20, None),
             ("hydrogen", 1.5, 7.5, 65536),
             ("neon", 3, 15, 1048576),
@@ -520,11 +556,10 @@ class DecemberCatalogTests(TestCase):
                 ),
                 (input_rate, output_rate),
             )
-            if suffix != "carbon":
-                vertex = lookup("vertex", direct.model_id)
-                self.assertEqual(vertex.regions, ("global", "us", "eu"))
-                self.assertEqual(vertex.availability, "stable")
-                self.assertIsNone(vertex.pricing)
+            vertex = lookup("vertex", direct.model_id)
+            self.assertEqual(vertex.regions, ("global", "us", "eu"))
+            self.assertEqual(vertex.availability, "stable")
+            self.assertIsNone(vertex.pricing)
         self.assertEqual(
             lookup("gemini", "gemini-4-argon").replacement_model_id, "gemini-4-carbon"
         )
@@ -536,9 +571,7 @@ class DecemberCatalogTests(TestCase):
         self.assertEqual(preview.max_output_tokens, 393216)
         self.assertEqual(lookup("qwen", "qwen4-max").max_output_tokens, 262144)
         for provider, model_id in (
-            ("vertex", "gemini-4-carbon"),
             ("vertex", "gemini-4-live"),
             ("openrouter", "openai/gpt-6.2-astra"),
-            ("azure-openai", "gpt-6.2-sol"),
         ):
             self.assertIsNone(lookup(provider, model_id))

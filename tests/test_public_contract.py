@@ -248,10 +248,11 @@ class PublicContractTests(TestCase):
         entry = zhivex_ai.ModelCatalogEntry("custom", "v1", pricing=price)
         self.assertIsNone(entry.max_input_tokens)
         self.assertIsNone(price.cache_write_per_1m_tokens)
+        self.assertIsNone(price.next_pricing)
 
         # Slotted dataclasses write positional pickle states. Restore the state
-        # layout from before the four optional fields were added.
-        for record, new_fields in ((entry, 3), (price, 1)):
+        # layout from before and after the optional cache-write rate was added.
+        for record, new_fields in ((entry, 3), (price, 2), (price, 1)):
             state = [getattr(record, field.name) for field in fields(record)]
             restored = type(record).__new__(type(record))
             restored.__setstate__(state[:-new_fields])
@@ -294,6 +295,7 @@ class PublicContractTests(TestCase):
     def test_live_api_surface_is_additive_to_realtime(self) -> None:
         from typing import get_args
 
+        self.assertIn("decisions", get_args(zhivex_ai.ModelApiSurface))
         self.assertIn("live", get_args(zhivex_ai.ModelApiSurface))
         self.assertIn("realtime", get_args(zhivex_ai.ModelApiSurface))
 

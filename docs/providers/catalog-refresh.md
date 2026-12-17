@@ -4,7 +4,7 @@ The catalog contains source-backed metadata and verification dates. These dates
 record when the metadata was checked; they do not certify a live provider call or
 prove that no newer model exists.
 
-The default command keeps the pricing expiry contract: JSON contains `as_of` and
+See the [December 16 audit](../MODEL_REFRESH_2026_12_16.md) for the reviewed IDs and sources. `ModelPricing.for_date(day)` selects a price by calendar date. `next_pricing` must cover the next day in the same currency. Only the final window triggers an expiry alert. The default command returns JSON containing `as_of` and
 `alerts`, and exits with status 1 when pricing is expired or approaches expiry
 within the configured window. No provider requests are made.
 
@@ -16,7 +16,7 @@ Opt in to metadata age checks for the currently refreshed direct providers:
 
 ```bash
 .venv/bin/python scripts/check_catalog_freshness.py \
-  --as-of 2026-09-30 \
+  --as-of 2026-12-16 \
   --metadata-max-age-days 30 \
   --provider openai --provider anthropic --provider gemini --provider qwen
 ```
@@ -36,6 +36,6 @@ changelog, model reference, pricing and request schema; add a contract regressio
 for observable changes; then update the affected entry's metadata and date.
 Never refresh dates in bulk just to pass this check.
 
-Azure and Bedrock catalog data are unchanged by this work. Filtering the command
+Filtering the command
 does not edit any catalog entries or change support classifications. Offline
 contract coverage and live certification remain separate evidence.

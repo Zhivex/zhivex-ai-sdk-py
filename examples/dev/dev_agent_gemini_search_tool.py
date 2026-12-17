@@ -16,7 +16,7 @@ async def main() -> None:
 
     async def search_web(input: SearchWebInput) -> dict[str, object]:
         result = await generate_grounded_text(
-            model=gemini.grounded_language_model("gemini-2.5-flash"),
+            model=gemini.grounded_language_model("gemini-3.8-flash"),
             prompt=input.task,
         )
         return {

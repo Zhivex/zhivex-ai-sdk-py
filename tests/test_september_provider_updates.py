@@ -643,11 +643,13 @@ class SeptemberCatalogTests(TestCase):
         for provider, model, surface in cases:
             entry = default_model_catalog.find(provider, model)
             self.assertEqual(entry.api_surface, surface)
-            self.assertEqual(entry.verified_at, "2026-09-16")
+            self.assertEqual(entry.verified_at, "2026-12-16")
             self.assertEqual(entry.support_evidence, "offline-contract")
         for model in ("deepseek-v4-flash", "deepseek-v4-flash-vision-exp"):
             entry = default_model_catalog.find("deepseek", model)
             self.assertEqual(entry.availability, "deprecated")
             self.assertEqual(entry.replacement_model_id, "deepseek-flash")
             self.assertTrue(entry.capabilities.vision)
-        self.assertIsNone(default_model_catalog.find("vertex", "gemini-3.8-live"))
+        vertex_live = default_model_catalog.find("vertex", "gemini-3.8-live")
+        self.assertEqual(vertex_live.support_evidence, "catalog-only")
+        self.assertNotIn("global", vertex_live.regions)

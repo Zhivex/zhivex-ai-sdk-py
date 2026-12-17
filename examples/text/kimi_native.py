@@ -25,7 +25,7 @@ TINY_PNG = (
 
 async def main() -> None:
     kimi = create_kimi()
-    model = os.getenv("KIMI_MODEL", "kimi-k3")
+    model = os.getenv("KIMI_MODEL", "kimi-k3.1-pro")
 
     chat = await generate_text(
         model=kimi.native.language_model(model),

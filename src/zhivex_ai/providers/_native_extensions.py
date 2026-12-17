@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, TypeVar, cast
 
 if TYPE_CHECKING:
+    from ._gemini_decisions import GeminiDecisionsClient
     from ._gemini_voices import GeminiVoicesClient
     from ._qwen_rerank import QwenRerankClient
     from ._vertex_platform import VertexAgentPlatformClient, VertexModelGardenClient, VertexRagClient
@@ -47,6 +48,14 @@ class NativeServiceAccess:
     agent_platform_client_factory: Callable[[], VertexAgentPlatformClient] | None
     voices_client_factory: Callable[[], GeminiVoicesClient] | None
     rerank_client_factory: Callable[[], QwenRerankClient] | None
+
+    decisions_client_factory: Callable[[], GeminiDecisionsClient] | None
+
+    def decisions(self) -> GeminiDecisionsClient:
+        """Beta Gemini Decisions API for keyed questions over shared input."""
+        if self.decisions_client_factory is None:
+            raise AttributeError(f'Provider "{self.name}" does not expose native decisions.')
+        return self.extensions.resolve("decisions", self.decisions_client_factory)
 
     def voices(self) -> GeminiVoicesClient:
         """Beta Gemini voice design, replication and library resources."""

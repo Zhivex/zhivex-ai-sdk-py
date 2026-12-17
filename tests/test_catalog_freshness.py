@@ -27,6 +27,27 @@ class CatalogFreshnessTests(TestCase):
             )),
         ])
 
+    def test_scheduled_rates_still_report_the_final_expiry(self):
+        from dataclasses import replace
+        from zhivex_ai import ValidationError
+
+        later = ModelPricing("USD", "https://example.com/new", 2,
+                             effective_from="2027-01-01", effective_until="2027-01-15")
+        first = ModelPricing("USD", "https://example.com/old", 1,
+                             effective_until="2026-12-31", next_pricing=later)
+        catalog = ModelCatalog([ModelCatalogEntry("test", "v1", pricing=first)])
+        self.assertEqual(pricing_alerts(catalog, as_of=date(2026, 12, 31), within_days=0), [])
+        alert, = pricing_alerts(catalog, as_of=date(2026, 12, 31))
+        self.assertEqual(alert["source_url"], later.source_url)
+        self.assertEqual(alert["status"], "expiring")
+        self.assertIsNone(first.for_date(date(2027, 1, 16)))
+        self.assertEqual(pricing_alerts(catalog, as_of=date(2027, 1, 16))[0]["status"], "expired")
+        for changes in ({"effective_until": None}, {"effective_until": "2026-12-30"},
+                        {"effective_until": "2027-01-01"}, {"currency": "EUR"},
+                        {"next_pricing": "invalid"}, {"next_pricing": replace(later, effective_from=None)}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                replace(first, **changes)
+
     def test_missing_future_and_age_boundary_excluding_retired(self):
         alerts = metadata_alerts(self.catalog, as_of=self.as_of, max_age_days=30)
         by_id = {alert["model_id"]: alert for alert in alerts}

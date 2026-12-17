@@ -202,6 +202,10 @@ def _to_chat_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
         if reasoning_content is not None:
             payload["reasoning_content"] = reasoning_content
 
+        server_calls = _provider_data(message, "server_tool_calls")
+        if message.role == "assistant" and server_calls:
+            payload["server_tool_calls"] = server_calls
+
         prefix = _provider_data(message, "prefix")
         if prefix is not None:
             payload["prefix"] = bool(prefix)
@@ -253,6 +257,7 @@ def _map_tools(
     tools: dict[str, Any] | None,
     *,
     base_url: str,
+    model_id: str,
 ) -> list[dict[str, Any]] | None:
     if not tools:
         return None
@@ -263,7 +268,13 @@ def _map_tools(
     mapped: list[dict[str, Any]] = []
     for definition in tools.values():
         if is_hosted_tool_definition(definition):
-            raise UnsupportedFeatureError('Provider "deepseek" only supports callable function tools.')
+            if (model_id != "deepseek-flash" or definition.provider != "deepseek"
+                    or definition.type not in {"deepseek_web_search", "deepseek_read_url"}):
+                raise UnsupportedFeatureError("DeepSeek hosted web tools require deepseek-flash.")
+            if definition.config or definition.requires_approval:
+                raise UnsupportedFeatureError("DeepSeek web tools take no options or client approval.")
+            mapped.append({"type": definition.type})
+            continue
         if not _DEEPSEEK_TOOL_NAME.fullmatch(definition.name):
             raise ValidationError(
                 f'DeepSeek tool name "{definition.name}" must contain only letters, digits, "_", or "-", '
@@ -287,6 +298,9 @@ def _map_tools(
             _validate_strict_schema(definition.name, parameters)
         mapped.append({"type": "function", "function": function})
 
+    hosted_types = [item["type"] for item in mapped if item["type"] != "function"]
+    if hosted_types and (len(set(hosted_types)) != len(mapped)):
+        raise UnsupportedFeatureError("DeepSeek web tools cannot be repeated or combined with functions.")
     strict_enabled = any(strict_values)
     if strict_enabled and (
         not all(strict_values) or len(strict_values) != len(mapped)
@@ -472,7 +486,11 @@ def _chat_body(
         messages.insert(0, {"role": "system", "content": structured_instruction})
     _validate_prefix_messages(messages, base_url=base_url)
 
-    mapped_tools = _map_tools(input.tools, base_url=base_url)
+    mapped_tools = _map_tools(input.tools, base_url=base_url, model_id=model_id)
+    if mapped_tools and mapped_tools[0]["type"] != "function" and (
+        input.tool_choice not in (None, "auto", "none") or provider_options.get("tool_choice") not in (None, "auto", "none")
+    ):
+        raise UnsupportedFeatureError("DeepSeek hosted tools cannot be forced.")
     stream_options = deepcopy(provider_options.pop("stream_options", None))
     if stream:
         if stream_options is None:
@@ -540,6 +558,9 @@ def _parse_message(payload: dict[str, Any], usage: dict[str, Any] | None = None)
     content = payload.get("content")
     if isinstance(content, str) and content:
         parts.append(TextPart(text=content))
+    for key in ("server_tool_calls", "annotations"):
+        if key in payload:
+            parts.append(ProviderDataPart(provider="deepseek", data={key: deepcopy(payload[key])}))
     reasoning_content = payload.get("reasoning_content")
     if reasoning_content is not None:
         parts.append(
@@ -701,6 +722,11 @@ class DeepSeekChatLanguageModel(LanguageModel):
                     continue
                 choice = choices[0] or {}
                 delta = choice.get("delta") or {}
+                if "server_tool_event" in choice:
+                    yield StreamProviderDataEvent(provider="deepseek", data={"server_tool_event": choice["server_tool_event"]})
+                for key in ("server_tool_calls", "annotations"):
+                    if key in delta:
+                        yield StreamProviderDataEvent(provider="deepseek", data={key: delta[key]})
                 if delta.get("content"):
                     yield StreamTextDeltaEvent(text_delta=str(delta.get("content") or ""))
                 if delta.get("reasoning_content") is not None:
@@ -761,7 +787,11 @@ def create_deepseek(
             api_key=resolved_key,
             base_url=resolved_base_url,
             fetch=requester,
-            capabilities=replace(DEEPSEEK_CHAT_CAPABILITIES, vision=model_id in DEEPSEEK_VISION_MODELS),
+            capabilities=replace(
+                DEEPSEEK_CHAT_CAPABILITIES, vision=model_id in DEEPSEEK_VISION_MODELS,
+                web_search=model_id == "deepseek-flash",
+                agent_capabilities=replace(DEEPSEEK_AGENT_CAPABILITIES, hosted_web_search=model_id == "deepseek-flash"),
+            ),
         ),
     )
     return create_provider_bundle(

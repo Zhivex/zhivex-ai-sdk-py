@@ -197,7 +197,7 @@ class OpenAILatestModelTests(IsolatedAsyncioTestCase):
                 return sse([{"choices": [{"delta": {"content": output}, "finish_reason": "stop"}]},
                             {"choices": [], "usage": {"total_tokens": 11}}])
             return FakeResponse(200, payload={"choices": [{"message": {"content": output}, "finish_reason": "stop"}]})
-        for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+        for model_id in ("gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
             with self.subTest(model_id=model_id):
                 native = create_openai(api_key="test", fetch=fetch).native.language_model(model_id)
                 args = dict(model=native, max_tokens=96, provider_options={"api_mode": "chat"}, messages=[
@@ -250,7 +250,7 @@ class OpenAILatestModelTests(IsolatedAsyncioTestCase):
         call = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "lookup",
                 "arguments": '{"name":"report"}', "status": "completed"}
         final = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]}
-        for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+        for model_id in ("gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
             for stream in (False, True):
                 with self.subTest(model=model_id, stream=stream):
                     requests = []
@@ -374,14 +374,18 @@ class OpenAILatestModelTests(IsolatedAsyncioTestCase):
             requests.append(kwargs["json_body"])
             return FakeResponse(200, payload={"output": []})
         provider = create_openai(api_key="test", fetch=fetch)
-        for model_id in ("gpt-6-sol", "gpt-6-luna"):
+        for model_id in ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"):
             await generate_text(model=provider(model_id), prompt="x", temperature=0.2, reasoning=ReasoningConfig(effort="none"))
+            self.assertEqual(requests[-1]["temperature"], 0.2)
+            self.assertEqual(requests[-1]["reasoning"]["effort"], "none")
             with self.assertRaises(UnsupportedFeatureError):
                 await generate_text(model=provider(model_id), prompt="x", temperature=0.2)
+            with self.assertRaises(UnsupportedFeatureError):
+                await generate_text(model=provider(model_id), prompt="x", temperature=0.2, reasoning=ReasoningConfig(effort="high"))
         for options in ({"reasoning": {"effort": "none"}}, {"top_p": 0.8}, {"prompt_cache_retention": "24h"}):
             with self.assertRaises(UnsupportedFeatureError):
                 await generate_text(model=provider.native.language_model("gpt-6.1-sol"), prompt="x", provider_options=options)
-        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(requests), 3)
 
     async def test_multiagent_final_only_and_lossless_replay(self):
         requests = []
@@ -498,7 +502,7 @@ class LatestCatalogTests(TestCase):
                 with self.subTest(provider=provider, model=model_id):
                     entry = default_model_catalog.find(provider, model_id)
                     self.assertIsNotNone(entry)
-                    self.assertEqual(entry.verified_at, "2026-09-30")
+                    self.assertEqual(entry.verified_at, "2026-12-16")
                     self.assertEqual(entry.support_evidence, "offline-contract")
                     self.assertTrue(entry.source_urls)
         rerank = default_model_catalog.find("qwen", "qwen3.7-text-rerank")

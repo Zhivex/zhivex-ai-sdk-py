@@ -12,8 +12,14 @@ from .._sse import parse_sse
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError
 
 NEON = "gemini-4-neon"
+LONG_DECODE = (NEON, "gemini-4-carbon")
 LIVE = "gemini-4-live"
 LIVE_TRANSLATE = "gemini-4-live-translate"
+TRANSCRIBE = "gemini-transcribe-1"
+LIVE_TRANSCRIBE = "gemini-transcribe-live-1"
+DUPLEX = "gemini-live-duplex-1"
+BIDI_LIVE = (LIVE, "gemini-live-1")
+REALTIME_ONLY = (*BIDI_LIVE, LIVE_TRANSLATE, LIVE_TRANSCRIBE, DUPLEX)
 THINKING_LEVELS = {
     "gemini-4-carbon": ("low", "medium", "high"),
     "gemini-4-argon": ("low", "medium", "high"),
@@ -58,11 +64,11 @@ def validate_settings(model_id: str, config: dict[str, Any]) -> None:
                 f"{model_id} does not support thinking level {config[key]!r}."
             )
     for key in ("max_output_tokens", "maxOutputTokens"):
-        if model_id == NEON and key in config:
+        if model_id in LONG_DECODE and key in config:
             limit = config[key]
             if type(limit) is not int or not 1 <= limit <= MAX_CONTEXT_TOKENS:
                 raise ConfigurationError(
-                    "Gemini 4 Neon max output tokens must be between 1 and 1,048,576."
+                    "Gemini 4 max output tokens must be between 1 and 1,048,576."
                 )
     for key in (
         "thinkingConfig",
@@ -76,7 +82,7 @@ def validate_settings(model_id: str, config: dict[str, Any]) -> None:
 
 def validate_interaction(body: dict[str, Any]) -> None:
     model_id = body.get("model")
-    if model_id in (LIVE, LIVE_TRANSLATE):
+    if model_id in REALTIME_ONLY:
         raise UnsupportedFeatureError(f"{model_id} requires a realtime model.")
     if not isinstance(model_id, str) or model_id not in THINKING_LEVELS:
         return
@@ -90,10 +96,10 @@ def validate_interaction(body: dict[str, Any]) -> None:
             raise UnsupportedFeatureError(
                 f"{model_id} does not support model-output prefill."
             )
-    if model_id == NEON:
+    if model_id in LONG_DECODE:
         if body.get("background") and body.get("store") is False:
             raise ConfigurationError(
-                "Gemini 4 Neon background Interactions require store=true."
+                "Gemini 4 background Interactions require store=true."
             )
         if "continuation_token" in body:
             if (
@@ -114,13 +120,13 @@ def validate_interaction(body: dict[str, Any]) -> None:
 
 
 def _invalid(message: str) -> ProviderHTTPError:
-    return ProviderHTTPError(f"Gemini 4 Neon {message}.", 502)
+    return ProviderHTTPError(f"Gemini 4 {message}.", 502)
 
 
-def next_token(value: Any, seen: set[str]) -> str:
+def next_token(value: Any, seen: set[str], *, segment_size: int = MAX_SEGMENT_TOKENS) -> str:
     if not isinstance(value, str) or not value or value in seen:
         raise _invalid("returned a missing or repeated continuation token")
-    if len(seen) >= MAX_CONTEXT_TOKENS // MAX_SEGMENT_TOKENS - 1:
+    if len(seen) >= MAX_CONTEXT_TOKENS // segment_size - 1:
         raise _invalid("exceeded the maximum number of continuation segments")
     seen.add(value)
     return value
@@ -151,6 +157,7 @@ def _usage(total: dict[str, int], segment: dict[str, Any]) -> None:
 async def generate_content(
     send: Callable[[str | None], Awaitable[ResponseLike]],
     *,
+    model_id: str,
     grounding_candidates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     token = None
@@ -201,6 +208,7 @@ async def generate_content(
         token = next_token(
             candidate.get("continuationToken", candidate.get("continuation_token")),
             seen,
+            segment_size=32_768 if model_id == "gemini-4-carbon" else MAX_SEGMENT_TOKENS,
         )
 
 
@@ -253,7 +261,7 @@ async def stream_content(
                     yield {"candidates": [{"content": {"parts": parts}}]}
                 if isinstance(new_token, str) and new_token and new_token != checkpoint:
                     checkpoint = new_token
-                    yield {"neonContinuationToken": checkpoint}
+                    yield {"segmentContinuationToken": checkpoint}
         _usage(usage, latest_usage)
         if not reason and not blocked:
             raise _invalid("stream ended without a terminal response")
@@ -269,7 +277,8 @@ async def stream_content(
 def _next_interaction(
     body: dict[str, Any], state: dict[str, Any], seen: set[str]
 ) -> dict[str, Any]:
-    token = next_token(state.get("continuation_token"), seen)
+    segment_size = 32_768 if body.get("model") == "gemini-4-carbon" and not body.get("stream") else MAX_SEGMENT_TOKENS
+    token = next_token(state.get("continuation_token"), seen, segment_size=segment_size)
     result = {**body, "continuation_token": token}
     if body.get("store") is not False:
         if not state.get("id"):
@@ -342,8 +351,8 @@ async def create_interaction(
 
     from .._http import StreamingResponse
 
-    auto = body.get("model") == NEON and not body.get("background")
-    if body.get("model") == NEON:
+    auto = body.get("model") in LONG_DECODE and not body.get("background")
+    if body.get("model") in LONG_DECODE:
         body = dict(body)
         auto = body.pop("automatic_continuation", True) and auto
     response = await send(body)

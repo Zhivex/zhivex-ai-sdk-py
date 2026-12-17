@@ -1,5 +1,7 @@
 # Google Gemini Enterprise Agent Platform (formerly Vertex AI)
 
+For [0.32.0](../releases/0.32.0.md), use `gemini-4-carbon` with `global`, `us` or `eu` on a project with access. The SDK follows continuation tokens in foreground generation, streaming and native Interactions. Use `gemini-nano-banana-3` with `native.images()` and `gemini-omni-1.2-flash` with `native.interactions()`. The 1.1 Preview instructions below apply to the older route.
+
 The SDK retains `create_vertex` and provider ID `vertex` for compatibility.
 The Google platform's new product name does not change those imports or the
 `aiplatform.googleapis.com` service. Google Gemini Developer API remains a
@@ -12,7 +14,7 @@ from zhivex_ai import create_vertex, generate_text
 
 # Express Mode: VERTEX_API_KEY, falling back to GOOGLE_API_KEY.
 vertex = create_vertex(express_mode=True)
-result = await generate_text(model=vertex("gemini-2.5-flash"), prompt="Hello")
+result = await generate_text(model=vertex("gemini-3.8-flash"), prompt="Hello")
 
 # Standard Google Cloud: install zhivex-ai-sdk[vertex] for ADC.
 # Configure gcloud application-default credentials, a service account, or
@@ -577,17 +579,9 @@ The optional `--vad-silence-ms 0..2000` is restricted to `--audio-input` and rec
 in reports. Further diagnosis must inspect turn boundaries and received audio;
 these reports do not establish a provider or SDK root cause.
 
-### MaaS lifecycle notice (2026-09-19)
+### MaaS lifecycle update (2026-12-16)
 
-The existing Vertex routes for DeepSeek V3.2, GLM 5, Kimi K2 Thinking, MiniMax M2
-and Qwen3-Next Instruct are now catalogued as `deprecated`. Google lists their
-MaaS retirement date as October 21, 2026 in its
-[open model deprecations](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deprecations/open-models).
-Their aliases and runtime routes remain usable for existing workloads while the
-upstream endpoints permit them. Successful integration evidence does not override
-this lifecycle status. Self-deployment requires a separate endpoint and validation;
-the SDK does not silently migrate these IDs. The newer GLM 5.2 and Gemma 4 entries
-retain their existing status.
+Google [retired five hosted endpoints](https://docs.cloud.google.com/gemini/platform/models/deprecations/open-models) on October 21. DeepSeek V3.2, GLM 5, Kimi K2 Thinking, MiniMax M2 and Qwen3-Next Instruct now have `retired` records. The gateway skips them with the bundled catalog. Google recommends self-deployment, which needs an application-configured endpoint. GLM 5.2 and Gemma 4 retain their existing status.
 
 ### Embedding protocols
 
@@ -699,13 +693,13 @@ promote partner models to the portable Google contract or certify their availabi
 ```python
 vertex = create_vertex(project_id="my-project", location="us-central1", express_mode=False)
 cache = await vertex.caches().create({
-    "model": "gemini-2.5-flash",
+    "model": "gemini-3.8-flash",
     "contents": [{"role": "user", "parts": [{"text": large_document}]}],
     "ttl": "300s",
 })
 try:
     result = await generate_text(
-        model=vertex.native.language_model("gemini-2.5-flash"),
+        model=vertex.native.language_model("gemini-3.8-flash"),
         prompt="Summarize the document",
         provider_options={"cachedContent": cache.name},
     )
@@ -745,7 +739,7 @@ and Tier-1 contracts for offline verification. Live smoke recognizes Vertex API
 keys as well as token/project or explicitly configured ADC:
 
 ```bash
-ZHIVEX_SMOKE_PROVIDERS=vertex ZHIVEX_SMOKE_VERTEX_MODEL=gemini-2.5-flash \
+ZHIVEX_SMOKE_PROVIDERS=vertex ZHIVEX_SMOKE_VERTEX_MODEL=gemini-3.8-flash \
 ZHIVEX_SMOKE_AGENTS=1 ZHIVEX_SMOKE_PORTABLE_CERTIFICATION=1 make smoke
 ```
 
@@ -775,15 +769,17 @@ For temporary Cloud resource lifecycles, use
 It explicitly uses ADC, creates synthetic resources, and attempts cleanup in
 `finally` blocks. Inspect cleanup results if a run fails.
 
-### Gemini 3.5 Transcribe Preview
+### Gemini 3.5 Transcribe
 
-`vertex.transcription_model("gemini-3.5-transcribe-preview")` accepts audio and
+The SDK also accepts the earlier `-preview` identifiers and preserves the requested ID. Use `global`, `us` or `eu` for the current identifiers.
+
+`vertex.transcription_model("gemini-3.5-transcribe")` accepts audio and
 an optional `language` hint. This model receives audio only: do not provide a
 text prompt. For Google-specific options, use the native factory:
 
 ```python
 result = await vertex.native.transcription_model(
-    "gemini-3.5-transcribe-preview"
+    "gemini-3.5-transcribe"
 ).transcribe(
     audio=audio,
     language="en-US",
@@ -797,14 +793,14 @@ result = await vertex.native.transcription_model(
 
 The adapter normalizes text from text parts or `audioTranscription.text` and
 preserves speaker labels and word timing in `raw_response`. This is a Beta SDK
-integration with an upstream Preview model. The synchronous factory rejects
-`gemini-3.5-transcribe-live-preview`; that model needs the separate realtime flow.
+integration. The synchronous factory rejects
+`gemini-3.5-transcribe-live`; that model needs the separate realtime flow.
 
 [Official Transcribe protocol](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-transcribe).
 
-### Gemini 3.5 Transcribe Live Preview
+### Gemini 3.5 Transcribe Live
 
-Use `vertex.realtime_model("gemini-3.5-transcribe-live-preview")` in `global`.
+Use `vertex.realtime_model("gemini-3.5-transcribe-live")` in `global`.
 The adapter defaults to TEXT output and enables input transcription. It rejects
 text input, system instructions, tools and output audio at connection setup.
 
@@ -812,7 +808,7 @@ text input, system instructions, tools and output audio at connection setup.
 from zhivex_ai.live import RealtimeSessionConfig
 
 session = await vertex.realtime_model(
-    "gemini-3.5-transcribe-live-preview"
+    "gemini-3.5-transcribe-live"
 ).connect(RealtimeSessionConfig(
     provider_options={"inputAudioTranscription": {"languageCodes": ["en-US"]}},
 ))

@@ -75,6 +75,8 @@ def _image_media_type_from_format(value: str | None, *, default: str = "image/pn
         return normalized
     if normalized in {"jpg", "jpeg"}:
         return "image/jpeg"
+    if normalized == "svg":
+        return "image/svg+xml"
     return f"image/{normalized}"
 
 def _output_image_part(

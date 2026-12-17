@@ -320,7 +320,7 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         )  # type: ignore[union-attr]
         self.assertEqual(
             default_model_catalog.find("gemini", "gemini-flash-latest").model_id,
-            "gemini-3.7-flash",
+            "gemini-3.8-flash",
         )  # type: ignore[union-attr]
         self.assertEqual(
             default_model_catalog.find(
@@ -330,7 +330,7 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         )  # type: ignore[union-attr]
         self.assertEqual(
             default_model_catalog.find("vertex", "gemini-flash-latest").model_id,
-            "gemini-3.7-flash",
+            "gemini-3.8-flash",
         )  # type: ignore[union-attr]
         self.assertEqual(
             default_model_catalog.find(
@@ -454,10 +454,10 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         self.assertEqual(
             default_model_catalog.find("meta", "muse-spark-1.2").availability, "stable"
         )  # type: ignore[union-attr]
-        for model_id in ("muse-spark-1.2-contributor", "muse-spark-1.1"):
-            self.assertEqual(
-                default_model_catalog.find("meta", model_id).availability, "preview"
-            )  # type: ignore[union-attr]
+        contributor = default_model_catalog.find("meta", "muse-spark-1.2-contributor")
+        self.assertEqual(contributor.availability, "retired")
+        self.assertEqual(contributor.replacement_model_id, "muse-spark-1.2")
+        self.assertEqual(default_model_catalog.find("meta", "muse-spark-1.1").availability, "preview")
 
         self.assertEqual(  # exact-model offline fixture; the other direct IDs remain catalog-only
             default_model_catalog.find("meta", "muse-spark-1.2").support_evidence,  # type: ignore[union-attr]
@@ -581,11 +581,11 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         for entry in (gemini_flash, gemini_flash_lite, vertex_flash, vertex_flash_lite):
             self.assertIsNotNone(entry)
             self.assertEqual(entry.api_surface, "language")  # type: ignore[union-attr]
-            self.assertEqual(entry.availability, "stable")  # type: ignore[union-attr]
+            self.assertEqual(entry.availability, "deprecated" if entry == vertex_flash else "stable")
             self.assertEqual(entry.support_evidence, "offline-contract")  # type: ignore[union-attr]
             self.assertTrue(entry.source_urls)  # type: ignore[union-attr]
 
-        self.assertEqual(vertex_flash.regions, ("global",))  # type: ignore[union-attr]
+        self.assertEqual(vertex_flash.regions, ("global", "us", "eu"))  # type: ignore[union-attr]
         self.assertEqual(vertex_flash_lite.regions, ("global", "us", "eu"))  # type: ignore[union-attr]
 
     async def test_default_model_catalog_has_operational_evidence_for_every_entry(
@@ -595,24 +595,9 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
 
         self.assertGreaterEqual(len(entries), 100)
         self.assertTrue(all(entry.source_urls for entry in entries))
-        reviewed = {
-            ("openai", "gpt-6-astra"), ("azure-openai", "gpt-6-astra"),
-            ("anthropic", "claude-fable-5-1"), ("anthropic", "claude-mythos-5-1"),
-            ("anthropic", "claude-sonnet-5"), ("gemini", "gemini-3.8-flash"),
-            ("vertex", "gemini-3.8-flash"), ("qwen", "qwen3.8-max-0902"),
-            ("deepseek", "deepseek-v4-flash-vision-exp"),
-        }
-        september_16 = {
-            ("deepseek", "deepseek-flash"), ("deepseek", "deepseek-v4-flash"),
-            ("deepseek", "deepseek-v4-flash-vision-exp"), ("meta", "muse-spark-1.3"),
-            ("openai", "gpt-image-2.5-sunburst"), ("openai", "gpt-image-2.5-flare"),
-            ("openai", "gpt-live-1"), ("gemini", "gemini-3.8-live"),
-            ("gemini", "gemini-3.8-live-extended-thinking"), ("gemini", "lyria-3.5"),
-        }
         december_refresh = {
             ("openai", "gpt-6.2-astra"), ("openai", "gpt-6.2-sol"),
             ("openrouter", "openai/gpt-6.2-sol"),
-            ("gemini", "gemini-4-carbon"), ("gemini", "gemini-4-argon"),
             ("gemini", "gemini-4-hydrogen"), ("gemini", "gemini-4-neon"),
             ("gemini", "gemini-4-live"), ("gemini", "gemini-4-live-translate"),
             ("vertex", "gemini-4-argon"), ("vertex", "gemini-4-hydrogen"),
@@ -621,71 +606,28 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         self.assertEqual(december_refresh, {
             (entry.provider, entry.model_id) for entry in entries if entry.verified_at == "2026-12-08"
         })
+        self.assertEqual(len(entries), 246)
+        self.assertEqual(sum(e.support_evidence == "offline-contract" for e in entries), 82)
+        self.assertFalse(any(e.support_evidence == "live-smoke" for e in entries))
         for entry in entries:
-            if (entry.provider, entry.model_id) == ("openai", "gpt-6.3-astra"):
-                self.assertEqual(entry.verified_at, "2026-12-12")
-                self.assertEqual(entry.support_evidence, "offline-contract")
-                self.assertTrue(entry.capabilities.audio_input)
-                self.assertEqual(entry.pricing.effective_from, "2026-12-11")
-                continue
-            if (entry.provider, entry.model_id) in december_refresh:
-                self.assertEqual(entry.support_evidence, "offline-contract")
-                continue
-            if (entry.provider, entry.model_id) in {
-                ("openai", "gpt-6-sol"), ("openai", "gpt-6-luna"), ("openai", "gpt-6.1-sol"),
-                ("anthropic", "claude-opus-5-5"), ("anthropic", "claude-sonnet-5-5"),
-                ("gemini", "gemini-3.8-flash-tts"), ("gemini", "gemini-3.8-flash-lite-tts"),
-                ("qwen", "qwen3.7-text-rerank"),
-            }:
-                self.assertEqual(entry.verified_at, "2026-09-30")
-                self.assertEqual(entry.support_evidence, "offline-contract")
-                continue
-            if (entry.provider, entry.model_id) in {
-                ("anthropic", "claude-haiku-5-5"),
-                ("bedrock", "anthropic.claude-haiku-5-5"),
-            }:
-                self.assertEqual(entry.verified_at, "2026-10-07")
-                self.assertEqual(entry.support_evidence, "offline-contract" if entry.provider == "anthropic" else entry.support_evidence)
-                continue
-            if (entry.provider, entry.model_id) in september_16:
-                self.assertEqual(entry.verified_at, "2026-09-16")
-                continue
-            expected_date = "2026-09-05" if (entry.provider, entry.model_id) in reviewed else "2026-08-29"
-            if (entry.provider, entry.model_id) == ("qwen", "qwen3.8-omni-flash"):
-                expected_date = "2026-09-18"
-            if (entry.provider, entry.model_id) == ("qwen", "qwen3.8-livetranslate-flash-realtime"):
-                expected_date = "2026-09-20"
-            if entry.provider == "vertex" and entry.model_id in {
-                "openai/gpt-oss-120b-maas",
-                "mistralai/mistral-medium-3",
-                "mistralai/mistral-small-2503", "mistralai/codestral-2",
-                "gemini-3.1-pro-preview-customtools",
-                "google/gemma-4-26b-a4b-it-maas", "gemini-live-2.5-flash-native-audio",
-                "gemini-embedding-2",
-                "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image",
-                "gemini-2.5-flash-tts", "gemini-2.5-pro-tts",
-                "gemini-2.5-flash-lite-preview-tts",
-                "veo-3.1-generate-001", "veo-3.1-fast-generate-001",
-                "veo-3.1-lite-generate-001",
-                "zai-org/glm-5.2-maas",
-                "deepseek-ai/deepseek-v3.2-maas", "zai-org/glm-5-maas",
-                "moonshotai/kimi-k2-thinking-maas", "minimaxai/minimax-m2-maas",
-                "qwen/qwen3-next-80b-a3b-instruct-maas",
-                "gemini-3.5-transcribe-preview",
-                "gemini-3.5-transcribe-live-preview",
-                "gemini-omni-1.1-flash-preview",
-                "gemini-3.5-live-translate-preview",
-                "gemini-3.8-flash-cyber", "gemini-robotics-er-2-preview",
-            }:
-                expected_date = "2026-09-19"
-            self.assertEqual(entry.verified_at, expected_date)
-        self.assertTrue(all(entry.capabilities is not None for entry in entries))
-        self.assertTrue(all(entry.cost_per_1k_tokens is None for entry in entries))
-        self.assertGreater(sum(entry.pricing is not None for entry in entries), 0)
-
-        for entry in entries:
-            if entry.availability == "retired":
-                self.assertIsNotNone(entry.replacement_model_id)
+            with self.subTest(provider=entry.provider, model=entry.model_id):
+                self.assertIsNotNone(entry.capabilities)
+                self.assertIsNone(entry.cost_per_1k_tokens)
+                if entry.availability != "retired":
+                    self.assertIn(entry.verified_at, {"2026-12-08", "2026-12-12", "2026-12-16"})
+                if (entry.provider, entry.model_id) in december_refresh:
+                    self.assertEqual(entry.support_evidence, "offline-contract")
+                if entry.replacement_model_id:
+                    target = default_model_catalog.find(entry.provider, entry.replacement_model_id)
+                    self.assertIsNotNone(target)
+                    self.assertNotEqual(target.availability, "retired")
+                elif entry.availability == "retired":
+                    # The host only recommends self-deployment for these five.
+                    self.assertEqual(entry.provider, "vertex")
+                    self.assertTrue(entry.model_id.endswith("-maas"))
+        astra = default_model_catalog.find("openai", "gpt-6.3-astra")
+        self.assertTrue(astra.capabilities.audio_input)
+        self.assertEqual(astra.pricing.effective_from, "2026-12-11")
 
     async def test_default_model_catalog_keeps_distinct_api_ids_out_of_aliases(
         self,

@@ -264,6 +264,41 @@ class VertexProviderTests(IsolatedAsyncioTestCase):
             await session.send_text("hello")
         await session.aclose()
 
+    async def test_transcribe_current_vertex_ids_keep_batch_and_live_separate(self):
+        from tests.test_realtime import FakeRealtimeConnection
+        from zhivex_ai import AudioInput, UnsupportedFeatureError
+
+        connection = FakeRealtimeConnection([])
+
+        async def factory(url, headers, options):
+            return connection
+
+        async def fetch(url, **kwargs):
+            self.assertTrue(url.endswith("/gemini-3.5-transcribe:generateContent"))
+            self.assertNotIn("text", kwargs["json_body"]["contents"][0]["parts"][0])
+            return FakeResponse(200, {"candidates": [{"content": {"parts": [
+                {"audioTranscription": {"text": "hello"}}
+            ]}}]})
+
+        vertex = create_vertex(access_token="t", project_id="p", location="us", fetch=fetch,
+                               realtime_connection_factory=factory)
+        audio = AudioInput(data=b"abc", media_type="audio/wav")
+        batch, live = "gemini-3.5-transcribe", "gemini-3.5-transcribe-live"
+        result = await vertex.transcription_model(batch).transcribe(audio=audio)
+        self.assertEqual(result.text, "hello")
+        with self.assertRaises(ValidationError):
+            await vertex.transcription_model(live).transcribe(audio=audio)
+        with self.assertRaises(UnsupportedFeatureError):
+            vertex.realtime_model(batch)
+        session = await vertex.realtime_model(live).connect()
+        try:
+            setup = connection.sent[0]["setup"]
+            self.assertTrue(setup["model"].endswith("/" + live))
+            self.assertEqual(setup["generationConfig"]["responseModalities"], ["TEXT"])
+            self.assertFalse(session.capabilities.audio_output)
+        finally:
+            await session.aclose()
+
     async def test_live_transcribe_interim_and_final_utterances(self):
         from tests.test_realtime import FakeRealtimeConnection
         from zhivex_ai import RealtimeSessionConfig, RealtimeTranscriptEvent, AudioFrame

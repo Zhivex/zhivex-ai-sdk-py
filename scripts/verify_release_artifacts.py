@@ -156,6 +156,11 @@ def _smoke_code(expected_version: str) -> str:
         assert zhivex_ai.create_qwen(api_key="artifact-test")("qwen4-max").capabilities.files
         from zhivex_ai.catalog import default_model_catalog
         assert default_model_catalog.find("openai", astra.model_id).max_output_tokens == 128_000
+        from datetime import date
+        flash = default_model_catalog.find("gemini", "gemini-3.8-flash").pricing
+        assert flash.for_date(date(2026, 12, 31)).output_per_1m_tokens == 3.75
+        assert flash.for_date(date(2027, 1, 1)).output_per_1m_tokens == 7.5
+        assert default_model_catalog.find("meta", "muse-spark-1.2-contributor").availability == "retired"
         omni = zhivex_ai.create_qwen(api_key="artifact-test").native.language_model("qwen3.8-omni-flash")
         assert omni.capabilities.files and omni.capabilities.audio_input
         assert not omni.capabilities.audio_output and not omni.capabilities.structured_output

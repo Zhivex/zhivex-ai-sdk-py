@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Callable, TypeVar
 if TYPE_CHECKING:
     from ._native_extensions import (
         AnthropicMessagesClient,
+        GeminiDecisionsClient,
         GeminiVoicesClient,
         OpenAIAgentSessionsClient,
         OpenAILiveClient,
@@ -112,6 +113,7 @@ class ProviderAdapter(NativeServiceAccess):
     voices_client_factory: Callable[[], GeminiVoicesClient] | None = None
     rerank_client_factory: Callable[[], QwenRerankClient] | None = None
 
+    decisions_client_factory: Callable[[], GeminiDecisionsClient] | None = field(default=None, kw_only=True)
     extensions: NativeExtensions = field(default_factory=NativeExtensions, kw_only=True, repr=False)
 
     def __call__(self, model_id: str) -> LanguageModel:

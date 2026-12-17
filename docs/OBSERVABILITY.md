@@ -75,6 +75,8 @@ Recommended span attributes:
 
 ## Gateway Attempts
 
+For catalog pricing, `target_evidence` reports the source URL and inclusive `pricing_effective_from` and `pricing_effective_until` of the window selected at routing time. An open-ended successor has no end date. The cost is a conservative rate per 1,000 tokens.
+
 Streaming attempt latency covers the provider stream through completion or failure. Once the gateway publishes an event, it keeps that route for the rest of the stream. The consumer may receive chunks before the terminal attempt callback. Closing an active stream records `errorType="cancelled"`.
 
 After a stream cancellation or deadline, the gateway waits up to 100 ms for the asynchronous attempt observer during cleanup. Use a local queue for telemetry that needs a longer delivery window.
