@@ -359,9 +359,10 @@ def _resolve_target_cost(
             return _GatewayCostResolution(
                 _normalize_cost(catalog_cost), "model_catalog"
             )
-        pricing = getattr(catalog_entry, "pricing", None)
+        schedule = getattr(catalog_entry, "pricing", None)
+        pricing = schedule.for_date() if schedule is not None else None
         if pricing is not None:
-            routing_cost = _normalize_cost(pricing.conservative_cost_per_1k_tokens())
+            routing_cost = _normalize_cost(pricing._window_cost_per_1k_tokens())
             if routing_cost is not None:
                 return _GatewayCostResolution(
                     routing_cost,

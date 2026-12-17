@@ -101,6 +101,7 @@ ANTHROPIC_GROUNDED_CAPABILITIES = ModelCapabilities(
     ),
 )
 
+_CLAUDE_52 = ("claude-fable-5-2", "claude-mythos-5-2")
 _ANTHROPIC_THINKING_BLOCK_TYPES = {"thinking", "redacted_thinking"}
 _ANTHROPIC_FILES_BETA = "files-api-2025-04-14"
 _ANTHROPIC_MCP_BETA = "mcp-client-2025-04-04"
@@ -612,7 +613,7 @@ def _is_anthropic_adaptive_thinking_model(model_id: str) -> bool:
 
 def _supports_disabled_thinking(model_id: str) -> bool:
     normalized = model_id.strip().lower()
-    return (not normalized.startswith(("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"))
+    return (not normalized.startswith((*_CLAUDE_52, "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"))
             and any(normalized.startswith(prefix) for prefix in _ANTHROPIC_DISABLE_THINKING_PREFIXES))
 
 
@@ -885,7 +886,7 @@ def _merge_tool_payloads(
 
 def _validate_model_tool_choice(model_id: str, choice: Any) -> None:
     if not model_id.strip().lower().startswith((
-        "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-sonnet-5-5",
+        *_CLAUDE_52, "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-sonnet-5-5",
     )):
         return
     kind = choice.get("type") if isinstance(choice, dict) else choice
@@ -1071,13 +1072,16 @@ def _validate_final_thinking_config(
 
 def _validate_model_specific_tools(model_id: str, tools: list[dict[str, Any]] | None) -> None:
     normalized = model_id.strip().lower()
-    if normalized.startswith(("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")):
+    if normalized.startswith((*_CLAUDE_52, "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")):
         if any(str(item.get("type") or "").startswith("computer_")
                and item.get("type") != "computer_toolset_20260801" for item in tools or []):
             raise UnsupportedFeatureError(
                 f'Provider "anthropic" model "{model_id}" requires computer_toolset_20260801 for computer use.'
             )
         for item in tools or []:
+            if (normalized.startswith(_CLAUDE_52) and str(item.get("type", "")).startswith("advisor_")
+                    and item.get("model") not in _CLAUDE_52):
+                raise UnsupportedFeatureError("Claude 5.2 requires a Fable 5.2 or Mythos 5.2 advisor.")
             if item.get("type") == "advisor_20260301" and str(item.get("model") or "").startswith(
                 ("claude-opus-4", "claude-sonnet-5")
             ) and not str(item.get("model") or "").startswith("claude-sonnet-5-5"):
@@ -1923,7 +1927,7 @@ class _ValidatedAnthropicMessagesClient(AnthropicMessagesClient):
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
         model_id = str(body.get("model") or "")
-        if not model_id.strip().lower().startswith(("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")):
+        if not model_id.strip().lower().startswith((*_CLAUDE_52, "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")):
             return await super().create(body, options)
         _validate_model_tool_choice(model_id, body.get("tool_choice"))
         _validate_model_specific_tools(model_id, body.get("tools"))

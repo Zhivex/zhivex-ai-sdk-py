@@ -47,7 +47,17 @@ class ReleaseArtifactToolingTests(TestCase):
         previous = json.loads((ROOT / "docs/releases/0.28.0-smoke-policy.json").read_text())
         previous["package_version"] = version
         previous["required_providers"]["openai"]["model"] = "gpt-6-luna"
+        previous["required_providers"]["meta"]["model"] = "muse-spark-1.2"
         self.assertEqual(policy, previous)
+        from zhivex_ai import default_model_catalog
+
+        canaries = json.loads((ROOT / "docs/provider-release-canary-policy.json").read_text())
+        for provider, probe in policy["required_providers"].items():
+            entry = default_model_catalog.find(provider, probe["model"])
+            self.assertEqual(entry.availability, "stable")
+            target = next(t for t in canaries["targets"] if t["id"] == f"{provider}-standard")
+            self.assertEqual(target["expected_model"], entry.model_id)
+            self.assertCountEqual(target["required_operations"], probe["operations"])
 
     def test_028_policy_preserves_exact_artifact_protected_provider_gates(self) -> None:
         previous = json.loads((ROOT / "docs/releases/0.27.0-smoke-policy.json").read_text())
@@ -68,6 +78,27 @@ class ReleaseArtifactToolingTests(TestCase):
 
         ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
         self.assertIn("make PYTHON=python security-check", ci_workflow)
+
+    def test_manual_validation_requires_opt_in_before_publishing(self) -> None:
+        manual = (ROOT / ".github/workflows/publish-testpypi.yml").read_text("utf-8")
+        controls, jobs = manual.split("jobs:", 1)
+        self.assertIn("workflow_dispatch:\n    inputs:\n      publish_to_testpypi:", controls)
+        self.assertIn("type: boolean", controls)
+        self.assertIn("default: false", controls)
+        verification, publication = jobs.split("\n  publish:\n", 1)
+        self.assertTrue(publication.startswith("    if: ${{ inputs.publish_to_testpypi == true }}\n"))
+        self.assertNotIn("id-token: write", verification)
+        self.assertNotIn("gh-action-pypi-publish", verification)
+        self.assertIn("environment: release-smoke", verification)
+        self.assertIn("name: release-smoke-evidence", verification)
+        for filename in ("publish-testpypi.yml", "publish-pypi.yml"):
+            workflow = (ROOT / ".github/workflows" / filename).read_text("utf-8")
+            before, step = workflow.split("- name: Run protected agent-first provider smoke", 1)
+            smoke, after = step.split("- name: Validate exact-artifact", 1)
+            self.assertIn('ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS: "1"', before)
+            for key in ("ZHIVEX_RELEASE_OPENAI_API_KEY", "ZHIVEX_RELEASE_META_API_KEY"):
+                self.assertNotIn(key, before + after)
+                self.assertEqual(smoke.count("secrets." + key), 1)
 
     def test_publish_gates_use_locked_all_extras_environment(self) -> None:
         for name in ("publish-pypi.yml", "publish-testpypi.yml"):
@@ -485,9 +516,12 @@ class ReleaseArtifactToolingTests(TestCase):
             self.assertIn("ZHIVEX_SMOKE_PROVIDERS: openai,meta", workflow)
             self.assertIn("ZHIVEX_SMOKE_OPENAI_MODEL: gpt-6-luna", workflow)
             self.assertIn(
-                "ZHIVEX_SMOKE_META_MODEL: muse-spark-1.2-contributor",
+                "ZHIVEX_SMOKE_META_MODEL: muse-spark-1.2",
                 workflow,
             )
+            self.assertIn("--require-target meta-standard", workflow)
+            self.assertNotIn("meta-contributor", workflow)
+            self.assertNotIn("muse-spark-1.2-contributor", workflow)
             self.assertIn("ZHIVEX_SMOKE_META_CERTIFICATION: \"1\"", workflow)
             self.assertIn(f"docs/releases/{_current_version()}-smoke-policy.json", workflow)
             self.assertIn("ZHIVEX_SMOKE_ARTIFACT_PATH: dist", workflow)
@@ -615,5 +649,5 @@ class ReleaseArtifactToolingTests(TestCase):
         )
         self.assertEqual(
             policy["required_providers"]["meta"]["model"],
-            "muse-spark-1.2-contributor",
+            "muse-spark-1.2",
         )

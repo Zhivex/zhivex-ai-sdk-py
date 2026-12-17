@@ -2,6 +2,12 @@ name: Publish TestPyPI
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_to_testpypi:
+        description: Publish to TestPyPI after verification (leave unchecked for validation only)
+        type: boolean
+        required: false
+        default: false
 
 permissions: {}
 
@@ -75,13 +81,12 @@ jobs:
       ZHIVEX_SMOKE_AGENTS: "1"
       ZHIVEX_SMOKE_PROVIDERS: openai,meta
       ZHIVEX_SMOKE_OPENAI_MODEL: gpt-6-luna
-      ZHIVEX_SMOKE_META_MODEL: muse-spark-1.2-contributor
+      ZHIVEX_SMOKE_META_MODEL: muse-spark-1.2
       ZHIVEX_SMOKE_META_CERTIFICATION: "1"
-      ZHIVEX_RELEASE_SMOKE_POLICY: docs/releases/0.31.0-smoke-policy.json
+      ZHIVEX_RELEASE_SMOKE_POLICY: docs/releases/0.32.0-smoke-policy.json
       ZHIVEX_SMOKE_ARTIFACT_PATH: dist
       ZHIVEX_SMOKE_EVIDENCE_PATH: release-smoke-evidence.json
-      OPENAI_API_KEY: ${{ secrets.ZHIVEX_RELEASE_OPENAI_API_KEY }}
-      MODEL_API_KEY: ${{ secrets.ZHIVEX_RELEASE_META_API_KEY }}
+      ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS: "1"
 
     steps:
       - name: Check out the exact selected commit
@@ -104,6 +109,9 @@ jobs:
         run: python -m pip install --disable-pip-version-check dist/*.whl
 
       - name: Run protected agent-first provider smoke
+        env:
+          OPENAI_API_KEY: ${{ secrets.ZHIVEX_RELEASE_OPENAI_API_KEY }}
+          MODEL_API_KEY: ${{ secrets.ZHIVEX_RELEASE_META_API_KEY }}
         run: python scripts/run_live_smoke.py
 
       - name: Validate exact-artifact certification evidence
@@ -113,7 +121,7 @@ jobs:
           --evidence release-smoke-evidence.json
           --check-schema
           --require-target openai-standard
-          --require-target meta-contributor
+          --require-target meta-standard
           --report release-certification-report.json
 
       - name: Upload exact-artifact smoke evidence
@@ -128,6 +136,7 @@ jobs:
           retention-days: 30
 
   publish:
+    if: ${{ inputs.publish_to_testpypi == true }}
     needs: [build, live-agent-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10

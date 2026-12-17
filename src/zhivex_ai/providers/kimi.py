@@ -95,11 +95,11 @@ def _headers(api_key: str, *, json_content: bool = True) -> dict[str, str]:
 
 def _is_kimi_multimodal_model(model_id: str) -> bool:
     normalized = model_id.strip().lower()
-    return normalized in {"kimi-k3", "kimi-k2.6", "kimi-k2.5"}
+    return _is_kimi_k3_model(normalized) or normalized in { "kimi-k2.6", "kimi-k2.5"}
 
 
 def _is_kimi_k3_model(model_id: str) -> bool:
-    return model_id.strip().lower() == "kimi-k3"
+    return model_id.strip().lower() in {"kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"}
 
 
 def _is_image_media(media_type: str | None) -> bool:

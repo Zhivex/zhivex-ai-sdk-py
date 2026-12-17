@@ -102,7 +102,7 @@ SQLite run operations execute their entire transaction in a worker thread. Use `
 
 For reusable connections, own one `HTTPTransport` per application lifespan and event loop, pass it through provider `fetch=`, and close it after in-flight streams end. An injected httpx client is borrowed. Without an owned transport, `await aclose_default_clients()` closes the current loop's default pool during application shutdown. Request timeouts are applied independently on each request while sharing that pool.
 
-Run `make catalog-freshness-check` to detect prices expiring within 30 days. The command exits nonzero for upcoming or expired prices; `--as-of YYYY-MM-DD` makes audits reproducible. It does not fetch or invent replacement prices. Reviewed GPT-6 Astra pricing is tiered, so default catalog pricing stays unknown; configure reviewed application rates before imposing a cost ceiling on that route.
+Run `make catalog-freshness-check` to detect prices expiring within 30 days without a scheduled successor. Use `price.for_date()` for the active window. Set `next_pricing` for a published rate starting the next day. The gateway resolves the window on each route decision. The command exits nonzero for upcoming or expired prices; `--as-of YYYY-MM-DD` makes audits reproducible. It does not fetch or invent replacement prices. Reviewed GPT-6 Astra pricing is tiered, so default catalog pricing stays unknown; configure reviewed application rates before imposing a cost ceiling on that route.
 
 ## Gateway APIs
 

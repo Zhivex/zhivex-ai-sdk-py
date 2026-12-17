@@ -158,7 +158,7 @@ class VertexChatTests(IsolatedAsyncioTestCase):
 
             entry = default_model_catalog.find("vertex", full_id.split("/", 1)[1])
             self.assertEqual(entry.model_id, full_id)
-            self.assertEqual(entry.availability, "stable" if full_id == "openai/gpt-oss-120b-maas" else "preview" if full_id == "zai-org/glm-5.2-maas" else "deprecated")
+            self.assertEqual(entry.availability, "stable" if full_id == "openai/gpt-oss-120b-maas" else "preview" if full_id == "zai-org/glm-5.2-maas" else "retired")
             for identifier in (full_id, full_id.split("/", 1)[1]):
                 model = p(identifier)
                 self.assertEqual(model.provider, "vertex")

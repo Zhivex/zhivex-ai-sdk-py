@@ -32,7 +32,7 @@ ROUTES = [
     for host in ("gemini", "vertex")
     for model in ("gemini-4-argon", "gemini-4-hydrogen", NEON)
 ]
-ROUTES.append(("gemini", "gemini-4-carbon"))
+ROUTES.extend((host, "gemini-4-carbon") for host in ("gemini", "vertex"))
 
 
 def client(host, fetch, **options):
@@ -361,10 +361,10 @@ async def test_neon_interactions_stream_one_native_terminal(host):
 async def test_vertex_location_and_version_limits_and_surface_validation():
     fetch = AsyncMock(return_value=json_response(segment("ok", "STOP")))
     regional = client("vertex", fetch, location="us-central1")
-    for name in ("gemini-4-argon", "gemini-4-hydrogen", NEON):
+    for name in ("gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen", NEON):
         with pytest.raises(ConfigurationError, match="location"):
             regional(name)
-    for name in ("gemini-4-carbon", "gemini-4-live", "gemini-4-live-translate"):
+    for name in ("gemini-4-live", "gemini-4-live-translate"):
         with pytest.raises(UnsupportedFeatureError):
             regional(name)
         with pytest.raises(UnsupportedFeatureError):

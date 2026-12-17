@@ -29,7 +29,7 @@ async def main(input_path: Path, output_path: Path, database: Path) -> None:
             raise ValueError("Expected mono PCM16 at 24 kHz")
         pcm = audio.readframes(audio.getnframes())
     session = await provider.native.live().connect({
-        "model": "gpt-live-1",
+        "model": "gpt-live-1.1",
         "instructions": "Be concise. Delegate questions requiring reasoning to the backend.",
         "delegation": {"type": "client"},
         "audio": {"format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": "marin"}},

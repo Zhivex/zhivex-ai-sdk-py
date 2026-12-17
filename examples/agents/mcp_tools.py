@@ -65,7 +65,7 @@ def _resolve_model_factory() -> tuple[Callable[[str], object], str, str]:
         if not api_key:
             raise RuntimeError("Set GOOGLE_API_KEY to use PROVIDER=gemini.")
         factory = create_gemini(api_key=api_key)
-        return factory, provider, model or "gemini-2.5-flash"
+        return factory, provider, model or "gemini-3.8-flash"
 
     raise RuntimeError(
         f'Unsupported PROVIDER="{provider}" for this example. '

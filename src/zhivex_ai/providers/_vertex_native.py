@@ -102,7 +102,7 @@ class VertexInteractionsClient(GeminiInteractionsClient):
     ) -> dict[str, Any]:
         # Vertex retains native field names that differ from the Developer API.
         model = body.get("model")
-        if model in {"gemini-4-carbon", g4.LIVE, g4.LIVE_TRANSLATE}:
+        if model in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model} has no documented Vertex Interactions route.")
         if model in g4.THINKING_LEVELS:
             if self.model_location and self.model_location not in {"global", "us", "eu"}:

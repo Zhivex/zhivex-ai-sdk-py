@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zhivex-ai-sdk"
-version = "0.31.0"
+version = "0.32.0"
 description = "Provider-portable Python runtime for building reliable AI agents"
 readme = "README.md"
 license = { text = "MIT" }
@@ -202,6 +202,8 @@ files = [
   "src/zhivex_ai/providers/deepseek.py",
   "src/zhivex_ai/providers/gemini.py",
   "src/zhivex_ai/providers/_gemini_voices.py",
+  "src/zhivex_ai/providers/_gemini_decisions.py",
+  "src/zhivex_ai/providers/_gemini_duplex.py",
   "src/zhivex_ai/experimental/gemini.py",
   "src/zhivex_ai/providers/kimi.py",
   "src/zhivex_ai/providers/meta.py",

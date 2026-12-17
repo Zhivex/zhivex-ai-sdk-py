@@ -1,22 +1,52 @@
-"""Stable application-owned metadata; the bundled default snapshot remains Beta."""
-from zhivex_ai import ModelCatalogEntry, ModelPricing, create_model_catalog
+"""Compare Flash standard pricing across the year boundary without API calls."""
+
+from dataclasses import replace
+from datetime import date
+
+from zhivex_ai import ModelPricing, create_model_catalog, default_model_catalog
+
+
+def vertex_flash_pricing(location: str) -> ModelPricing:
+    """Vertex 3.8 Flash Standard PayGo, USD per million tokens."""
+    if location not in {"global", "us", "eu"}:
+        raise ValueError("Choose global, us or eu for this example.")
+    global_route = location == "global"
+    source = "https://cloud.google.com/model-garden/pricing"
+    return ModelPricing(
+        currency="USD",
+        source_url=source,
+        input_per_1m_tokens=0.75 if global_route else 0.825,
+        output_per_1m_tokens=3.75 if global_route else 4.125,
+        cached_input_per_1m_tokens=0.075 if global_route else 0.0825,
+        effective_from="2026-09-02",
+        effective_until="2026-12-31",
+        next_pricing=ModelPricing(
+            currency="USD",
+            source_url=source,
+            input_per_1m_tokens=1.50 if global_route else 1.65,
+            output_per_1m_tokens=7.50 if global_route else 8.25,
+            cached_input_per_1m_tokens=0.15 if global_route else 0.165,
+            effective_from="2027-01-01",
+        ),
+    )
 
 
 def main() -> None:
-    # Synthetic application-reviewed rates, not current provider pricing.
+    model = "gemini-3.8-flash"
+    direct = default_model_catalog.find("gemini", model)
+    vertex = default_model_catalog.find("vertex", model)
+    assert direct is not None and vertex is not None
+    # Use the same location when configuring create_vertex().
     catalog = create_model_catalog([
-        ModelCatalogEntry(
-            provider="example", model_id="reviewed-model-v1", aliases=("reviewed",),
-            pricing=ModelPricing(
-                currency="USD", source_url="https://example.com/pricing",
-                input_per_1m_tokens=2, output_per_1m_tokens=8,
-            ),
-        ),
+        direct,
+        replace(vertex, regions=("eu",), pricing=vertex_flash_pricing("eu")),
     ])
-    entry = catalog.find("example", "reviewed")
-    assert entry is not None and entry.pricing is not None
-    print(entry.model_id, entry.pricing.conservative_cost_per_1k_tokens())
-    print([item.model_id for item in catalog.list()])
+    for entry in catalog.list():
+        assert entry.pricing is not None
+        for day in (date(2026, 12, 31), date(2027, 1, 1)):
+            rate = entry.pricing.for_date(day)
+            assert rate is not None
+            print(day, entry.provider, rate.currency, rate.output_per_1m_tokens, "per 1M output tokens")
 
 
 if __name__ == "__main__":

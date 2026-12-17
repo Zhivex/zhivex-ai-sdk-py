@@ -1047,7 +1047,7 @@ def create_qwen(
         elif is_qwen4(model_id):
             model_capabilities = replace(shared_capabilities, files=True, parallel_tool_calls=True, embeddings=False)
         elif _is_qwen_38_max(model_id):
-            model_capabilities = replace(shared_capabilities, files=True)
+            model_capabilities = replace(shared_capabilities, files=True, embeddings=False)
         else:
             return responses_language_model_factory(model_id)
         return QwenRoutedLanguageModel(

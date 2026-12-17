@@ -18,13 +18,16 @@ def pricing_alerts(
 ) -> list[dict[str, str]]:
     alerts = []
     for entry in catalog.list():
-        if (
-            entry.availability == "retired"
-            or not entry.pricing
-            or not entry.pricing.effective_until
-        ):
+        pricing = entry.pricing
+        if entry.availability == "retired" or pricing is None:
             continue
-        expiry = date.fromisoformat(entry.pricing.effective_until)
+        # ModelPricing guarantees consecutive windows. Only the last
+        # window can expire without a reviewed successor.
+        while pricing.next_pricing is not None:
+            pricing = pricing.next_pricing
+        if not pricing.effective_until:
+            continue
+        expiry = date.fromisoformat(pricing.effective_until)
         if expiry <= as_of + timedelta(days=within_days):
             alerts.append(
                 {
@@ -32,7 +35,7 @@ def pricing_alerts(
                     "model_id": entry.model_id,
                     "status": "expired" if expiry < as_of else "expiring",
                     "effective_until": expiry.isoformat(),
-                    "source_url": entry.pricing.source_url,
+                    "source_url": pricing.source_url,
                 }
             )
     return alerts

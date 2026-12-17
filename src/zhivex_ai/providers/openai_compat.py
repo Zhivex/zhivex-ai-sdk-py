@@ -785,7 +785,8 @@ def _validate_qwen_responses_tools(
         )
 
 
-_OPENAI_GPT6_PROFILES = frozenset({"gpt-6.2-astra", "gpt-6.2-sol", ASTRA_63})
+_AZURE_GPT6_PROFILES = frozenset({"gpt-6.2-astra", "gpt-6.2-sol", ASTRA_63})
+_OPENAI_GPT6_PROFILES = _AZURE_GPT6_PROFILES | {"gpt-6.1-terra"}
 
 
 def _gpt6_responses_options(input: ModelGenerateInput | GroundedModelGenerateInput, options: dict[str, Any]) -> dict[str, Any]:
@@ -808,6 +809,18 @@ def _gpt6_responses_options(input: ModelGenerateInput | GroundedModelGenerateInp
     return options
 
 
+def _validate_azure_gpt6(body: dict[str, Any]) -> None:
+    # Only apply to exact model IDs. Custom deployment names are opaque.
+    if body.get("model") not in _AZURE_GPT6_PROFILES:
+        return
+    for message in body.get("input") or []:
+        if isinstance(message, dict) and isinstance(message.get("content"), list):
+            for part in message["content"]:
+                if isinstance(part, dict) and part.get("type") in {"input_audio", "input_video", "input_video_reference", "input_file"}:
+                    raise UnsupportedFeatureError("Azure GPT-6.2 and 6.3 accept only text and image inputs.")
+    _validate_openai_response_body(body)
+
+
 def _validate_openai_response_body(body: dict[str, Any]) -> None:
     model_id = str(body.get("model") or "").strip().lower()
     family = next((name for name in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna")
@@ -824,7 +837,7 @@ def _validate_openai_response_body(body: dict[str, Any]) -> None:
             validate_astra_options(body, reasoning)
         effort = reasoning.get("effort")
         allowed = {None, "low", "medium", "high", "xhigh", "max"}
-        if family in {"gpt-6-sol", "gpt-6-luna"}:
+        if family in {"gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"}:
             allowed.add("none")
         if effort is not None and (not isinstance(effort, str) or effort not in allowed):
             raise UnsupportedFeatureError(f'{family} does not support reasoning effort {effort!r}.')
@@ -889,6 +902,10 @@ def _responses_body(model_id: str, provider_name: str, input: ModelGenerateInput
     }
     if provider_name == "openai":
         _validate_openai_response_body(body)
+    if provider_name == "azure-openai" and model_id in _AZURE_GPT6_PROFILES:
+        if body.get("model") != model_id:
+            raise ValidationError("Azure deployment is selected by the model.")
+        _validate_azure_gpt6(body)
     if provider_name == "azure-openai" and model_id.startswith("gpt-6-astra"):
         unsupported = {key for key in ("temperature", "top_p", "top_logprobs", "prompt_cache_retention") if body.get(key) is not None}
         if "message.output_text.logprobs" in (body.get("include") or []):
@@ -954,7 +971,7 @@ def _normalize_openai_file(payload: dict[str, Any], *, provider: str) -> Provide
 
 
 def _normalize_openai_image(payload: dict[str, Any], *, provider: str, default_media_type: str | None = None) -> ProviderImage:
-    media_type = payload.get("media_type") or _image_media_type_from_format(payload.get("output_format")) or default_media_type
+    media_type = payload.get("media_type") or _image_media_type_from_format(payload.get("output_format"), default=default_media_type or "image/png")
     return ProviderImage(
         provider=provider,
         b64_json=payload.get("b64_json"),
@@ -1225,6 +1242,17 @@ class OpenAICompatibleImagesClient(ImagesClient):
             headers["content-type"] = "application/json"
         return headers
 
+    def _validate_image_options(self, model: str | None, output_format: str | None, extra: dict[str, Any] | None) -> None:
+        options = extra or {}
+        if self.provider != "openai" or options.get("model", model) not in ("gpt-image-2.6-sunburst", "gpt-image-2.6-flare"):
+            return
+        if options.get("complexity", "high") not in ("low", "medium", "high"):
+            raise ValidationError("GPT-Image 2.6 complexity must be low, medium or high.")
+        if options.get("output_format", output_format) == "svg" and (
+            options.get("n", 1) != 1 or options.get("stream") or "partial_images" in options or "output_compression" in options
+        ):
+            raise UnsupportedFeatureError("SVG requires a single non-streaming image without compression or partial images.")
+
     async def generate(
         self,
         *,
@@ -1238,6 +1266,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
         user: str | None = None,
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
+        self._validate_image_options(model, output_format, extra_body)
         response = await self.fetch(
             f"{self.base_url}/images/generations",
             headers=self._headers(),
@@ -1261,7 +1290,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
         payload = await response.json()
         return ImagesResult(
             images=[
-                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format(output_format))
+                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format((extra_body or {}).get("output_format", output_format)))
                 for item in payload.get("data") or []
                 if isinstance(item, dict)
             ],
@@ -1288,6 +1317,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
         user: str | None = None,
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
+        self._validate_image_options(model, output_format, extra_body)
         images = image if isinstance(image, list) else [image]
         filenames = image_filenames if isinstance(image_filenames, list) else [image_filenames] * len(images)
         media_types = image_media_type if isinstance(image_media_type, list) else [image_media_type] * len(images)
@@ -1340,7 +1370,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
         payload = await response.json()
         return ImagesResult(
             images=[
-                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format(output_format))
+                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format((extra_body or {}).get("output_format", output_format)))
                 for item in payload.get("data") or []
                 if isinstance(item, dict)
             ],
@@ -1392,7 +1422,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
         payload = await response.json()
         return ImagesResult(
             images=[
-                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format(output_format))
+                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format((extra_body or {}).get("output_format", output_format)))
                 for item in payload.get("data") or []
                 if isinstance(item, dict)
             ],
@@ -2800,7 +2830,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
     def _response_items(self) -> ResponsesStreamItems | None:
         if self.provider == "qwen" and is_qwen4(self.model_id):
             return ResponsesStreamItems("Qwen4")
-        if self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+        if ((self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES)
+                or (self.provider == "azure-openai" and self.model_id in _AZURE_GPT6_PROFILES)):
             return ResponsesStreamItems(self.model_id)
         return None
 
@@ -3257,6 +3288,8 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
         if self.provider == "openai":
             _validate_openai_response_body(body)
+        elif self.provider == "azure-openai":
+            _validate_azure_gpt6(body)
         response = await with_retry(
             lambda: self.fetch(
                 f"{self.base_url}/responses",

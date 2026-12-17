@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from inspect import isawaitable
 from typing import Any
 
@@ -26,13 +26,16 @@ from ..types import (
     AzureOpenAIProviderData,
     AzureOpenAIResponseReference,
     HostedToolDefinition,
+    LanguageModel,
     PortableSupport,
     ProviderDataPart,
     RealtimeConnectOptions,
     ToolCall,
 )
 from .base import ProviderBundle, create_provider_bundle
+from ._openai_gpt6 import OpenAIGpt6LanguageModel
 from .openai_compat import (
+    _AZURE_GPT6_PROFILES,
     OpenAICompatibleConversationsClient,
     OpenAICompatibleFileSearchStoresClient,
     OpenAICompatibleResponsesClient,
@@ -450,6 +453,19 @@ def create_azure_openai(
             auth_prefix=auth_prefix,
         ),
     )
+    default_language_model = native.language_model_factory
+
+    def language_model(model_id: str) -> LanguageModel:
+        model = default_language_model(model_id)
+        if model_id not in _AZURE_GPT6_PROFILES:
+            return model
+        return OpenAIGpt6LanguageModel(
+            provider="azure-openai", model_id=model_id, api_key=auth_value,
+            base_url=base_url, fetch=requester, auth_header=auth_header, auth_prefix=auth_prefix,
+            capabilities=replace(model.capabilities, files=False, embeddings=False, audio_input=False),
+        )
+
+    native.language_model_factory = language_model
     return create_provider_bundle(
         name="azure-openai",
         native=native,

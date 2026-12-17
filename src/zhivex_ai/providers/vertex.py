@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import math
-import base64
 from dataclasses import dataclass, field, replace
 from copy import deepcopy
 from typing import Any, cast
@@ -12,7 +11,7 @@ from .._http import Fetcher, default_fetch
 from ..errors import ConfigurationError, ProviderHTTPError, ValidationError, UnsupportedFeatureError
 from ..realtime import CallbackRealtimeSession, RealtimeConnectionFactory, RealtimeSessionCallbacks, open_websocket_connection, unsupported_browser_token
 from ..runtime import with_retry
-from ..types import AudioInput, TranscriptionOutput, RealtimeTranscriptEvent
+from ..types import AudioInput, TranscriptionOutput
 from ..types import AgentCapabilities, CountTokensResult, EmbedResult, EmbeddingContent, EmbeddingModel, HostedToolDefinition, ModelCapabilities, ModelGenerateInput, PortableSupport, RealtimeConnectOptions, RealtimeSession, RealtimeSessionConfig, RealtimeTokenResult, RetryOptions, TokenCountDetail
 from ._vertex_platform import VertexAgentPlatformClient, VertexModelGardenClient, VertexRagClient
 from . import _gemini_4 as g4
@@ -48,6 +47,9 @@ from .gemini import (
     _gemini_realtime_build_update,
     _gemini_realtime_setup,
     _gemini_realtime_parse_event,
+    _live_transcripts,
+    _transcribe_body,
+    _transcribe_output,
     _map_messages,
     _map_tools,
     _provider_options_without_mapped_tools,
@@ -55,6 +57,8 @@ from .gemini import (
     _provider_option_value,
 )
 
+_VERTEX_LIVE_TRANSCRIBE = {"gemini-3.5-transcribe-live", "gemini-3.5-transcribe-live-preview"}
+_VERTEX_FILE_TRANSCRIBE = {"gemini-3.5-transcribe", "gemini-3.5-transcribe-preview"}
 VERTEX_REALTIME_CAPABILITIES = replace(GEMINI_REALTIME_CAPABILITIES, realtime_browser_tokens=False)
 _VERTEX_VERTEX_AI_SEARCH_PROVIDER_OPTIONS = ("vertex_ai_search", "vertexAiSearch")
 _VERTEX_EXTERNAL_SEARCH_PROVIDER_OPTIONS = ("external_search", "externalSearch")
@@ -419,40 +423,16 @@ def create_vertex(
             provider_options: dict[str, Any] | None = None,
             options: RetryOptions | None = None,
         ) -> TranscriptionOutput:
-            if self.model_id == "gemini-3.5-transcribe-live-preview":
+            if self.model_id in _VERTEX_LIVE_TRANSCRIBE:
                 raise ValidationError("Use the realtime client for streaming Transcribe.")
-            if self.model_id != "gemini-3.5-transcribe-preview":
+            if self.model_id not in _VERTEX_FILE_TRANSCRIBE:
                 return await super().transcribe(
                     audio=audio, prompt=prompt, language=language,
                     provider_options=provider_options, options=options,
                 )
-            if prompt is not None:
-                raise ValidationError("Transcribe accepts audio only; use customVocabulary for speech biasing.")
-            body = deepcopy(provider_options or {})
-            if any(key in body for key in ("contents", "systemInstruction", "tools", "toolConfig")):
-                raise ValidationError("Transcribe does not accept content overrides, system instructions or tools.")
-            config = body.setdefault("generationConfig", {})
-            if not isinstance(config, dict):
-                raise ValidationError("generationConfig must be an object.")
-            transcription = config.setdefault("audioTranscriptionConfig", {})
-            if not isinstance(transcription, dict):
-                raise ValidationError("audioTranscriptionConfig must be an object.")
-            if language:
-                transcription["languageCodes"] = [language]
-            encoded = audio.data if isinstance(audio.data, str) else base64.b64encode(bytes(audio.data)).decode("ascii")
-            body["contents"] = [{"role": "user", "parts": [
-                {"inlineData": {"mimeType": audio.media_type, "data": encoded}},
-            ]}]
+            body = _transcribe_body(audio, prompt, language, provider_options)
             payload = await _request(self.fetch, self._url("generateContent"), "POST", body, options)
-            candidate = (payload.get("candidates") or [{}])[0]
-            parts = (candidate.get("content") or {}).get("parts") or []
-            text = "".join(
-                str(part.get("text") or (part.get("audioTranscription") or {}).get("text") or "")
-                for part in parts if isinstance(part, dict) and not part.get("thought")
-            )
-            if not text.strip():
-                raise ValidationError("Transcribe returned no transcript.")
-            return TranscriptionOutput(text=text, raw_response=payload)
+            return _transcribe_output(payload)
 
     class VertexGroundedLanguageModel(GeminiGroundedLanguageModel):
         capabilities = GEMINI_GROUNDED_CAPABILITIES
@@ -530,13 +510,18 @@ def create_vertex(
         capabilities = VERTEX_REALTIME_CAPABILITIES
 
         def __init__(self, model_id: str) -> None:
-            if model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+            if model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE, *_VERTEX_FILE_TRANSCRIBE}:
                 raise UnsupportedFeatureError(f"{model_id} has no documented Vertex realtime route.")
             self.model_id = model_id
-            if model_id == "gemini-3.5-transcribe-live-preview":
-                self.capabilities = replace(VERTEX_REALTIME_CAPABILITIES, realtime_audio_output=False, realtime_tools=False)
+            if model_id in _VERTEX_LIVE_TRANSCRIBE:
+                self.capabilities = replace(
+                    VERTEX_REALTIME_CAPABILITIES, realtime_audio_output=False, realtime_tools=False,
+                    audio_output=False, vision=False, reasoning=False,
+                )
             elif model_id == "gemini-3.5-live-translate-preview":
-                self.capabilities = replace(VERTEX_REALTIME_CAPABILITIES, realtime_tools=False)
+                self.capabilities = replace(
+                    VERTEX_REALTIME_CAPABILITIES, realtime_tools=False, vision=False, reasoning=False,
+                )
 
         async def connect(
             self,
@@ -547,7 +532,7 @@ def create_vertex(
             if express:
                 raise ConfigurationError("Vertex Live requires a standard project/location configuration.")
             setup = _gemini_realtime_setup(resolved_config, self.model_id)
-            is_transcribe = self.model_id == "gemini-3.5-transcribe-live-preview"
+            is_transcribe = self.model_id in _VERTEX_LIVE_TRANSCRIBE
             if is_transcribe:
                 settings = setup["setup"]
                 if settings.get("systemInstruction") or settings.get("tools") or resolved_config.voice:
@@ -558,17 +543,7 @@ def create_vertex(
 
             def parse_event(payload):
                 events = _gemini_realtime_parse_event(payload)
-                if not is_transcribe or not isinstance(payload, dict):
-                    return events
-                content = payload.get("serverContent") or payload.get("server_content") or {}
-                # Transcribe finalizes utterances independently of conversation turns.
-                for event in events:
-                    if isinstance(event, RealtimeTranscriptEvent) and event.role == "user":
-                        event.is_final = True
-                interim = content.get("interimInputTranscription") or content.get("interim_input_transcription")
-                if isinstance(interim, dict) and interim.get("text"):
-                    events.insert(0, RealtimeTranscriptEvent(text=str(interim["text"]), role="user", is_final=False, provider_metadata=payload))
-                return events
+                return _live_transcripts(payload, events) if is_transcribe else events
 
             def build_text(text, session_config):
                 if is_transcribe:
@@ -611,7 +586,7 @@ def create_vertex(
             return await unsupported_browser_token(config=config, options=options)
 
     def google_language_base(model_id: str) -> str:
-        if model_id in {"gemini-4-carbon", g4.LIVE, g4.LIVE_TRANSLATE}:
+        if model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model_id} has no documented Vertex language route.")
         if model_id in g4.THINKING_LEVELS and not base_url and not express and location not in {"global", "us", "eu"}:
             raise ConfigurationError(f"Vertex {model_id} requires location global, us, or eu.")

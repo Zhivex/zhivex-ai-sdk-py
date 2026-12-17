@@ -108,6 +108,8 @@ from ..types import (
     PortableSupport,
 )
 from . import _gemini_4 as g4
+from . import _gemini_duplex
+from ._gemini_decisions import GeminiDecisionsClient
 from ._gemini_voices import GeminiVoicesClient
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
 from ._payload import drop_none
@@ -380,7 +382,7 @@ def _map_part(part: Any) -> dict[str, Any]:
 
 
 def _map_messages(messages: list[ModelMessage], model_id: str = "") -> list[dict[str, Any]]:
-    if model_id == g4.NEON:
+    if model_id in g4.LONG_DECODE:
         contents: list[dict[str, Any]] = []
         previous_role = None
         for message in messages:
@@ -396,7 +398,7 @@ def _map_messages(messages: list[ModelMessage], model_id: str = "") -> list[dict
                 if part.type == "file" and part.data and part.data.startswith("data:"):
                     header, separator, data = part.data.partition(",")
                     if not separator or not header.endswith(";base64"):
-                        raise ValidationError("Gemini 4 Neon inline files require base64 data URLs.")
+                        raise ValidationError("Gemini 4 inline files require base64 data URLs.")
                     mapped["inlineData"]["data"] = data
                 parts.append(mapped)
             if parts:
@@ -1631,7 +1633,7 @@ def _merge_gemini_translation_config(config: RealtimeSessionConfig, generation_c
 
 
 def _validate_gemini_realtime_config(config: RealtimeSessionConfig, model_id: str) -> None:
-    if model_id == g4.LIVE:
+    if model_id in g4.BIDI_LIVE:
         if config.tool_choice not in (None, "auto", "none"):
             raise UnsupportedFeatureError("Gemini 4 Live supports only auto and none tool choice.")
         if "tools" in (config.provider_options or {}):
@@ -1663,7 +1665,7 @@ def _gemini_realtime_generation_config(config: RealtimeSessionConfig, model_id: 
     if config.voice:
         generation_config.setdefault("speechConfig", {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": config.voice}}})
     response_modalities = generation_config.get("responseModalities")
-    if model_id == g4.LIVE:
+    if model_id in g4.BIDI_LIVE:
         if response_modalities not in (None, ["AUDIO"]):
             raise UnsupportedFeatureError("Gemini 4 Live requires AUDIO response modality.")
         generation_config["responseModalities"] = ["AUDIO"]
@@ -1715,14 +1717,20 @@ def _gemini_realtime_setup(config: RealtimeSessionConfig, model_id: str) -> dict
     payload: dict[str, Any] = {
         "model": f"models/{model_id}",
         "generationConfig": drop_none(_gemini_realtime_generation_config(config, model_id)),
-        "tools": None if model_id == g4.LIVE and config.tool_choice == "none" else _gemini_realtime_tools(config),
+        "tools": None if model_id in g4.BIDI_LIVE and config.tool_choice == "none" else _gemini_realtime_tools(config),
         "systemInstruction": {"parts": [{"text": config.instructions}]} if config.instructions else None,
         **_gemini_realtime_extra_provider_options(config.provider_options),
     }
+    if model_id == g4.LIVE_TRANSCRIBE:
+        if payload.get("systemInstruction") or payload.get("tools") or config.voice or config.tool_choice:
+            raise UnsupportedFeatureError("Live Transcribe accepts audio without instructions, tools or a voice.")
+        if payload["generationConfig"].get("responseModalities") != ["TEXT"]:
+            raise ValidationError("Live Transcribe requires TEXT output.")
+        payload.setdefault("inputAudioTranscription", {})
     if model_id == g4.LIVE_TRANSLATE:
         payload.pop("translationConfig", None)
     background = (payload["generationConfig"].get("thinkingConfig") or {}).get("thinkingLevel") in {"LOW", "MEDIUM", "HIGH"}
-    if model_id == "gemini-3.8-live-extended-thinking" or (model_id == g4.LIVE and background):
+    if model_id == "gemini-3.8-live-extended-thinking" or (model_id in g4.BIDI_LIVE and background):
         for tool_group in payload.get("tools") or []:
             for declaration in tool_group.get("functionDeclarations", []):
                 if declaration.get("behavior") not in {None, "NON_BLOCKING"}:
@@ -1751,6 +1759,8 @@ def _gemini_realtime_build_audio(frame: AudioFrame, _config: RealtimeSessionConf
 
 
 def _gemini_realtime_build_text(text: str, _config: RealtimeSessionConfig, model_id: str) -> list[dict[str, Any]]:
+    if model_id == g4.LIVE_TRANSCRIBE:
+        raise UnsupportedFeatureError("Live Transcribe accepts audio input only.")
     if _is_gemini_live_translate_model(model_id):
         raise UnsupportedFeatureError('Provider "gemini" Live Translate only supports audio input; text input is not supported.')
     return [
@@ -1780,7 +1790,7 @@ def _gemini_realtime_build_tool_result(result: ToolExecutionResult, _config: Rea
 
 
 def _gemini_realtime_build_update(config: RealtimeSessionConfig, model_id: str) -> list[dict[str, Any]]:
-    if model_id == g4.LIVE:
+    if model_id in g4.BIDI_LIVE:
         return [_gemini_realtime_setup(config, model_id)]
     raise UnsupportedFeatureError(
         "Gemini realtime configuration cannot change on an open connection; create a new session."
@@ -1919,13 +1929,13 @@ def _gemini_realtime_parse_event(payload: dict[str, Any], *, background: bool = 
     return []
 
 
-def _parse_assistant_message(candidate: dict[str, Any] | None, *, neon: bool = False) -> ModelMessage:
+def _parse_assistant_message(candidate: dict[str, Any] | None, *, long_decode: bool = False) -> ModelMessage:
     parts: list[ContentPart] = []
     for index, part in enumerate(((candidate or {}).get("content") or {}).get("parts", [])):
-        if neon and part.get("thought") is True:
+        if long_decode and part.get("thought") is True:
             continue
         if part.get("text"):
-            signature = _part_thought_signature(part) if neon else None
+            signature = _part_thought_signature(part) if long_decode else None
             parts.append(TextPart(text=part["text"], provider_metadata={"thought_signature": signature} if signature else {}))
         elif part.get("executableCode") or part.get("executable_code"):
             code = part.get("executableCode") or part.get("executable_code") or {}
@@ -2007,7 +2017,7 @@ def _grounding_source(chunk: dict[str, Any]) -> GroundingSource | None:
     return None
 
 
-def _extract_grounding(candidates: list[dict[str, Any]], *, neon: bool) -> _Grounding:
+def _extract_grounding(candidates: list[dict[str, Any]], *, long_decode: bool) -> _Grounding:
     result = _Grounding()
     source_by_url: dict[str, int] = {}
     offset = 0
@@ -2035,7 +2045,7 @@ def _extract_grounding(candidates: list[dict[str, Any]], *, neon: bool) -> _Grou
         # concatenated visible text and retains original positions in provider_metadata.
         part_offsets: dict[int, int] = {}
         for index, part in enumerate((candidate.get("content") or {}).get("parts") or []):
-            if neon and part.get("thought") is True:
+            if long_decode and part.get("thought") is True:
                 continue
             part_offsets[index] = offset
             offset += len((part.get("text") or "").encode("utf-8"))
@@ -2106,7 +2116,7 @@ class GeminiLanguageModel(LanguageModel):
         return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
 
     def __post_init__(self) -> None:
-        if self.model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
+        if self.model_id in g4.REALTIME_ONLY:
             raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
         if self.model_id in g4.THINKING_LEVELS:
             self.capabilities = replace(self.capabilities, embeddings=False, parallel_tool_calls=self.model_id == g4.NEON)
@@ -2128,9 +2138,9 @@ class GeminiLanguageModel(LanguageModel):
 
     async def generate(self, input: ModelGenerateInput) -> GenerateResult:
         send = _content_sender(self, input, self._body(input), stream=False)
-        payload = await g4.generate_content(send) if self.model_id == g4.NEON else await (await send()).json()
+        payload = await g4.generate_content(send, model_id=self.model_id) if self.model_id in g4.LONG_DECODE else await (await send()).json()
         candidate = (payload.get("candidates") or [None])[0]
-        assistant_message = _parse_assistant_message(candidate, neon=self.model_id == g4.NEON)
+        assistant_message = _parse_assistant_message(candidate, long_decode=self.model_id in g4.LONG_DECODE)
         usage = payload.get("usageMetadata") or {}
         return GenerateResult(
             messages=[assistant_message],
@@ -2158,22 +2168,22 @@ class GeminiLanguageModel(LanguageModel):
                     yield json.loads(event.data)
 
         async def generator() -> AsyncIterable[StreamEvent]:
-            chunks = g4.stream_content(response, send) if self.model_id == g4.NEON else json_chunks()
+            chunks = g4.stream_content(response, send) if self.model_id in g4.LONG_DECODE else json_chunks()
             part_offset = 0
             async with aclosing(chunks) as source:
                 async for payload in source:
-                    if "neonContinuationToken" in payload:
+                    if "segmentContinuationToken" in payload:
                         yield StreamProviderDataEvent(provider=self.provider, data={
-                            "type": "generate-content-continuation", "continuationToken": payload["neonContinuationToken"],
+                            "type": "generate-content-continuation", "continuationToken": payload["segmentContinuationToken"],
                         })
                         continue
                     candidate = (payload.get("candidates") or [None])[0]
                     parts = ((candidate or {}).get("content") or {}).get("parts", [])
                     for part_index, part in enumerate(parts, start=part_offset):
-                        if self.model_id == g4.NEON and part.get("thought") is True:
+                        if self.model_id in g4.LONG_DECODE and part.get("thought") is True:
                             continue
                         if part.get("text"):
-                            signature = _part_thought_signature(part) if self.model_id == g4.NEON else None
+                            signature = _part_thought_signature(part) if self.model_id in g4.LONG_DECODE else None
                             yield StreamTextDeltaEvent(text_delta=part["text"], provider_metadata={"thought_signature": signature} if signature else {})
                         if part.get("functionCall"):
                             call = part["functionCall"]
@@ -2210,7 +2220,7 @@ class GeminiSpeechModel(SpeechModel):
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_SPEECH_CAPABILITIES)
 
     def __post_init__(self) -> None:
-        if self.model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+        if self.model_id in {*g4.THINKING_LEVELS, *g4.REALTIME_ONLY}:
             raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
@@ -2256,6 +2266,50 @@ class GeminiSpeechModel(SpeechModel):
         return SpeechOutput(audio=audio, media_type=media_type, raw_response=payload)
 
 
+def _transcribe_body(audio: AudioInput, prompt: str | None, language: str | None,
+                     provider_options: dict[str, Any] | None) -> dict[str, Any]:
+    if prompt is not None:
+        raise ValidationError("Transcribe accepts audio only; use customVocabulary for speech biasing.")
+    body = deepcopy(provider_options or {})
+    if any(key in body for key in ("contents", "systemInstruction", "tools", "toolConfig")):
+        raise ValidationError("Transcribe does not accept content overrides, system instructions or tools.")
+    config = body.setdefault("generationConfig", {})
+    if not isinstance(config, dict):
+        raise ValidationError("generationConfig must be an object.")
+    transcription = config.setdefault("audioTranscriptionConfig", {})
+    if not isinstance(transcription, dict):
+        raise ValidationError("audioTranscriptionConfig must be an object.")
+    if language:
+        transcription["languageCodes"] = [language]
+    encoded = audio.data if isinstance(audio.data, str) else base64.b64encode(bytes(audio.data)).decode("ascii")
+    body["contents"] = [{"role": "user", "parts": [
+        {"inlineData": {"mimeType": audio.media_type, "data": encoded}},
+    ]}]
+    return body
+
+
+def _transcribe_output(payload: dict[str, Any]) -> TranscriptionOutput:
+    candidate = (payload.get("candidates") or [{}])[0]
+    parts = (candidate.get("content") or {}).get("parts") or []
+    text = "".join(
+        str(part.get("text") or (part.get("audioTranscription") or {}).get("text") or "")
+        for part in parts if isinstance(part, dict) and not part.get("thought")
+    )
+    if not text.strip():
+        raise ValidationError("Transcribe returned no transcript.")
+    return TranscriptionOutput(text=text, raw_response=payload)
+
+def _live_transcripts(payload: dict[str, Any], events: list[Any]) -> list[Any]:
+    content = payload.get("serverContent") or payload.get("server_content") or {}
+    # Transcribe finalizes utterances independently of conversation turns.
+    for event in events:
+        if isinstance(event, RealtimeTranscriptEvent) and event.role == "user":
+            event.is_final = True
+    interim = content.get("interimInputTranscription") or content.get("interim_input_transcription")
+    if isinstance(interim, dict) and interim.get("text"):
+        events.insert(0, RealtimeTranscriptEvent(text=str(interim["text"]), role="user", is_final=False, provider_metadata=payload))
+    return events
+
 @dataclass(slots=True)
 class GeminiTranscriptionModel(TranscriptionModel):
     provider: str
@@ -2266,7 +2320,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_TRANSCRIPTION_CAPABILITIES)
 
     def __post_init__(self) -> None:
-        if self.model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+        if self.model_id in {*g4.THINKING_LEVELS, *g4.REALTIME_ONLY}:
             raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
@@ -2282,34 +2336,38 @@ class GeminiTranscriptionModel(TranscriptionModel):
         provider_options: dict[str, Any] | None = None,
         options: RetryOptions | None = None,
     ) -> TranscriptionOutput:
-        prompt_text = prompt or "Transcribe the provided audio."
-        if language:
-            prompt_text = f"{prompt_text} Use language code {language}."
-        audio_data = audio.data
-        if isinstance(audio_data, str):
-            encoded_audio = audio_data
-        elif isinstance(audio_data, memoryview):
-            encoded_audio = base64.b64encode(audio_data.tobytes()).decode("ascii")
+        if self.model_id == g4.TRANSCRIBE:
+            body = _transcribe_body(audio, prompt, language, provider_options)
         else:
-            encoded_audio = base64.b64encode(bytes(audio_data)).decode("ascii")
+            prompt_text = prompt or "Transcribe the provided audio."
+            if language:
+                prompt_text = f"{prompt_text} Use language code {language}."
+            audio_data = audio.data
+            if isinstance(audio_data, str):
+                encoded_audio = audio_data
+            elif isinstance(audio_data, memoryview):
+                encoded_audio = base64.b64encode(audio_data.tobytes()).decode("ascii")
+            else:
+                encoded_audio = base64.b64encode(bytes(audio_data)).decode("ascii")
+            body = drop_none(
+                {
+                    "contents": [
+                        {
+                            "role": "user",
+                            "parts": [
+                                {"text": prompt_text},
+                                {"inlineData": {"mimeType": audio.media_type, "data": encoded_audio}},
+                            ],
+                        }
+                    ],
+                    **dict(provider_options or {}),
+                }
+            )
         response = await with_retry(
             lambda: self.fetch(
                 self._url("generateContent"),
                 headers={"content-type": "application/json"},
-                json_body=drop_none(
-                    {
-                        "contents": [
-                            {
-                                "role": "user",
-                                "parts": [
-                                    {"text": prompt_text},
-                                    {"inlineData": {"mimeType": audio.media_type, "data": encoded_audio}},
-                                ],
-                            }
-                        ],
-                        **dict(provider_options or {}),
-                    }
-                ),
+                json_body=body,
                 timeout_ms=options.timeout_ms if options else None,
             ),
             max_retries=options.max_retries if options and options.max_retries is not None else 0,
@@ -2322,6 +2380,8 @@ class GeminiTranscriptionModel(TranscriptionModel):
                 response_body=await response.text(),
             )
         payload = await response.json()
+        if self.model_id == g4.TRANSCRIBE:
+            return _transcribe_output(payload)
         candidate = (payload.get("candidates") or [None])[0] or {}
         parts = ((candidate.get("content") or {}).get("parts") or [])
         text = "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
@@ -2338,7 +2398,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_GROUNDED_CAPABILITIES)
 
     def __post_init__(self) -> None:
-        if self.model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
+        if self.model_id in g4.REALTIME_ONLY:
             raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
 
     def _url(self, action: str) -> str:
@@ -2366,12 +2426,12 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
             "generationConfig": _generation_config(self.model_id, model_input),
         })
         send = _content_sender(self, input, body, stream=False)
-        neon = self.model_id == g4.NEON
+        long_decode = self.model_id in g4.LONG_DECODE
         grounding_candidates: list[dict[str, Any]] = []
-        payload = await g4.generate_content(send, grounding_candidates=grounding_candidates) if neon else await (await send()).json()
+        payload = await g4.generate_content(send, model_id=self.model_id, grounding_candidates=grounding_candidates) if long_decode else await (await send()).json()
         candidate = (payload.get("candidates") or [None])[0]
-        assistant_message = _parse_assistant_message(candidate, neon=neon)
-        grounding = _extract_grounding(grounding_candidates or [candidate or {}], neon=neon)
+        assistant_message = _parse_assistant_message(candidate, long_decode=long_decode)
+        grounding = _extract_grounding(grounding_candidates or [candidate or {}], long_decode=long_decode)
         usage = payload.get("usageMetadata") or {}
         return GroundedGenerateResult(
             messages=[assistant_message],
@@ -2404,7 +2464,7 @@ class GeminiEmbeddingModel(EmbeddingModel):
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
 
     def __post_init__(self) -> None:
-        if self.model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE}:
+        if self.model_id in {*g4.THINKING_LEVELS, *g4.REALTIME_ONLY}:
             raise UnsupportedFeatureError(f"{self.model_id} has no embedding route.")
 
     async def embed(self, values: list[EmbeddingContent], options: Any = None) -> EmbedResult:
@@ -2494,7 +2554,7 @@ class GeminiImagesClient(ImagesClient):
         user: str | None = None,
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
-        del quality, background, output_format, moderation, user
+        del quality, output_format, moderation, user
         model_id = model or "gemini-2.5-flash-image"
         if model_id.startswith("imagen-"):
             parameters = dict((extra_body or {}).get("parameters") or {})
@@ -2510,7 +2570,9 @@ class GeminiImagesClient(ImagesClient):
                 timeout_ms=None,
             )
         else:
-            generation_config = dict((extra_body or {}).get("generationConfig") or {})
+            generation_config = deepcopy((extra_body or {}).get("generationConfig") or {})
+            if model_id == "gemini-nano-banana-3" and background:
+                generation_config.setdefault("imageConfig", {})["background"] = background.upper()
             generation_config.setdefault("responseModalities", ["IMAGE"])
             if size:
                 generation_config.setdefault("imageConfig", {})["imageSize"] = size
@@ -2549,7 +2611,7 @@ class GeminiImagesClient(ImagesClient):
         user: str | None = None,
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
-        del image_filenames, mask_filename, quality, background, output_format, moderation, user
+        del image_filenames, mask_filename, quality, output_format, moderation, user
         model_id = model or "gemini-2.5-flash-image"
         if model_id.startswith("imagen-"):
             raise UnsupportedFeatureError('Provider "gemini" exposes Imagen generation through images().generate; edit uses Gemini image models.')
@@ -2574,7 +2636,15 @@ class GeminiImagesClient(ImagesClient):
                     }
                 }
             )
-        generation_config = dict((extra_body or {}).get("generationConfig") or {})
+        generation_config = deepcopy((extra_body or {}).get("generationConfig") or {})
+        if model_id == "gemini-nano-banana-3":
+            if background:
+                generation_config.setdefault("imageConfig", {})["background"] = background.upper()
+            if mask is not None:
+                if len(images) != 1:
+                    raise ValidationError("Nano Banana masked editing requires a single base image.")
+                parts[1]["imageMetadata"] = {"referenceType": "BASE_IMAGE"}
+                parts[2]["imageMetadata"] = {"referenceType": "MASK"}
         generation_config.setdefault("responseModalities", ["IMAGE"])
         if size:
             generation_config.setdefault("imageConfig", {})["imageSize"] = size
@@ -2916,7 +2986,7 @@ class GeminiInteractionsClient(InteractionsClient):
             legacy_fields.append("response_mime_type")
         generation_config = payload.get("generation_config") or payload.get("generationConfig")
         if isinstance(generation_config, dict):
-            if "image_config" in generation_config or "imageConfig" in generation_config:
+            if payload.get("model") != "gemini-nano-banana-3" and ("image_config" in generation_config or "imageConfig" in generation_config):
                 legacy_fields.append("generation_config.image_config")
             if "response_modalities" in generation_config or "responseModalities" in generation_config:
                 legacy_fields.append("generation_config.response_modalities")
@@ -3133,10 +3203,17 @@ class GeminiRealtimeModel(RealtimeModel):
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_REALTIME_CAPABILITIES)
 
     def __post_init__(self) -> None:
-        if self.model_id in g4.THINKING_LEVELS:
-            raise UnsupportedFeatureError(f"{self.model_id} requires a language model.")
-        if self.model_id == g4.LIVE:
+        if self.model_id in g4.THINKING_LEVELS or self.model_id == g4.TRANSCRIBE:
+            raise UnsupportedFeatureError(f"{self.model_id} is not a realtime model.")
+        if self.model_id == g4.DUPLEX:
+            self.capabilities = replace(self.capabilities, tools=True, web_search=True, vision=False,
+                                        realtime_browser_tokens=False, agent_capabilities=AgentCapabilities())
+        if self.model_id in g4.BIDI_LIVE:
             self.capabilities = replace(self.capabilities, tools=True, web_search=True)
+        if self.model_id == g4.LIVE_TRANSCRIBE:
+            self.capabilities = replace(self.capabilities, audio_output=False, realtime_audio_output=False,
+                                        realtime_tools=False, vision=False, reasoning=False,
+                                        agent_capabilities=AgentCapabilities())
         if self.model_id == g4.LIVE_TRANSLATE:
             self.capabilities = replace(self.capabilities, tools=False, realtime_tools=False, vision=False, reasoning=False,
                                         agent_capabilities=AgentCapabilities())
@@ -3147,13 +3224,16 @@ class GeminiRealtimeModel(RealtimeModel):
         options: RealtimeConnectOptions | None = None,
     ) -> RealtimeSession:
         resolved_config = config or RealtimeSessionConfig()
+        if self.model_id == g4.DUPLEX:
+            return await _gemini_duplex.connect(self, resolved_config, options, _gemini_realtime_tools(resolved_config))
         setup = _gemini_realtime_setup(resolved_config, self.model_id)["setup"]
         def parse_event(payload: dict[str, Any]) -> list[Any]:
             background = False
-            if self.model_id == g4.LIVE:
+            if self.model_id in g4.BIDI_LIVE:
                 thinking = (_gemini_realtime_generation_config(session.config, self.model_id).get("thinkingConfig") or {})
                 background = thinking.get("thinkingLevel") in {"LOW", "MEDIUM", "HIGH"}
-            return _gemini_realtime_parse_event(payload, background=background)
+            events = _gemini_realtime_parse_event(payload, background=background)
+            return _live_transcripts(payload, events) if self.model_id == g4.LIVE_TRANSCRIBE else events
 
         url = self.realtime_url or _gemini_realtime_url(self.base_url, self.api_key, resolved_config.provider_options)
         headers = _gemini_realtime_headers(resolved_config.provider_options)
@@ -3161,8 +3241,8 @@ class GeminiRealtimeModel(RealtimeModel):
         connection = await factory(url, headers, options)
 
         def tool_result(value: ToolExecutionResult, config: RealtimeSessionConfig) -> list[dict[str, Any]]:
-            if self.model_id == g4.LIVE_TRANSLATE:
-                raise UnsupportedFeatureError("Gemini 4 Live Translate does not support realtime tools.")
+            if self.model_id in (g4.LIVE_TRANSLATE, g4.LIVE_TRANSCRIBE):
+                raise UnsupportedFeatureError(f"{self.model_id} does not support realtime tools.")
             return _gemini_realtime_build_tool_result(value, config)
 
         session = CallbackRealtimeSession(
@@ -3189,6 +3269,8 @@ class GeminiRealtimeModel(RealtimeModel):
         options: RealtimeConnectOptions | None = None,
     ) -> RealtimeTokenResult:
         resolved_config = config or RealtimeSessionConfig()
+        if self.model_id == g4.DUPLEX:
+            raise UnsupportedFeatureError("Duplex requires Live Interactions authentication.")
         url = self.auth_token_url or f"{self.base_url.replace('/v1beta', '')}/v1alpha/authTokens?key={self.api_key}"
         provider_options = resolved_config.provider_options or {}
         live_connect_constraints = _gemini_realtime_live_connect_constraints(resolved_config, self.model_id)
@@ -3321,6 +3403,7 @@ def create_gemini(
             base_url=base,
             fetch=requester,
         ),
+        decisions_client_factory=lambda: GeminiDecisionsClient(api_key=resolved_key, base_url=base, fetch=requester),
         voices_client_factory=lambda: GeminiVoicesClient(api_key=resolved_key, base_url=base, fetch=requester),
         interactions_client_factory=lambda: GeminiInteractionsClient(
             api_key=resolved_key,

@@ -15,7 +15,7 @@ from _bootstrap import load_dotenv_if_available
 
 load_dotenv_if_available()
 
-from zhivex_ai import ReasoningConfig, create_deepseek, generate_object, generate_text  # noqa: E402
+from zhivex_ai import ReasoningConfig, create_deepseek, generate_object, generate_text, hosted_tool  # noqa: E402
 
 
 class ProviderSummary(BaseModel):
@@ -37,6 +37,14 @@ async def main() -> None:
         reasoning=ReasoningConfig(effort="high"),
     )
     print("reasoning:", reasoned.text)
+
+    if os.getenv("DEEPSEEK_WEB") == "1":
+        search = hosted_tool(name="search", provider="deepseek", type="deepseek_web_search")
+        answer = await generate_text(
+            model=model, tools={"search": search},
+            prompt="Find the latest DeepSeek release notes and cite the sources.",
+        )
+        print(answer.text)
 
     structured = await generate_object(
         model=model,

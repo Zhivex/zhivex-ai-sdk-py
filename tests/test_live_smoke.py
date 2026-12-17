@@ -706,7 +706,7 @@ class LiveSmokeControlTests(IsolatedAsyncioTestCase):
 
     async def test_meta_certification_covers_stream_object_retrieval_and_agent_tool(self) -> None:
         provider = MagicMock()
-        language_model = MagicMock(model_id="muse-spark-1.2-contributor")
+        language_model = MagicMock(model_id="muse-spark-1.2")
         provider.return_value = language_model
         generation = GenerateResult(
             text="META_SMOKE_OK",
@@ -734,7 +734,7 @@ class LiveSmokeControlTests(IsolatedAsyncioTestCase):
                 os.environ,
                 {
                     "MODEL_API_KEY": "test-key",
-                    "ZHIVEX_SMOKE_META_MODEL": "muse-spark-1.2-contributor",
+                    "ZHIVEX_SMOKE_META_MODEL": "muse-spark-1.2",
                     "ZHIVEX_SMOKE_META_CERTIFICATION": "1",
                     "ZHIVEX_SMOKE_AGENTS": "1",
                 },
@@ -765,7 +765,7 @@ class LiveSmokeControlTests(IsolatedAsyncioTestCase):
             (
                 "meta",
                 True,
-                "ok: muse-spark-1.2-contributor, portable-certification=ok, agent-tool=ok",
+                "ok: muse-spark-1.2, portable-certification=ok, agent-tool=ok",
                 True,
             ),
         )
@@ -819,7 +819,7 @@ class LiveSmokeControlTests(IsolatedAsyncioTestCase):
                     "MODEL_API_KEY": "never-record-this-secret",
                     "ZHIVEX_SMOKE_ARTIFACT_PATH": str(artifact),
                     "ZHIVEX_SMOKE_EVIDENCE_PATH": str(evidence),
-                    "ZHIVEX_SMOKE_META_MODEL": "muse-spark-1.2-contributor",
+                    "ZHIVEX_SMOKE_META_MODEL": "muse-spark-1.2",
                     "GITHUB_SHA": "a" * 40,
                     "GITHUB_REPOSITORY": "Zhivex/zhivex-ai-sdk-py",
                     "GITHUB_RUN_ID": "123456",
@@ -842,10 +842,10 @@ class LiveSmokeControlTests(IsolatedAsyncioTestCase):
         self.assertEqual(len(payload["artifact"]["sha256"]), 64)
         self.assertEqual(
             payload["targets"][0]["model"],
-            "muse-spark-1.2-contributor",
+            "muse-spark-1.2",
         )
-        self.assertEqual(payload["targets"][0]["target_id"], "meta-contributor")
-        self.assertEqual(payload["targets"][0]["surface"], "contributor")
+        self.assertEqual(payload["targets"][0]["target_id"], "meta-standard")
+        self.assertEqual(payload["targets"][0]["surface"], "standard")
         self.assertEqual(payload["workflow"]["platform"], "github-actions")
         self.assertNotIn("never-record-this-secret", serialized)
 

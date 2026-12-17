@@ -46,7 +46,6 @@ Portable retrieval is an SDK-owned prompt-context operation: it injects bounded 
 
 The following implemented surfaces remain Beta and do not inherit Tier-1 stability:
 
-- Contributor models, including `muse-spark-1.2-contributor`
 - `meta_hosted_tool()`, `meta_web_search_tool()`, and `meta_tool_search_tool()`
 - raw Responses and `provider_options={"previous_response_id": ...}` continuation
 - native Files and Responses clients through `provider.files()` and `provider.responses()`
@@ -58,18 +57,18 @@ Embeddings, speech output, transcription, grounding, Realtime, image generation,
 ## Model and privacy boundary
 
 - Standard `muse-spark-1.2` is the only model in the Stable Tier-1 boundary.
-- `muse-spark-1.2-contributor` is Beta, has different data-use terms, and must not be selected implicitly for sensitive workloads.
+- [Meta removed Contributor](https://dev.meta.ai/docs/pricing-rate-limits) on December 16, 2026. The SDK retains `muse-spark-1.2-contributor` as a retired record. Choose `muse-spark-1.2` explicitly.
 - `muse-spark-1.1` remains cataloged for projects where it is available.
 - `meta-models/Muse-Glimmer-30B` is cataloged for vLLM; Ollama and OpenRouter routes are also cataloged. These host routes are not certification of the direct Meta API or of every host capability.
 - Glimmer is modeled conservatively as one tool call per turn, without parallel tool calls and without an SDK guarantee for JSON Schema output.
 
-Check current Meta account, region, retention, zero-data-retention, model availability, and pricing terms before production use. The Standard and Contributor tiers have materially different privacy terms.
+Check current Meta account, region, retention, zero-data-retention, model availability, and pricing terms before production use.
 
 ## Contract and live evidence
 
 Shared provider contracts and Meta-specific tests exercise requests, responses, SSE streaming, tools, structured output, continuation, hosted tools, validation, errors, retries, and URL safety with fake transports. This makes the Stable Standard surface contract-supported; it does not prove authenticated service behavior for a release artifact.
 
-The `0.19.0` publication workflow installed the exact wheel but selected only OpenAI, so that release did not produce exact-artifact Meta evidence despite Meta's Tier-1 promotion. `0.20.0` makes Meta mandatory in both publication workflows, validates the checked-in model/operation policy, hashes the installed wheel, and uploads sanitized evidence tied to the source revision. To control release cost, that synthetic canary explicitly pins Beta `muse-spark-1.2-contributor`; it must pass generation, streaming, structured output, portable retrieval, and a complete `run_agent(...)` → local tool → tool result → final answer loop. This records exact-artifact evidence for Contributor only: it neither promotes Contributor to Stable nor certifies Standard `muse-spark-1.2`. The policy makes a missing Meta key/model or omitted provider a release failure.
+The 0.32.0 publication workflows require generation, streaming, structured output, portable retrieval and an agent tool loop on `muse-spark-1.2` Standard. Each check uses the installed wheel and records its SHA-256. Earlier Contributor runs apply only to their original model and wheel.
 
 To run an opt-in live generation and agent-tool smoke with the Standard model:
 

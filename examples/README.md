@@ -1,5 +1,7 @@
 # Examples
 
+For the [0.32.0 candidate](../docs/releases/0.32.0.md), run `audio/generate_speech.py` and then `TRANSCRIBE_PROVIDER=gemini python examples/audio/transcribe_audio.py` from the project root. Try `text/gemini_decisions.py` for Beta classification. The realtime example defaults to Live 1. Only select `GEMINI_LIVE_MODEL=gemini-live-duplex-1` for a billable session that sends silence during pauses.
+
 This folder contains runnable Python examples for the core agent journey and the SDK's optional extensions. If you are new to the SDK, start with one portable agent; workflows, protocols, skills, and realtime are separate adoption choices.
 
 ## Layout
@@ -7,6 +9,7 @@ This folder contains runnable Python examples for the core agent journey and the
 - `agents/`: the core agent runtime, tools, streaming, handoffs, approvals, durable state, replay, traces, memory, remote tools, and MCP integration; it also contains optional workflow examples.
 - `text/`: foundation text generation, streaming, structured output, embeddings, and grounded responses.
 - `audio/`: transcription and speech generation.
+- [Flash pricing](integrations/model_catalog.py) compares Developer API and Vertex EU rates across January 1 without network calls.
 - `integrations/`: UI message helpers, HTTP responses, middleware, gateway fallback, model catalog helpers, FastAPI reference APIs, and observability patterns.
 - `production/`: production-style API and worker boundaries for durable agents, idempotency, gateway attempts, and release-ready operational defaults.
 - `realtime/`: experimental provider realtime sessions plus a live agent example.
@@ -36,11 +39,11 @@ make smoke
 ```
 
 It only runs providers that have the required credentials and model IDs in the environment. You can restrict the run with `ZHIVEX_SMOKE_PROVIDERS=openai,anthropic,azure-openai,gemini,vertex,qwen,kimi,deepseek,meta,vllm`.
-Optional Gemini/Vertex media smoke checks are gated behind `ZHIVEX_SMOKE_GOOGLE_MEDIA=1` plus the matching image, video, or media model ID environment variable, such as `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `veo-3.1-generate-preview`, `veo-3.1-fast-generate-preview`, `lyria-3-pro-preview`, or `lyria-3-clip-preview`.
+Optional Gemini/Vertex media smoke checks are gated behind `ZHIVEX_SMOKE_GOOGLE_MEDIA=1` plus the matching image, video, or media model ID environment variable, such as `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, Vertex `veo-3.1-generate-001`, Vertex `veo-3.1-fast-generate-001`, `lyria-3-pro-preview`, or `lyria-3-clip-preview`.
 Ollama uses `http://localhost:11434/v1` by default for smoke runs and can be pointed elsewhere with `ZHIVEX_SMOKE_OLLAMA_BASE_URL`.
 vLLM uses `http://localhost:8000/v1` by default and can be pointed elsewhere with `ZHIVEX_SMOKE_VLLM_BASE_URL` and `ZHIVEX_SMOKE_VLLM_API_KEY`.
 Qwen uses `DASHSCOPE_API_KEY` or `QWEN_API_KEY`; optional checks are enabled by `ZHIVEX_SMOKE_QWEN_EMBEDDING_MODEL`, `ZHIVEX_SMOKE_QWEN_ASR_MODEL` plus `ZHIVEX_SMOKE_QWEN_ASR_AUDIO_PATH`, and `ZHIVEX_SMOKE_QWEN_TTS_MODEL`.
-Meta uses `MODEL_API_KEY` plus an explicit `ZHIVEX_SMOKE_META_MODEL`; `muse-spark-1.2` Standard remains the recommended Tier-1 target for sensitive data. The 0.22.0 release policy explicitly uses Beta `muse-spark-1.2-contributor` only for non-sensitive synthetic canaries to reduce cost, and that evidence does not certify Standard.
+Meta uses `MODEL_API_KEY` plus an explicit `ZHIVEX_SMOKE_META_MODEL`; `muse-spark-1.2` Standard remains the recommended Tier-1 target for sensitive data. Both 0.32.0 publication workflows require Standard. Meta retired the Contributor API route.
 
 If a realtime example fails on macOS with `ssl.SSLCertVerificationError: CERTIFICATE_VERIFY_FAILED`, that usually means the local Python install is missing CA roots. You can work around it per-command with:
 

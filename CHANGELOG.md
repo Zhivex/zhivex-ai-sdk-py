@@ -19,6 +19,25 @@ Related documents:
 
 ## Unreleased
 
+## 0.32.0 — 2026-12-16
+
+### Changed
+
+- [Reviewed 188 older catalog entries](docs/MODEL_REFRESH_2026_12_16.md). Updated retirements and migration targets per host. Added Vertex Live 3.8 and both current Vertex Transcribe IDs. The catalog alias `gemini-flash-latest` selects 3.8.
+- Added optional `ModelPricing.next_pricing` and `for_date()`. The gateway follows the January 1 Gemini Flash rates and reports the active pricing window.
+- Switched the protected Meta smoke tests to Standard `muse-spark-1.2` after Meta removed Contributor. All five operations remain required.
+
+### Added
+
+- Added [25 catalog routes](docs/releases/0.32.0.md), including Kimi K3.1 Pro and Highspeed, Claude Fable and Mythos 5.2, Azure GPT-6.2 and 6.3, GPT-6.1 Terra, GPT-Live 1.1 and GPT-Image 2.6.
+- Added Gemini Live 1, Beta Duplex WebSocket sessions, Transcribe 1 and Live Transcribe, Nano Banana 3, Omni 1.2, Lyria 4 and a native Decisions client. The Beta catalog accepts `decisions` as an API surface.
+- DeepSeek Flash can use native web search and URL reading. Provider metadata preserves citations and server calls.
+
+### Fixed
+
+- Enabled Vertex Carbon, including foreground continuations on both Google APIs. Kimi K3.1 now uses K3 reasoning and schema validation. Image responses preserve the requested media type when the response omits it.
+- Changed the Gemini speech example to 3.8 TTS and marked older Google and Kimi entries with migration targets.
+
 ## 0.31.0 — 2026-12-16
 
 Published on [PyPI](https://pypi.org/project/zhivex-ai-sdk/0.31.0/) from

@@ -21,6 +21,7 @@ ModelApiSurface = Literal[
     "video",
     "media",
     "rerank",
+    "decisions",
     "interactions",
 ]
 ModelAvailability = Literal["stable", "preview", "limited", "deprecated", "retired"]
@@ -48,6 +49,7 @@ _MODEL_API_SURFACES = {
     "video",
     "media",
     "rerank",
+    "decisions",
     "interactions",
 }
 _MODEL_AVAILABILITIES = {"stable", "preview", "limited", "deprecated", "retired"}
@@ -97,6 +99,7 @@ class ModelPricing:
     long_context_input_per_1m_tokens: float | None = None
     long_context_output_per_1m_tokens: float | None = None
     cache_write_per_1m_tokens: float | None = None
+    next_pricing: ModelPricing | None = None
 
     def __setstate__(self, state: list[Any]) -> None:
         _restore_catalog_fields(self, state)
@@ -147,18 +150,37 @@ class ModelPricing:
                 "ModelPricing.effective_until cannot precede effective_from."
             )
 
+        if self.next_pricing is not None:
+            following = self.next_pricing
+            if not isinstance(following, ModelPricing) or following.currency != currency:
+                raise ValidationError("next_pricing must be ModelPricing in the same currency.")
+            if (
+                end is None
+                or not following.effective_from
+                or (date.fromisoformat(following.effective_from) - end).days != 1
+            ):
+                raise ValidationError("next_pricing must start the day after effective_until.")
+
+    def for_date(self, as_of: date | None = None) -> ModelPricing | None:
+        """Select the effective window, including both boundary dates."""
+        day = as_of or date.today()
+        window = self
+        if window.effective_from and day < date.fromisoformat(window.effective_from):
+            return None
+        while window.effective_until and day > date.fromisoformat(window.effective_until):
+            if window.next_pricing is None:
+                return None
+            window = window.next_pricing
+        return window
+
     def conservative_cost_per_1k_tokens(
         self, *, as_of: date | None = None
     ) -> float | None:
-        effective_date = as_of or date.today()
-        if self.effective_from and effective_date < date.fromisoformat(
-            self.effective_from
-        ):
-            return None
-        if self.effective_until and effective_date > date.fromisoformat(
-            self.effective_until
-        ):
-            return None
+        price = self.for_date(as_of)
+        return price._window_cost_per_1k_tokens() if price is not None else None
+
+    def _window_cost_per_1k_tokens(self) -> float | None:
+        """Price the already selected window without consulting the clock again."""
         rates = (
             self.input_per_1m_tokens, self.output_per_1m_tokens, self.cache_write_per_1m_tokens,
             self.long_context_input_per_1m_tokens, self.long_context_output_per_1m_tokens,
@@ -318,10 +340,14 @@ def create_model_catalog(entries: Iterable[ModelCatalogEntry]) -> ModelCatalog:
     return ModelCatalog(entries)
 
 
-_VERIFIED_AT = "2026-08-29"
+_VERIFIED_AT = "2026-12-16"
+_OPENAI_DEPRECATIONS = ("https://developers.openai.com/api/docs/deprecations",)
+_VERTEX_LIFECYCLE = ("https://docs.cloud.google.com/gemini/platform/models/model-versions",)
+_VERTEX_RELEASES = ("https://docs.cloud.google.com/vertex-ai/generative-ai/docs/release-notes",)
 _OPENAI_MODELS = ("https://developers.openai.com/api/docs/models",)
 _AZURE_MODELS = (
     "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure",
+    "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule",
 )
 _ANTHROPIC_MODELS = ("https://platform.claude.com/docs/en/models/overview",)
 _ANTHROPIC_PRICING = "https://platform.claude.com/docs/en/about-claude/pricing"
@@ -330,12 +356,15 @@ _GEMINI_LIFECYCLE = (
     "https://ai.google.dev/gemini-api/docs/models",
     "https://ai.google.dev/gemini-api/docs/deprecations",
 )
-_GEMINI_PRICING = "https://ai.google.dev/gemini-api/docs/pricing"
+_GEMINI_PRICING = "https://aistudio.google.com/docs/pricing"
 _VERTEX_MODELS = ("https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models",)
-_QWEN_MODELS = ("https://help.aliyun.com/en/model-studio/models",)
+_QWEN_MODELS = (
+    "https://help.aliyun.com/en/model-studio/models",
+    "https://www.alibabacloud.com/help/en/model-studio/newly-released-models",
+)
 _QWEN_EMBEDDINGS = ("https://help.aliyun.com/en/model-studio/embedding",)
 _QWEN_RERANK = ("https://help.aliyun.com/en/model-studio/embedding-rerank-model/",)
-_KIMI_MODELS = ("https://platform.moonshot.ai/docs/guide/start-using-kimi-api",)
+_KIMI_MODELS = ("https://www.kimi.ai/help/kimi-api/api-troubleshooting",)
 _DEEPSEEK_MODELS = ("https://api-docs.deepseek.com/quick_start/pricing",)
 _META_MODELS = ("https://dev.meta.ai/docs/models",)
 _BEDROCK_MODELS = (
@@ -480,6 +509,8 @@ _REALTIME = _capabilities(
     realtime_audio_output=True,
     realtime_tools=True,
 )
+_VERTEX_LIVE = replace(_REALTIME, streaming=False, tools=False, vision=True, reasoning=True)
+_GEMINI_LIVE = replace(_VERTEX_LIVE, realtime_browser_tokens=True)
 _VIDEO = _capabilities(vision=True)
 
 
@@ -546,11 +577,67 @@ def _usd(
     )
 
 
+def _flash_pricing(effective_from: str, billed_model: str) -> ModelPricing:
+    source = f"{_GEMINI_PRICING}#{billed_model}"
+    return ModelPricing(
+        currency="USD", source_url=source, input_per_1m_tokens=0.75,
+        output_per_1m_tokens=3.75, cached_input_per_1m_tokens=0.075,
+        effective_from=effective_from, effective_until="2026-12-31",
+        next_pricing=ModelPricing(
+            currency="USD", source_url=source, input_per_1m_tokens=1.50,
+            output_per_1m_tokens=7.50, cached_input_per_1m_tokens=0.15,
+            effective_from="2027-01-01",
+        ),
+    )
+
+
+def _gemini_december_media() -> Iterable[ModelCatalogEntry]:
+    for model_id, live in (("gemini-transcribe-1", False), ("gemini-transcribe-live-1", True)):
+        url = f"https://aistudio.google.com/docs/models/{model_id}"
+        yield _entry(
+            "gemini", model_id, api_surface="realtime" if live else "transcription",
+            verified_at="2026-12-16", support_evidence="offline-contract", source_urls=(url,),
+            recommended_for=("audio", "realtime") if live else ("audio",),
+            capabilities=replace(_TRANSCRIPTION, realtime=live, realtime_audio_input=live, realtime_browser_tokens=live),
+            max_input_tokens=32_768 if live else 1_048_576, max_output_tokens=8_192 if live else 262_144,
+            pricing=_usd(2.50, 15, url, effective_from="2026-12-10") if live else
+                    _usd(1.25, 7.50, url, effective_from="2026-12-10"),
+        )
+    yield _entry(
+        "gemini", "gemini-decision-2", api_surface="decisions", availability="preview",
+        verified_at="2026-12-16", support_evidence="offline-contract",
+        capabilities=_capabilities(vision=True, audio_input=True, files=True),
+        source_urls=("https://aistudio.google.com/docs/decisions-api",),
+    )
+    yield _entry(
+        "gemini", "lyria-4", api_surface="media", recommended_for=("audio",),
+        verified_at="2026-12-16", support_evidence="offline-contract",
+        capabilities=replace(_SPEECH, audio_input=True),
+        source_urls=("https://aistudio.google.com/docs/models/lyria-4",),
+    )
+    for host in ("gemini", "vertex"):
+        yield _entry(
+            host, "gemini-nano-banana-3", api_surface="image", recommended_for=("vision",),
+            verified_at="2026-12-16", support_evidence="offline-contract", capabilities=_IMAGE,
+            max_input_tokens=131_072, max_output_tokens=65_536,
+            source_urls=("https://aistudio.google.com/docs/models/gemini-nano-banana-3",)
+            if host == "gemini" else ("https://docs.cloud.google.com/gemini/platform/models/model-versions",),
+        )
+        yield _entry(
+            host, "gemini-omni-1.2-flash", api_surface="interactions", recommended_for=("vision",),
+            verified_at="2026-12-16", support_evidence="offline-contract", capabilities=_VIDEO,
+            max_input_tokens=131_072, max_output_tokens=65_536,
+            source_urls=("https://aistudio.google.com/docs/models/gemini-omni-flash",)
+            if host == "gemini" else ("https://docs.cloud.google.com/gemini/platform/models/model-versions",),
+        )
+
+
 def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
     verified = "2026-12-08"
     input_rate: float
     output_rate: float
     for provider, model_id, input_rate, output_rate, cached_rate, effective_from in (
+        ("openai", "gpt-6.1-terra", 1, 5, 0.05, "2026-10-26"),
         ("openai", "gpt-6.3-astra", 8, 40, 0.4, "2026-12-11"),
         ("openai", "gpt-6.2-astra", 8, 40, 0.4, "2026-11-17"),
         ("openai", "gpt-6.2-sol", 2, 10, 0.1, "2026-11-17"),
@@ -579,7 +666,7 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
             provider,
             model_id,
             source_urls=(source,),
-            verified_at="2026-12-12" if astra63 else verified,
+            verified_at="2026-12-16" if model_id == "gpt-6.1-terra" else "2026-12-12" if astra63 else verified,
             recommended_for=("chat", "reasoning", "tools", "vision"),
             capabilities=capabilities,
             support_evidence="offline-contract",
@@ -601,6 +688,35 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
                 effective_from=effective_from,
             ),
         )
+    for model_id in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+        yield _entry(
+            "azure-openai", model_id, source_urls=_AZURE_MODELS,
+            verified_at="2026-12-16", support_evidence="offline-contract",
+            recommended_for=("chat", "reasoning", "tools", "vision"),
+            capabilities=replace(_OPENAI_LANGUAGE, files=False),
+            context_window_tokens=1_050_000, max_input_tokens=922_000, max_output_tokens=128_000,
+        )
+    for model_id in ("claude-fable-5-2", "claude-mythos-5-2"):
+        yield _entry(
+            "anthropic", model_id, source_urls=(*_ANTHROPIC_MODELS, _ANTHROPIC_PRICING),
+            verified_at="2026-12-16", support_evidence="offline-contract",
+            availability="limited" if model_id == "claude-mythos-5-2" else "stable",
+            recommended_for=("chat", "reasoning", "tools", "vision"),
+            capabilities=_ANTHROPIC_LANGUAGE, context_window_tokens=1_000_000, max_output_tokens=128_000,
+            pricing=ModelPricing(currency="USD", source_url=_ANTHROPIC_PRICING,
+                                 input_per_1m_tokens=8, output_per_1m_tokens=40, effective_from="2026-11-09"),
+        )
+    yield _entry(
+        "openai", "gpt-live-1.1", api_surface="live", recommended_for=("audio", "realtime"),
+        capabilities=_REALTIME, source_urls=("https://developers.openai.com/api/docs/guides/live",),
+        verified_at="2026-12-16", support_evidence="offline-contract",
+    )
+    for model_id in ("gpt-image-2.6-sunburst", "gpt-image-2.6-flare"):
+        yield _entry(
+            "openai", model_id, api_surface="image", recommended_for=("vision",),
+            capabilities=_IMAGE, source_urls=("https://developers.openai.com/api/docs/guides/image-generation",),
+            verified_at="2026-12-16", support_evidence="offline-contract",
+        )
     for model_id, input_rate, output_rate, cached_rate, effective in (
         ("gemini-4-carbon", 4, 20, 0.2, "2026-12-01"),
         ("gemini-4-argon", 4, 20, 0.2, "2026-12-01"),
@@ -615,7 +731,7 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         deprecated = model_id == "gemini-4-argon"
         context_window = None if deprecated else 1_048_576
         max_output = {
-            "gemini-4-carbon": 65_536,
+            "gemini-4-carbon": 1_048_576,
             "gemini-4-hydrogen": 65_536,
             "gemini-4-neon": 1_048_576,
         }.get(model_id)
@@ -632,7 +748,7 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
             "gemini",
             model_id,
             capabilities=capabilities,
-            verified_at=verified,
+            verified_at="2026-12-16" if model_id in ("gemini-4-carbon", "gemini-4-argon") else verified,
             recommended_for=("chat", "reasoning", "tools", "vision"),
             support_evidence="offline-contract",
             source_urls=sources,
@@ -649,30 +765,30 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
                 effective_from=effective,
             ),
         )
-        if model_id != "gemini-4-carbon":
-            yield _entry(
-                "vertex",
-                model_id,
-                capabilities=capabilities,
-                verified_at=verified,
-                recommended_for=("chat", "reasoning", "tools", "vision"),
-                regions=("global", "us", "eu"),
-                support_evidence="offline-contract",
-                context_window_tokens=context_window,
-                max_output_tokens=max_output,
-                source_urls=_VERTEX_MODELS
-                if model_id == "gemini-4-argon"
-                else (
-                    f"https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/{model_id}",
-                ),
-            )
-    for model_id in ("gemini-4-live", "gemini-4-live-translate"):
+        yield _entry(
+            "vertex",
+            model_id,
+            capabilities=capabilities,
+            verified_at="2026-12-16" if model_id == "gemini-4-carbon" else verified,
+            recommended_for=("chat", "reasoning", "tools", "vision"),
+            regions=("global", "us", "eu"),
+            support_evidence="offline-contract",
+            context_window_tokens=context_window,
+            max_output_tokens=max_output,
+            source_urls=_VERTEX_MODELS
+            if model_id == "gemini-4-argon"
+            else (
+                f"https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/{model_id}",
+            ),
+        )
+    for model_id in ("gemini-4-live", "gemini-4-live-translate", "gemini-live-1", "gemini-live-duplex-1"):
+        duplex = model_id == "gemini-live-duplex-1"
         translate = model_id.endswith("-translate")
         yield _entry(
             "gemini",
             model_id,
             api_surface="realtime",
-            verified_at=verified,
+            verified_at=verified if model_id.startswith("gemini-4-") else "2026-12-16",
             recommended_for=("audio", "realtime", "translation")
             if translate
             else ("audio", "realtime"),
@@ -683,12 +799,13 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
                 realtime_tools=not translate,
                 web_search=not translate,
                 reasoning=not translate,
-                vision=not translate,
-                realtime_browser_tokens=True,
+                vision=not translate and not duplex,
+                realtime_browser_tokens=not duplex,
             ),
-            source_urls=("https://ai.google.dev/gemini-api/docs/live", *_GEMINI_MODELS),
+            source_urls=("https://aistudio.google.com/docs/live-api/duplex",) if duplex else ("https://aistudio.google.com/docs/live-api", *_GEMINI_MODELS),
             support_evidence="offline-contract",
         )
+    yield from _gemini_december_media()
     for model_id in ("qwen4-max", "qwen4-max-preview"):
         retired = model_id == "qwen4-max-preview"
         yield _entry(
@@ -719,11 +836,13 @@ default_model_catalog = create_model_catalog(
                 recommended_for=("chat", "reasoning", "tools", "vision"),
                 capabilities=_OPENAI_LANGUAGE,
                 source_urls=(f"https://developers.openai.com/api/docs/models/{model_id}",),
-                support_evidence="offline-contract", verified_at="2026-09-30",
+                support_evidence="offline-contract",
+                context_window_tokens=1_050_000, max_output_tokens=128_000,
                 pricing=ModelPricing(
-                    currency="USD", source_url=f"https://developers.openai.com/api/docs/models/{model_id}",
+                    currency="USD", source_url="https://developers.openai.com/api/docs/pricing",
                     input_per_1m_tokens=input_rate, output_per_1m_tokens=output_rate,
                     cached_input_per_1m_tokens=cached_rate, effective_from=launched,
+                    cache_write_per_1m_tokens=input_rate * 1.25,
                     long_context_threshold_tokens=272_000,
                     long_context_input_per_1m_tokens=input_rate * 2,
                     long_context_output_per_1m_tokens=output_rate * 1.5,
@@ -741,11 +860,11 @@ default_model_catalog = create_model_catalog(
                 recommended_for=("chat", "reasoning", "tools", "vision"),
                 capabilities=_ANTHROPIC_LANGUAGE,
                 source_urls=(f"https://platform.claude.com/docs/en/models/{page}/overview",),
-                support_evidence="offline-contract", verified_at="2026-09-30",
+                support_evidence="offline-contract",
                 pricing=ModelPricing(
-                    currency="USD", source_url=f"https://platform.claude.com/docs/en/models/{page}/overview",
+                    currency="USD", source_url=_ANTHROPIC_PRICING,
                     input_per_1m_tokens=input_rate, output_per_1m_tokens=output_rate,
-                    cached_input_per_1m_tokens=0.20, effective_from=launched,
+                    cached_input_per_1m_tokens=input_rate * 0.05, effective_from=launched,
                 ),
             )
             for model_id, page, input_rate, output_rate, launched in (
@@ -760,7 +879,6 @@ default_model_catalog = create_model_catalog(
             capabilities=_ANTHROPIC_LANGUAGE,
             source_urls=("https://platform.claude.com/docs/en/models/haiku-5-5/overview",),
             support_evidence="offline-contract",
-            verified_at="2026-10-07",
             pricing=ModelPricing(
                 currency="USD",
                 source_url="https://platform.claude.com/docs/en/models/haiku-5-5/overview",
@@ -778,7 +896,7 @@ default_model_catalog = create_model_catalog(
                 "gemini", model_id, api_surface="speech",
                 recommended_for=("audio",), capabilities=_SPEECH,
                 source_urls=("https://ai.google.dev/gemini-api/docs/generate-content/speech-generation", _GEMINI_PRICING),
-                support_evidence="offline-contract", verified_at="2026-09-30",
+                support_evidence="offline-contract",
             )
             for model_id in ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
         ),
@@ -786,15 +904,15 @@ default_model_catalog = create_model_catalog(
             "qwen", "qwen3.7-text-rerank", api_surface="rerank",
             recommended_for=("retrieval",), capabilities=_capabilities(), regions=("cn",),
             source_urls=("https://help.aliyun.com/en/model-studio/text-rerank-api",),
-            support_evidence="offline-contract", verified_at="2026-09-30",
+            support_evidence="offline-contract",
         ),
         *(
             _entry(
                 "vertex", model_id, aliases=(model_id.split("/", 1)[1],),
-                availability="deprecated", regions=("global",),
+                availability="retired", regions=("global",),
                 capabilities=_capabilities(streaming=True),
-                source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deprecations/open-models",),
-                support_evidence="offline-contract", verified_at="2026-09-19",
+                source_urls=("https://docs.cloud.google.com/gemini/platform/models/deprecations/open-models",),
+                support_evidence="offline-contract",
             )
             for model_id in (
                 "deepseek-ai/deepseek-v3.2-maas", "zai-org/glm-5-maas",
@@ -808,87 +926,88 @@ default_model_catalog = create_model_catalog(
             recommended_for=("chat", "tools"),
             capabilities=_capabilities(streaming=True, tools=True, structured_output=True, json_mode=True, tool_choice=True),
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/maas/openai/gpt-oss-120b",),
-            support_evidence="offline-contract", verified_at="2026-09-19",
+            support_evidence="offline-contract",
         ),
         _entry(
             "vertex", "zai-org/glm-5.2-maas", aliases=("glm-5.2-maas",),
             availability="preview", regions=("global",),
             recommended_for=("chat", "tools"), capabilities=_capabilities(streaming=True, tools=True, structured_output=True, json_mode=True, tool_choice=True),
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/maas/zaiorg/glm-52",),
-            support_evidence="offline-contract", verified_at="2026-09-19",
+            support_evidence="offline-contract",
         ),
         _entry(
             "vertex", "veo-3.1-generate-001", api_surface="video",
             availability="stable", regions=("us-central1",),
             recommended_for=("vision",), capabilities=_VIDEO,
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate",),
-            verified_at="2026-09-19",
         ),
         _entry(
             "vertex", "veo-3.1-fast-generate-001", api_surface="video",
             availability="stable", regions=("us-central1",),
             recommended_for=("vision",), capabilities=_VIDEO,
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate",),
-            verified_at="2026-09-19",
         ),
         _entry(
             "vertex", "veo-3.1-lite-generate-001", api_surface="video",
             availability="preview", regions=("us-central1",),
             recommended_for=("vision",), capabilities=_VIDEO,
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate",),
-            verified_at="2026-09-19",
         ),
         _entry(
             "vertex", "gemini-3.1-flash-lite-image", api_surface="image",
             availability="stable", regions=("global",),
             recommended_for=("vision",), capabilities=_IMAGE,
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions",),
-            verified_at="2026-09-19",
         ),
         _entry(
             "vertex", "gemini-2.5-flash-image", api_surface="image",
-            availability="stable", regions=("global",),
+            availability="deprecated", regions=("global",),
             recommended_for=("vision",), capabilities=_IMAGE,
-            source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions",),
-            verified_at="2026-09-19",
+            source_urls=_VERTEX_LIFECYCLE,
+            replacement_model_id="gemini-3.1-flash-lite-image",
         ),
         _entry(
             "vertex", "gemini-2.5-flash-tts", api_surface="speech",
             availability="stable", regions=("global",),
             recommended_for=("audio",), capabilities=_SPEECH,
             source_urls=("https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",),
-            verified_at="2026-09-19",
         ),
         _entry(
             "vertex", "gemini-2.5-pro-tts", api_surface="speech",
             availability="stable", regions=("global",),
             recommended_for=("audio",), capabilities=_SPEECH,
             source_urls=("https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",),
-            verified_at="2026-09-19",
         ),
         _entry(
             "vertex", "gemini-2.5-flash-lite-preview-tts", api_surface="speech",
             availability="preview", regions=("global",),
             recommended_for=("audio",), capabilities=_SPEECH,
             source_urls=("https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",),
-            verified_at="2026-09-19",
+        ),
+        _entry(
+            "vertex", "gemini-3.8-live", api_surface="realtime",
+            recommended_for=("audio", "realtime"), capabilities=_VERTEX_LIVE,
+            regions=("us", "eu", "us-central1", "asia-south1"),
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-8-live",),
         ),
         _entry(
             "vertex", "gemini-live-2.5-flash-native-audio",
             api_surface="realtime", recommended_for=("audio", "realtime"),
-            capabilities=_REALTIME,
+            capabilities=_VERTEX_LIVE,
             regions=("us-central1", "us-east1", "us-east4", "us-east5", "us-south1",
                      "us-west1", "us-west4", "europe-central2", "europe-north1",
                      "europe-southwest1", "europe-west1", "europe-west4", "europe-west8"),
-            source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/2-5-flash-live-api",),
-            support_evidence="offline-contract", verified_at="2026-09-19",
+            source_urls=_VERTEX_LIFECYCLE,
+            support_evidence="offline-contract",
+            availability="deprecated",
+            replacement_model_id="gemini-3.8-live",
         ),
         _entry(
             "vertex", "gemini-embedding-2", api_surface="embedding",
             recommended_for=("embedding", "retrieval"), capabilities=_EMBEDDING,
             regions=("us",),
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/embeddings/get-multimodal-embeddings",),
-            support_evidence="offline-contract", verified_at="2026-09-19",
+            support_evidence="offline-contract",
         ),
         _entry(
             "vertex", "google/gemma-4-26b-a4b-it-maas",
@@ -898,65 +1017,69 @@ default_model_catalog = create_model_catalog(
             capabilities=_capabilities(streaming=True, tools=True, structured_output=True,
                 json_mode=True, tool_choice=True, vision=True),
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/maas/google/gemma-4-26b-a4b-it",),
-            support_evidence="offline-contract", verified_at="2026-09-19",
+            support_evidence="offline-contract",
         ),
         _entry(
             "openai", "gpt-live-1", api_surface="live",
             recommended_for=("audio", "realtime"), capabilities=_REALTIME,
-            source_urls=("https://developers.openai.com/api/docs/guides/live",),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            source_urls=_OPENAI_DEPRECATIONS,
+            support_evidence="offline-contract",
+            availability="deprecated",
+            replacement_model_id="gpt-live-1.1",
         ),
         _entry(
             "meta", "muse-spark-1.3", api_surface="language",
-            recommended_for=("chat", "reasoning", "tools", "vision"), capabilities=_META_LANGUAGE,
-            source_urls=("https://research.meta.ai/blog/introducing-muse-spark-1-3",),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            recommended_for=("chat", "reasoning", "tools", "vision"), capabilities=replace(_META_LANGUAGE, audio_input=True, web_search=True),
+            source_urls=_META_MODELS,
+            support_evidence="offline-contract",
+            context_window_tokens=1_048_576,
+            pricing=ModelPricing("USD", "https://dev.meta.ai/docs/pricing-rate-limits", 1.25, 4.25, 0.15),
         ),
         _entry(
             "openai", "gpt-image-2.5-sunburst", api_surface="image",
             recommended_for=("vision",), capabilities=_IMAGE,
             source_urls=("https://developers.openai.com/api/docs/guides/image-generation",),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            support_evidence="offline-contract",
         ),
         _entry(
             "openai", "gpt-image-2.5-flare", api_surface="image",
             recommended_for=("vision",), capabilities=_IMAGE,
             source_urls=("https://developers.openai.com/api/docs/guides/image-generation",),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            support_evidence="offline-contract",
         ),
         _entry(
             "gemini", "gemini-3.8-live", api_surface="realtime",
-            recommended_for=("audio", "realtime"), capabilities=_REALTIME,
+            recommended_for=("audio", "realtime"), capabilities=_GEMINI_LIVE,
             source_urls=("https://ai.google.dev/gemini-api/docs/models/gemini-3.8-live",),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            support_evidence="offline-contract",
         ),
         _entry(
             "gemini", "gemini-3.8-live-extended-thinking", api_surface="realtime",
-            recommended_for=("audio", "realtime"), capabilities=_REALTIME,
+            recommended_for=("audio", "realtime"), capabilities=_GEMINI_LIVE,
             source_urls=("https://ai.google.dev/gemini-api/docs/changelog",),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            support_evidence="offline-contract",
         ),
         _entry(
             "gemini", "lyria-3.5", api_surface="media",
             recommended_for=("audio",), capabilities=_SPEECH,
             source_urls=("https://ai.google.dev/gemini-api/docs/models/lyria-3.5",),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            support_evidence="offline-contract",
         ),
 
         _entry(
             "deepseek", "deepseek-flash",
             recommended_for=("reasoning", "tools", "vision"),
-            source_urls=("https://api-docs.deepseek.com/",),
-            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            source_urls=("https://api-docs.deepseek.com/quick_start/pricing/", "https://api-docs.deepseek.com/guides/web_tools/"),
+            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, web_search=True, parallel_tool_calls=True),
+            verified_at="2026-12-16", support_evidence="offline-contract",
         ),
         _entry(
             "deepseek", "deepseek-v4-flash-vision-exp",
             recommended_for=("reasoning", "tools", "vision"),
             availability="deprecated", replacement_model_id="deepseek-flash",
             source_urls=("https://api-docs.deepseek.com/",),
-            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True),
-            verified_at="2026-09-16", support_evidence="offline-contract",
+            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, parallel_tool_calls=True),
+            support_evidence="offline-contract",
         ),
         _entry(
             "openai",
@@ -965,7 +1088,8 @@ default_model_catalog = create_model_catalog(
             capabilities=_OPENAI_LANGUAGE,
             availability="stable",
             source_urls=("https://developers.openai.com/api/docs/models/gpt-6-astra",),
-            verified_at="2026-09-05",
+            context_window_tokens=1_050_000,
+            max_output_tokens=128_000,
         ),
         _entry(
             "azure-openai",
@@ -974,7 +1098,6 @@ default_model_catalog = create_model_catalog(
             capabilities=_OPENAI_LANGUAGE,
             availability="stable",
             source_urls=("https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses",),
-            verified_at="2026-09-05",
         ),
         _entry(
             "anthropic",
@@ -983,7 +1106,6 @@ default_model_catalog = create_model_catalog(
             capabilities=_ANTHROPIC_LANGUAGE,
             availability="stable",
             source_urls=("https://platform.claude.com/docs/en/models/fable-5-1/overview",),
-            verified_at="2026-09-05",
             pricing=_usd(10, 50, "https://platform.claude.com/docs/en/models/fable-5-1/overview"),
         ),
         _entry(
@@ -993,7 +1115,6 @@ default_model_catalog = create_model_catalog(
             capabilities=_ANTHROPIC_LANGUAGE,
             availability="limited",
             source_urls=("https://platform.claude.com/docs/en/release-notes/overview",),
-            verified_at="2026-09-05",
             pricing=_usd(10, 50, "https://platform.claude.com/docs/en/release-notes/overview"),
         ),
         _entry(
@@ -1002,9 +1123,12 @@ default_model_catalog = create_model_catalog(
             recommended_for=("chat", "reasoning", "tools", "vision"),
             capabilities=_GEMINI_LANGUAGE,
             availability="stable",
-            source_urls=("https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash",),
-            verified_at="2026-09-05",
-            pricing=_usd(0.75, 3.75, "https://ai.google.dev/gemini-api/docs/latest-model", effective_from="2026-09-02", effective_until="2026-12-31"),
+            source_urls=("https://aistudio.google.com/docs/models/gemini-3.8-flash",),
+            verified_at="2026-12-16",
+            pricing=_flash_pricing("2026-09-02", "gemini-3.8-flash"),
+            max_output_tokens=65_536,
+            aliases=("gemini-flash-latest",),
+            max_input_tokens=1_048_576,
         ),
         _entry(
             "vertex",
@@ -1012,8 +1136,11 @@ default_model_catalog = create_model_catalog(
             recommended_for=("chat", "reasoning", "tools", "vision"),
             capabilities=_GEMINI_LANGUAGE,
             availability="stable",
-            source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash",),
-            verified_at="2026-09-05",
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-8-flash",),
+            max_output_tokens=65_536,
+            aliases=("gemini-flash-latest",),
+            regions=("global", "us", "eu"),
+            context_window_tokens=1_048_576,
         ),
         _entry(
             "vertex", "gemini-3.8-flash-cyber",
@@ -1021,14 +1148,14 @@ default_model_catalog = create_model_catalog(
             capabilities=_capabilities(streaming=True, structured_output=True, json_mode=True, vision=True, files=True, audio_input=True, reasoning=True),
             availability="limited", regions=("global", "us"),
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash-cyber",),
-            support_evidence="offline-contract", verified_at="2026-09-19",
+            support_evidence="offline-contract",
         ),
         ModelCatalogEntry(
-            provider="vertex", model_id="gemini-robotics-er-2-preview",
+            provider="vertex", model_id="gemini-robotics-er-2-preview", verified_at=_VERIFIED_AT,
             availability="preview", regions=("global",),
             capabilities=_capabilities(vision=True, files=True, reasoning=True),
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/gemini-robotics-er", "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/gemini-robotics-er/spatial"),
-            support_evidence="catalog-only", verified_at="2026-09-19",
+            support_evidence="catalog-only",
         ),
         _entry(
             "qwen",
@@ -1037,7 +1164,6 @@ default_model_catalog = create_model_catalog(
             capabilities=_QWEN_LANGUAGE,
             availability="stable",
             source_urls=("https://www.alibabacloud.com/help/en/model-studio/newly-released-models",),
-            verified_at="2026-09-05",
             aliases=("qwen3.8-max-2026-09-02",),
             regions=("intl",),
         ),
@@ -1080,9 +1206,14 @@ default_model_catalog = create_model_catalog(
             recommended_for=("chat", "reasoning", "tools", "vision"),
             source_urls=("https://developers.openai.com/api/docs/models/gpt-5.5",),
             capabilities=_OPENAI_LANGUAGE,
-            pricing=_usd(
-                5, 30, "https://developers.openai.com/api/docs/models/gpt-5.5"
+            pricing=ModelPricing(
+                currency="USD", source_url="https://developers.openai.com/api/docs/pricing",
+                input_per_1m_tokens=5, output_per_1m_tokens=30, cached_input_per_1m_tokens=0.50,
+                long_context_threshold_tokens=272_000, long_context_input_per_1m_tokens=10,
+                long_context_output_per_1m_tokens=45,
             ),
+            context_window_tokens=1_050_000,
+            max_output_tokens=128_000,
         ),
         _entry(
             "openai",
@@ -1102,45 +1233,49 @@ default_model_catalog = create_model_catalog(
             "openai",
             "gpt-5.4-nano",
             recommended_for=("speed", "tools"),
-            source_urls=_OPENAI_MODELS,
+            source_urls=_OPENAI_DEPRECATIONS,
             capabilities=_OPENAI_LANGUAGE,
+            availability="deprecated",
+            replacement_model_id="gpt-6-luna",
         ),
         _entry(
             "openai",
             "gpt-4o-mini",
             recommended_for=("chat", "speed", "tools"),
-            source_urls=("https://developers.openai.com/api/docs/models/gpt-4o-mini",),
+            source_urls=_OPENAI_DEPRECATIONS,
             capabilities=_OPENAI_LANGUAGE,
+            availability="deprecated",
+            replacement_model_id="gpt-6-luna",
         ),
         _entry(
             "openai",
             "gpt-image-2",
             recommended_for=("vision",),
             api_surface="image",
-            source_urls=_OPENAI_MODELS,
+            source_urls=_OPENAI_DEPRECATIONS,
             capabilities=_IMAGE,
+            availability="deprecated",
+            replacement_model_id="gpt-image-2.6-sunburst",
         ),
         _entry(
             "openai",
             "gpt-image-1.5",
             recommended_for=("vision",),
             api_surface="image",
-            availability="deprecated",
-            source_urls=(
-                "https://developers.openai.com/api/docs/models/gpt-image-1.5",
-            ),
+            availability="retired",
+            source_urls=_OPENAI_DEPRECATIONS,
             capabilities=_IMAGE,
-            replacement_model_id="gpt-image-2",
+            replacement_model_id="gpt-image-2.6-sunburst",
         ),
         _entry(
             "openai",
             "gpt-image-1",
             recommended_for=("vision",),
             api_surface="image",
-            availability="deprecated",
-            source_urls=_OPENAI_MODELS,
+            availability="retired",
+            source_urls=_OPENAI_DEPRECATIONS,
             capabilities=_IMAGE,
-            replacement_model_id="gpt-image-2",
+            replacement_model_id="gpt-image-2.5-sunburst",
         ),
         _entry(
             "openai",
@@ -1163,18 +1298,20 @@ default_model_catalog = create_model_catalog(
             "gpt-realtime-2",
             recommended_for=("audio", "realtime"),
             api_surface="realtime",
-            source_urls=(
-                "https://developers.openai.com/api/docs/models/gpt-realtime-2",
-            ),
+            source_urls=_OPENAI_DEPRECATIONS,
             capabilities=_REALTIME,
+            availability="deprecated",
+            replacement_model_id="gpt-realtime-2.1",
         ),
         _entry(
             "openai",
             "gpt-realtime",
             recommended_for=("audio", "realtime"),
             api_surface="realtime",
-            source_urls=_OPENAI_MODELS,
+            source_urls=_OPENAI_DEPRECATIONS,
             capabilities=_REALTIME,
+            availability="deprecated",
+            replacement_model_id="gpt-realtime-2.1",
         ),
         _entry(
             "openai",
@@ -1265,10 +1402,8 @@ default_model_catalog = create_model_catalog(
             "gpt-image-1.5",
             recommended_for=("vision",),
             api_surface="image",
-            availability="deprecated",
             source_urls=_AZURE_MODELS,
             capabilities=_IMAGE,
-            replacement_model_id="gpt-image-2",
         ),
         _entry(
             "azure-openai",
@@ -1285,6 +1420,8 @@ default_model_catalog = create_model_catalog(
             api_surface="realtime",
             source_urls=_AZURE_MODELS,
             capabilities=_REALTIME,
+            availability="deprecated",
+            replacement_model_id="gpt-realtime-2.1",
         ),
         _entry(
             "azure-openai",
@@ -1326,6 +1463,7 @@ default_model_catalog = create_model_catalog(
             recommended_for=("reasoning", "tools", "vision"),
             source_urls=_ANTHROPIC_MODELS,
             capabilities=_ANTHROPIC_LANGUAGE,
+            pricing=_usd(5, 25, _ANTHROPIC_PRICING),
         ),
         _entry(
             "anthropic",
@@ -1354,7 +1492,6 @@ default_model_catalog = create_model_catalog(
         _entry(
             "anthropic",
             "claude-sonnet-5",
-            verified_at="2026-09-05",
             recommended_for=("chat", "reasoning", "tools", "vision"),
             source_urls=_ANTHROPIC_MODELS,
             capabilities=_ANTHROPIC_LANGUAGE,
@@ -1387,40 +1524,51 @@ default_model_catalog = create_model_catalog(
         _entry(
             "gemini",
             "gemini-3.7-flash",
-            aliases=("gemini-flash-latest",),
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="gemini-3.8-flash",
             recommended_for=("chat", "reasoning", "speed", "tools", "vision"),
-            source_urls=_GEMINI_MODELS,
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
-            pricing=_usd(
-                0.75,
-                3.75,
-                _GEMINI_PRICING,
-                effective_from="2026-08-01",
-                effective_until="2026-12-31",
-            ),
+            pricing=_flash_pricing("2026-08-13", "gemini-3.8-flash"),
+            max_output_tokens=65_536,
+            max_input_tokens=1_048_576,
         ),
         _entry(
             "gemini",
             "gemini-3.6-flash",
             recommended_for=("chat", "reasoning", "speed", "tools", "vision"),
             support_evidence="offline-contract",
-            source_urls=_GEMINI_MODELS,
+            source_urls=("https://aistudio.google.com/docs/models/gemini-3.6-flash",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            max_input_tokens=1_048_576,
+            pricing=_flash_pricing("2026-07-21", "gemini-3.6-flash"),
         ),
         _entry(
             "gemini",
             "gemini-3.5-flash",
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="gemini-3.6-flash",
             recommended_for=("chat", "speed", "tools", "vision"),
-            source_urls=_GEMINI_MODELS,
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            max_input_tokens=1_048_576,
+            pricing=_flash_pricing("2026-10-08", "gemini-3.6-flash"),
         ),
         _entry(
             "gemini",
             "gemini-3.5-flash-lite",
             recommended_for=("chat", "reasoning", "speed", "tools", "vision"),
             support_evidence="offline-contract",
-            source_urls=_GEMINI_MODELS,
+            source_urls=("https://aistudio.google.com/docs/models/gemini-3.5-flash-lite",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            max_input_tokens=1_048_576,
+            pricing=ModelPricing(
+                "USD", f"{_GEMINI_PRICING}#gemini-3.5-flash-lite", 0.30, 2.50, 0.03,
+                effective_from="2026-07-21",
+            ),
         ),
         _entry(
             "gemini",
@@ -1435,14 +1583,21 @@ default_model_catalog = create_model_catalog(
             "gemini",
             "gemini-3.1-flash-lite",
             recommended_for=("speed", "tools", "vision"),
-            source_urls=_GEMINI_MODELS,
+            source_urls=("https://aistudio.google.com/docs/models/gemini-3.1-flash-lite",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            max_input_tokens=1_048_576,
+            pricing=ModelPricing(
+                "USD", f"{_GEMINI_PRICING}#gemini-3.1-flash-lite", 0.25, 1.50, 0.025,
+                effective_from="2026-05-07",
+            ),
         ),
         _entry(
             "gemini",
             "gemini-3.1-flash-lite-preview",
             recommended_for=("speed", "tools", "vision"),
             availability="retired",
+            verified_at="2026-08-29",
             source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
             replacement_model_id="gemini-3.1-flash-lite",
@@ -1450,9 +1605,11 @@ default_model_catalog = create_model_catalog(
         _entry(
             "gemini",
             "gemini-omni-1.1-flash",
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="gemini-omni-1.2-flash",
             recommended_for=("chat", "speed", "tools", "vision", "audio"),
             api_surface="interactions",
-            source_urls=_GEMINI_MODELS,
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
         ),
         _entry(
@@ -1460,10 +1617,10 @@ default_model_catalog = create_model_catalog(
             "gemini-omni-flash-preview",
             recommended_for=("chat", "speed", "tools", "vision", "audio"),
             api_surface="interactions",
-            availability="deprecated",
+            availability="retired",
             source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
-            replacement_model_id="gemini-omni-1.1-flash",
+            replacement_model_id="gemini-omni-1.2-flash",
         ),
         _entry(
             "gemini",
@@ -1502,10 +1659,11 @@ default_model_catalog = create_model_catalog(
         _entry(
             "gemini",
             "gemini-3.1-flash-tts-preview",
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="gemini-3.8-flash-tts",
             recommended_for=("audio",),
             api_surface="speech",
-            availability="preview",
-            source_urls=_GEMINI_MODELS,
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_SPEECH,
         ),
         _entry(
@@ -1522,6 +1680,7 @@ default_model_catalog = create_model_catalog(
             recommended_for=("vision",),
             api_surface="image",
             availability="retired",
+            verified_at="2026-08-29",
             source_urls=_GEMINI_LIFECYCLE,
             capabilities=_IMAGE,
             replacement_model_id="gemini-3.1-flash-image",
@@ -1548,6 +1707,7 @@ default_model_catalog = create_model_catalog(
             recommended_for=("reasoning", "vision"),
             api_surface="image",
             availability="retired",
+            verified_at="2026-08-29",
             source_urls=_GEMINI_LIFECYCLE,
             capabilities=_IMAGE,
             replacement_model_id="gemini-3-pro-image",
@@ -1557,18 +1717,20 @@ default_model_catalog = create_model_catalog(
             "veo-3.1-generate-preview",
             recommended_for=("vision",),
             api_surface="video",
-            availability="preview",
-            source_urls=_GEMINI_MODELS,
+            availability="retired",
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_VIDEO,
+            replacement_model_id="gemini-omni-1.2-flash",
         ),
         _entry(
             "gemini",
             "veo-3.1-fast-generate-preview",
             recommended_for=("speed", "vision"),
             api_surface="video",
-            availability="preview",
-            source_urls=_GEMINI_MODELS,
+            availability="retired",
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_VIDEO,
+            replacement_model_id="gemini-omni-1.2-flash",
         ),
         _entry(
             "gemini",
@@ -1592,76 +1754,105 @@ default_model_catalog = create_model_catalog(
             "gemini",
             "gemini-2.5-flash",
             recommended_for=("speed", "tools", "vision"),
-            source_urls=_GEMINI_MODELS,
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
+            availability="deprecated",
+            replacement_model_id="gemini-3.5-flash-lite",
+            pricing=ModelPricing(
+                "USD", f"{_GEMINI_PRICING}#gemini-3.5-flash-lite", 0.30, 2.50, 0.03,
+                effective_from="2026-12-01",
+            ),
         ),
         _entry(
             "gemini",
             "gemini-2.5-pro",
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="gemini-3.8-flash",
             recommended_for=("reasoning", "tools", "vision"),
-            source_urls=_GEMINI_MODELS,
+            source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
+            pricing=_flash_pricing("2026-12-01", "gemini-3.8-flash"),
         ),
         # Vertex entries use host-specific IDs and evidence, independently of Gemini.
         _entry(
             "vertex", "gemini-3.5-live-translate-preview",
             api_surface="realtime", availability="preview",
             recommended_for=("audio",), regions=("global",),
-            verified_at="2026-09-19", support_evidence="offline-contract",
+            support_evidence="offline-contract",
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-live-translate",),
             capabilities=_capabilities(audio_input=True, audio_output=True, realtime=True, realtime_audio_input=True, realtime_audio_output=True),
         ),
         _entry(
             "vertex", "gemini-omni-1.1-flash-preview",
-            api_surface="interactions", availability="preview",
+            api_surface="interactions", availability="deprecated",
             recommended_for=("vision",), regions=("global",),
-            verified_at="2026-09-19",
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-1-flash",),
             capabilities=_capabilities(vision=True, files=True, reasoning=True),
+            replacement_model_id="gemini-omni-1.2-flash",
+        ),
+        *(
+            _entry(
+                "vertex", model_id, api_surface="realtime" if live else "transcription",
+                recommended_for=("audio",), regions=("global", "us", "eu"),
+                support_evidence="offline-contract",
+                source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-5-transcribe",),
+                capabilities=_capabilities(audio_input=True, realtime=True, realtime_audio_input=True)
+                if live else _TRANSCRIPTION,
+            )
+            for model_id, live in (("gemini-3.5-transcribe", False), ("gemini-3.5-transcribe-live", True))
         ),
         _entry(
             "vertex", "gemini-3.5-transcribe-live-preview",
             api_surface="realtime", availability="preview",
             recommended_for=("audio",), regions=("global",),
-            verified_at="2026-09-19", support_evidence="offline-contract",
+            support_evidence="offline-contract",
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-transcribe",),
             capabilities=_capabilities(audio_input=True, realtime=True, realtime_audio_input=True),
+            replacement_model_id="gemini-3.5-transcribe-live",
         ),
         _entry(
             "vertex", "gemini-3.5-transcribe-preview",
             api_surface="transcription", availability="preview",
             recommended_for=("audio",), regions=("global",),
-            verified_at="2026-09-19", support_evidence="offline-contract",
+            support_evidence="offline-contract",
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-transcribe",),
             capabilities=_TRANSCRIPTION,
+            replacement_model_id="gemini-3.5-transcribe",
         ),
         _entry(
             "vertex",
             "gemini-3.7-flash",
-            aliases=("gemini-flash-latest",),
             recommended_for=("chat", "reasoning", "speed", "tools", "vision"),
             regions=("global", "us", "eu"),
-            source_urls=(
-                "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-3-7-flash",
-            ),
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-7-flash",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            context_window_tokens=1_048_576,
+            availability="deprecated",
+            replacement_model_id="gemini-4-hydrogen",
         ),
         _entry(
             "vertex",
             "gemini-3.6-flash",
             recommended_for=("chat", "reasoning", "speed", "tools", "vision"),
-            regions=("global",),
+            regions=("global", "us", "eu"),
             support_evidence="offline-contract",
-            source_urls=_VERTEX_MODELS,
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-6-flash",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            context_window_tokens=1_048_576,
+            availability="deprecated",
+            replacement_model_id="gemini-4-hydrogen",
         ),
         _entry(
             "vertex",
             "gemini-3.5-flash",
             recommended_for=("chat", "speed", "tools", "vision"),
             regions=("global", "us", "eu"),
-            source_urls=_VERTEX_MODELS,
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-5-flash",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            context_window_tokens=1_048_576,
         ),
         _entry(
             "vertex",
@@ -1669,8 +1860,10 @@ default_model_catalog = create_model_catalog(
             recommended_for=("chat", "reasoning", "speed", "tools", "vision"),
             regions=("global", "us", "eu"),
             support_evidence="offline-contract",
-            source_urls=_VERTEX_MODELS,
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-5-flash-lite",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            context_window_tokens=1_048_576,
         ),
         _entry(
             "vertex",
@@ -1680,14 +1873,12 @@ default_model_catalog = create_model_catalog(
             regions=("global",),
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-pro",),
             capabilities=_GEMINI_LANGUAGE,
-            verified_at="2026-09-19",
         ),
         _entry(
             "vertex", "mistralai/mistral-medium-3", aliases=("mistral-medium-3",),
             regions=("us-central1", "europe-west4"), recommended_for=("chat", "tools", "vision"),
             capabilities=_capabilities(streaming=True, tools=True, tool_choice=True, vision=True), support_evidence="offline-contract",
             source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/mistral/mistral-medium-3",),
-            verified_at="2026-09-19",
         ),
         *(
             _entry(
@@ -1696,7 +1887,6 @@ default_model_catalog = create_model_catalog(
                 capabilities=_capabilities(streaming=True, vision=model == "mistral-small-2503"),
                 support_evidence="offline-contract",
                 source_urls=("https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/mistral",),
-                verified_at="2026-09-19",
             )
             for model in ("mistral-small-2503", "codestral-2")
         ),
@@ -1715,14 +1905,17 @@ default_model_catalog = create_model_catalog(
             "gemini-3.1-flash-lite",
             recommended_for=("speed", "tools", "vision"),
             regions=("global", "us", "eu"),
-            source_urls=_VERTEX_MODELS,
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/3-1-flash-lite",),
             capabilities=_GEMINI_LANGUAGE,
+            max_output_tokens=65_536,
+            context_window_tokens=1_048_576,
         ),
         _entry(
             "vertex",
             "gemini-3.1-flash-lite-preview",
             recommended_for=("speed", "tools", "vision"),
             availability="retired",
+            verified_at="2026-08-29",
             regions=("global",),
             source_urls=_GEMINI_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
@@ -1733,10 +1926,10 @@ default_model_catalog = create_model_catalog(
             "gemini-3.1-flash-live-preview",
             recommended_for=("speed", "audio", "vision", "realtime"),
             api_surface="realtime",
-            availability="preview",
-            regions=("global",),
-            source_urls=_VERTEX_MODELS,
-            capabilities=_REALTIME,
+            availability="deprecated",
+            source_urls=("https://docs.cloud.google.com/gemini/platform/models/live-api",),
+            capabilities=_VERTEX_LIVE,
+            replacement_model_id="gemini-3.8-live",
         ),
         _entry(
             "vertex",
@@ -1745,7 +1938,7 @@ default_model_catalog = create_model_catalog(
             api_surface="speech",
             availability="preview",
             regions=("global",),
-            source_urls=_VERTEX_MODELS,
+            source_urls=("https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",),
             capabilities=_SPEECH,
         ),
         _entry(
@@ -1763,6 +1956,7 @@ default_model_catalog = create_model_catalog(
             recommended_for=("vision",),
             api_surface="image",
             availability="retired",
+            verified_at="2026-08-29",
             regions=("global",),
             source_urls=_GEMINI_LIFECYCLE,
             capabilities=_IMAGE,
@@ -1783,6 +1977,7 @@ default_model_catalog = create_model_catalog(
             recommended_for=("reasoning", "vision"),
             api_surface="image",
             availability="retired",
+            verified_at="2026-08-29",
             regions=("global",),
             source_urls=_GEMINI_LIFECYCLE,
             capabilities=_IMAGE,
@@ -1793,20 +1988,22 @@ default_model_catalog = create_model_catalog(
             "veo-3.1-generate-preview",
             recommended_for=("vision",),
             api_surface="video",
-            availability="preview",
+            availability="retired",
             regions=("global",),
-            source_urls=_VERTEX_MODELS,
+            source_urls=_VERTEX_RELEASES,
             capabilities=_VIDEO,
+            replacement_model_id="veo-3.1-generate-001",
         ),
         _entry(
             "vertex",
             "veo-3.1-fast-generate-preview",
             recommended_for=("speed", "vision"),
             api_surface="video",
-            availability="preview",
+            availability="retired",
             regions=("global",),
-            source_urls=_VERTEX_MODELS,
+            source_urls=_VERTEX_RELEASES,
             capabilities=_VIDEO,
+            replacement_model_id="veo-3.1-fast-generate-001",
         ),
         _entry(
             "vertex",
@@ -1815,7 +2012,7 @@ default_model_catalog = create_model_catalog(
             api_surface="media",
             availability="preview",
             regions=("global",),
-            source_urls=_VERTEX_MODELS,
+            source_urls=_VERTEX_RELEASES,
             capabilities=_SPEECH,
         ),
         _entry(
@@ -1825,7 +2022,7 @@ default_model_catalog = create_model_catalog(
             api_surface="media",
             availability="preview",
             regions=("global",),
-            source_urls=_VERTEX_MODELS,
+            source_urls=_VERTEX_RELEASES,
             capabilities=_SPEECH,
         ),
         _entry(
@@ -1833,16 +2030,20 @@ default_model_catalog = create_model_catalog(
             "gemini-2.5-flash",
             recommended_for=("speed", "tools", "vision"),
             regions=("global",),
-            source_urls=_VERTEX_MODELS,
+            source_urls=_VERTEX_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
+            availability="retired",
+            replacement_model_id="gemini-3.8-flash",
         ),
         _entry(
             "vertex",
             "gemini-2.5-pro",
             recommended_for=("reasoning", "tools", "vision"),
             regions=("global",),
-            source_urls=_VERTEX_MODELS,
+            source_urls=_VERTEX_LIFECYCLE,
             capabilities=_GEMINI_LANGUAGE,
+            availability="retired",
+            replacement_model_id="gemini-3.8-flash",
         ),
         # Qwen pricing is regional and tiered, so the default catalog never invents one scalar.
         _entry(
@@ -1851,7 +2052,6 @@ default_model_catalog = create_model_catalog(
             regions=("cn", "intl", "us", "hk", "jp", "eu"),
             support_evidence="offline-contract",
             source_urls=("https://help.aliyun.com/en/model-studio/qwen3-8-omni-flash",),
-            verified_at="2026-09-18",
             capabilities=replace(_QWEN_LANGUAGE, files=True, audio_input=True,
                                  web_search=True, structured_output=False, json_mode=False),
         ),
@@ -1859,7 +2059,7 @@ default_model_catalog = create_model_catalog(
             "qwen", "qwen3.8-livetranslate-flash-realtime",
             recommended_for=("translation", "audio", "realtime"),
             api_surface="realtime", regions=("cn", "intl"),
-            support_evidence="offline-contract", verified_at="2026-09-20",
+            support_evidence="offline-contract",
             source_urls=("https://help.aliyun.com/en/model-studio/qwen3-5-livetranslate-flash-realtime",),
             capabilities=_capabilities(streaming=True, vision=True, audio_input=True, audio_output=True,
                                        realtime=True, realtime_audio_input=True, realtime_audio_output=True),
@@ -1871,7 +2071,7 @@ default_model_catalog = create_model_catalog(
             regions=("cn", "intl", "us"),
             support_evidence="offline-contract",
             source_urls=_QWEN_MODELS,
-            capabilities=_QWEN_LANGUAGE,
+            capabilities=replace(_QWEN_LANGUAGE, files=True, web_search=True),
         ),
         _entry(
             "qwen",
@@ -1885,10 +2085,11 @@ default_model_catalog = create_model_catalog(
             "qwen",
             "qwen3.8-max-preview",
             recommended_for=("reasoning", "tools", "vision"),
-            availability="preview",
+            availability="deprecated",
             regions=("cn", "intl", "us"),
-            source_urls=_QWEN_MODELS,
+            source_urls=("https://www.alibabacloud.com/en/notice/alibaba_cloud_model_studio_model_upgrade_notice_81a",),
             capabilities=_QWEN_LANGUAGE,
+            replacement_model_id="qwen3.8-max",
         ),
         _entry(
             "qwen",
@@ -2128,37 +2329,49 @@ default_model_catalog = create_model_catalog(
             source_urls=_QWEN_MODELS,
             capabilities=_SPEECH,
         ),
+        *(
+            _entry(
+                "kimi", model_id, recommended_for=("reasoning", "tools", "vision"),
+                source_urls=("https://platform.kimi.ai/docs/api/models-overview",),
+                capabilities=replace(_KIMI_LANGUAGE, parallel_tool_calls=True, files=True), context_window_tokens=1_048_576,
+                verified_at="2026-12-16", support_evidence="offline-contract",
+            )
+            for model_id in ("kimi-k3.1-pro", "kimi-k3.1-pro-highspeed")
+        ),
         # Kimi and DeepSeek lifecycle entries preserve exact IDs without unsafe remapping.
         _entry(
             "kimi",
             "kimi-k3",
             recommended_for=("reasoning", "tools", "vision"),
-            source_urls=(
-                "https://forum.moonshot.ai/t/kimi-k3-is-here-our-most-capable-model/480",
-            ),
+            source_urls=("https://platform.kimi.ai/docs/api/models-overview",),
             capabilities=_KIMI_LANGUAGE,
+            context_window_tokens=1_048_576,
         ),
         _entry(
             "kimi",
             "kimi-k2.6",
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="kimi-k3.1-pro",
             recommended_for=("reasoning", "tools", "vision"),
-            source_urls=(
-                "https://forum.moonshot.ai/t/meet-kimi-k2-6-advancing-open-source-coding/369",
-            ),
+            source_urls=("https://platform.kimi.ai/docs/pricing/chat",),
             capabilities=_KIMI_LANGUAGE,
         ),
         _entry(
             "kimi",
             "kimi-k2.5",
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="kimi-k3.1-pro",
             recommended_for=("reasoning", "tools", "vision"),
-            source_urls=_KIMI_MODELS,
+            source_urls=("https://platform.kimi.ai/docs/pricing/chat",),
             capabilities=_KIMI_LANGUAGE,
         ),
         _entry(
             "kimi",
             "kimi-k2",
+            verified_at="2026-12-16",
+            availability="deprecated", replacement_model_id="kimi-k3.1-pro",
             recommended_for=("reasoning", "tools"),
-            source_urls=_KIMI_MODELS,
+            source_urls=("https://platform.kimi.ai/docs/pricing/chat",),
             capabilities=_KIMI_LANGUAGE,
         ),
         _entry(
@@ -2168,7 +2381,8 @@ default_model_catalog = create_model_catalog(
             availability="deprecated",
             source_urls=_KIMI_MODELS,
             capabilities=_KIMI_LANGUAGE,
-            replacement_model_id="kimi-k2.6",
+            replacement_model_id="kimi-k3.1-pro",
+            context_window_tokens=8_192,
         ),
         _entry(
             "kimi",
@@ -2177,7 +2391,8 @@ default_model_catalog = create_model_catalog(
             availability="deprecated",
             source_urls=_KIMI_MODELS,
             capabilities=_KIMI_LANGUAGE,
-            replacement_model_id="kimi-k2.6",
+            replacement_model_id="kimi-k3.1-pro",
+            context_window_tokens=32_768,
         ),
         _entry(
             "kimi",
@@ -2186,7 +2401,8 @@ default_model_catalog = create_model_catalog(
             availability="deprecated",
             source_urls=_KIMI_MODELS,
             capabilities=_KIMI_LANGUAGE,
-            replacement_model_id="kimi-k2.6",
+            replacement_model_id="kimi-k3.1-pro",
+            context_window_tokens=131_072,
         ),
         _entry(
             "deepseek",
@@ -2202,13 +2418,13 @@ default_model_catalog = create_model_catalog(
             source_urls=_DEEPSEEK_MODELS,
             capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True),
             availability="deprecated", replacement_model_id="deepseek-flash",
-            verified_at="2026-09-16",
         ),
         _entry(
             "deepseek",
             "deepseek-chat",
             recommended_for=("chat",),
             availability="retired",
+            verified_at="2026-08-29",
             source_urls=_DEEPSEEK_MODELS,
             capabilities=_DEEPSEEK_LANGUAGE,
             replacement_model_id="deepseek-v4-flash",
@@ -2218,6 +2434,7 @@ default_model_catalog = create_model_catalog(
             "deepseek-reasoner",
             recommended_for=("reasoning",),
             availability="retired",
+            verified_at="2026-08-29",
             source_urls=_DEEPSEEK_MODELS,
             capabilities=_DEEPSEEK_LANGUAGE,
             replacement_model_id="deepseek-v4-pro",
@@ -2228,19 +2445,18 @@ default_model_catalog = create_model_catalog(
             "muse-spark-1.2",
             recommended_for=("chat", "reasoning", "tools", "vision"),
             support_evidence="offline-contract",
-            source_urls=(
-                "https://dev.meta.ai/docs/models",
-                "https://developer.meta.com/ai/resources/blog/build-with-muse-code/",
-            ),
-            capabilities=_META_LANGUAGE,
+            source_urls=_META_MODELS,
+            capabilities=replace(_META_LANGUAGE, audio_input=True, web_search=True),
             parallel_tool_calls=True,
             structured_output=True,
+            context_window_tokens=1_048_576,
+            pricing=ModelPricing("USD", "https://dev.meta.ai/docs/pricing-rate-limits", 1.25, 4.25, 0.15),
         ),
         _entry(
             "meta",
             "muse-spark-1.2-contributor",
             recommended_for=("chat", "reasoning", "tools", "vision"),
-            availability="preview",
+            availability="retired",
             source_urls=(
                 "https://dev.meta.ai/docs/models",
                 "https://dev.meta.ai/docs/pricing-rate-limits",
@@ -2248,6 +2464,7 @@ default_model_catalog = create_model_catalog(
             capabilities=_META_LANGUAGE,
             parallel_tool_calls=True,
             structured_output=True,
+            replacement_model_id="muse-spark-1.2",
         ),
         _entry(
             "meta",
@@ -2258,6 +2475,8 @@ default_model_catalog = create_model_catalog(
             capabilities=_META_LANGUAGE,
             parallel_tool_calls=True,
             structured_output=True,
+            context_window_tokens=1_048_576,
+            pricing=ModelPricing("USD", "https://dev.meta.ai/docs/pricing-rate-limits", 1.25, 4.25, 0.15),
         ),
         _entry(
             "openrouter",
@@ -2352,7 +2571,6 @@ default_model_catalog = create_model_catalog(
             recommended_for=("chat", "reasoning", "speed", "tools", "vision"),
             source_urls=_BEDROCK_MODELS,
             capabilities=_ANTHROPIC_LANGUAGE,
-            verified_at="2026-10-07",
         ),
         _entry(
             "bedrock",
@@ -2367,7 +2585,7 @@ default_model_catalog = create_model_catalog(
             "amazon.nova-premier-v1:0",
             recommended_for=("reasoning", "tools", "vision"),
             source_urls=(
-                "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html",
+                "https://docs.aws.amazon.com/nova/latest/userguide/additional-resources.html",
             ),
             capabilities=_LOCAL_LANGUAGE,
         ),
@@ -2376,7 +2594,7 @@ default_model_catalog = create_model_catalog(
             "amazon.nova-pro-v1:0",
             recommended_for=("chat", "tools", "vision"),
             source_urls=(
-                "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html",
+                "https://docs.aws.amazon.com/nova/latest/userguide/additional-resources.html",
             ),
             capabilities=_LOCAL_LANGUAGE,
         ),

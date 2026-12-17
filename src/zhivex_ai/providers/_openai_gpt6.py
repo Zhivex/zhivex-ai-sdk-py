@@ -41,7 +41,9 @@ def _validate_unprofiled_input(input: ModelGenerateInput, options: dict[str, Any
 @dataclass
 class _OpenAIChat(ChatCompletionsResultMixin):
     model: OpenAICompatibleLanguageModel
-    provider = "openai"
+    @property
+    def provider(self) -> str:
+        return self.model.provider
 
     async def _send(self, input: ModelGenerateInput, stream: bool) -> ResponseLike:
         body = dict(input.provider_options or {})
@@ -104,6 +106,8 @@ class OpenAIGpt6LanguageModel(OpenAICompatibleLanguageModel):
             raise UnsupportedFeatureError("OpenAI GPT-6 does not support temperature.")
         for message in input.messages:
             for part in message.parts:
+                if isinstance(part, FilePart) and self.provider == "azure-openai":
+                    raise UnsupportedFeatureError("Azure GPT-6.2 and 6.3 accept only text and image inputs.")
                 if isinstance(part, FilePart) and (part.media_type or "").strip().lower().startswith(("video/", "audio/")):
                     if self.model_id.strip().lower() != ASTRA_63 or mode != "responses":
                         raise UnsupportedFeatureError("Audio and video inputs require GPT-6.3 Astra on Responses.")
