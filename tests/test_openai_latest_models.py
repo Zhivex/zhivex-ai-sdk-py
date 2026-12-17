@@ -374,14 +374,18 @@ class OpenAILatestModelTests(IsolatedAsyncioTestCase):
             requests.append(kwargs["json_body"])
             return FakeResponse(200, payload={"output": []})
         provider = create_openai(api_key="test", fetch=fetch)
-        for model_id in ("gpt-6-sol", "gpt-6-luna"):
+        for model_id in ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"):
             await generate_text(model=provider(model_id), prompt="x", temperature=0.2, reasoning=ReasoningConfig(effort="none"))
+            self.assertEqual(requests[-1]["temperature"], 0.2)
+            self.assertEqual(requests[-1]["reasoning"]["effort"], "none")
             with self.assertRaises(UnsupportedFeatureError):
                 await generate_text(model=provider(model_id), prompt="x", temperature=0.2)
+            with self.assertRaises(UnsupportedFeatureError):
+                await generate_text(model=provider(model_id), prompt="x", temperature=0.2, reasoning=ReasoningConfig(effort="high"))
         for options in ({"reasoning": {"effort": "none"}}, {"top_p": 0.8}, {"prompt_cache_retention": "24h"}):
             with self.assertRaises(UnsupportedFeatureError):
                 await generate_text(model=provider.native.language_model("gpt-6.1-sol"), prompt="x", provider_options=options)
-        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(requests), 3)
 
     async def test_multiagent_final_only_and_lossless_replay(self):
         requests = []

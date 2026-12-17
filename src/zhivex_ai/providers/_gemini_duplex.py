@@ -52,8 +52,10 @@ def _create(
         config.input_sample_rate_hz not in (None, 16000)
         or config.output_sample_rate_hz not in (None, 24000)
         or config.channels not in (None, 1)
-        or config.input_audio_media_type not in (None, "audio/pcm", "audio/pcm;rate=16000")
-        or config.output_audio_media_type not in (None, "audio/pcm", "audio/pcm;rate=24000")
+        or config.input_audio_media_type
+        not in (None, "audio/pcm", "audio/pcm;rate=16000")
+        or config.output_audio_media_type
+        not in (None, "audio/pcm", "audio/pcm;rate=24000")
     ):
         raise ValidationError(
             "Duplex requires mono PCM at 16 kHz input and 24 kHz output."
@@ -70,7 +72,9 @@ def _create(
         )
     audio = generation.get("audio_config", {})
     if not isinstance(audio, dict) or audio.get("vad_mode") == "manual":
-        raise UnsupportedFeatureError("Duplex requires automatic voice activity detection.")
+        raise UnsupportedFeatureError(
+            "Duplex requires automatic voice activity detection."
+        )
     if config.voice:
         generation["speech_config"] = {"voice": config.voice}
     body: dict[str, Any] = {
@@ -171,7 +175,7 @@ class _DuplexSession(CallbackRealtimeSession):
 
 
 def _parser():
-    sources: dict[str, str] = {}
+    transcripts: dict[str, tuple[str, list[str]]] = {}
 
     def parse(payload: dict[str, Any]) -> list[Any]:
         kind = payload.get("event_type")
@@ -189,19 +193,25 @@ def _parser():
             "output.transcript.stop",
         ):
             key = payload["transcript_id"]
-            if kind == "output.transcript.start":
-                sources[key] = payload["source"]
-            source = payload.get("source", sources.get(key))
+            if kind == "output.transcript.start" or key not in transcripts:
+                transcripts[key] = (payload.get("source", "model"), [])
+            source, parts = transcripts[key]
+            text = payload.get("text") or ""
             final = kind == "output.transcript.stop"
             if final:
-                sources.pop(key, None)
-            if payload.get("text") or final:
+                del transcripts[key]
+                text = text or "".join(parts)
+            elif text:
+                parts.append(text)
+            if text or final:
                 return [
                     RealtimeTranscriptEvent(
-                        text=payload.get("text", ""),
+                        text=text,
                         item_id=key,
                         is_final=final,
-                        role="user" if source == "user" else "assistant",
+                        role="user"
+                        if payload.get("source", source) == "user"
+                        else "assistant",
                     )
                 ]
         if kind == "function_call":

@@ -102,8 +102,6 @@ class OpenAIGpt6LanguageModel(OpenAICompatibleLanguageModel):
         if self.model_id.strip().lower() not in _OPENAI_GPT6_PROFILES:
             _validate_unprofiled_input(input, options, self.model_id)
             return mode, replace(input, provider_options=options)
-        if input.temperature is not None:
-            raise UnsupportedFeatureError("OpenAI GPT-6 does not support temperature.")
         for message in input.messages:
             for part in message.parts:
                 if isinstance(part, FilePart) and self.provider == "azure-openai":

@@ -157,11 +157,13 @@ async def test_openai_terra_chat_and_live():
     result = await generate_text(
         model=model,
         prompt="a",
+        temperature=0.2,
         reasoning=ReasoningConfig(effort="none"),
         provider_options={"api_mode": "chat"},
     )
     assert result.text == "ok"
     assert fetch.await_args.args[0].endswith("/chat/completions")
+    assert fetch.await_args.kwargs["json_body"]["temperature"] == 0.2
     assert fetch.await_args.kwargs["json_body"]["reasoning_effort"] == "none"
     await native.live().create(
         session={"model": "gpt-live-1.1"}, transport={"type": "webrtc", "sdp": "offer"}
@@ -470,7 +472,27 @@ async def test_duplex_transcript_roles_and_remote_close():
                 "transcript_id": "t",
                 "text": "hello",
             },
+            {
+                "event_type": "output.transcript.start",
+                "transcript_id": "a",
+                "source": "model",
+            },
+            {
+                "event_type": "output.transcript.delta",
+                "transcript_id": "a",
+                "text": "hi",
+            },
+            {
+                "event_type": "output.transcript.delta",
+                "transcript_id": "t",
+                "text": " world",
+            },
             {"event_type": "output.transcript.stop", "transcript_id": "t"},
+            {
+                "event_type": "output.transcript.stop",
+                "transcript_id": "a",
+                "text": "Hi!",
+            },
             {"event_type": "interaction.completed"},
         ]
     )
@@ -482,8 +504,13 @@ async def test_duplex_transcript_roles_and_remote_close():
     try:
         async with asyncio.timeout(1):
             events = [event async for event in session.event_stream()]
-        assert events[1].text == "hello" and events[1].role == "user"
-        assert events[2].role == "user" and events[2].is_final
+        assert [(e.role, e.text, e.is_final) for e in events[1:-1]] == [
+            ("user", "hello", False),
+            ("assistant", "hi", False),
+            ("user", " world", False),
+            ("user", "hello world", True),
+            ("assistant", "Hi!", True),
+        ]
         assert events[-1].reason == "interaction.completed"
     finally:
         await session.aclose()
