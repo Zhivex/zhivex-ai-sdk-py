@@ -6,6 +6,8 @@ from typing import Any, Protocol, cast
 
 from pydantic import BaseModel, TypeAdapter
 
+from ._json_schema import validate_json_schema
+
 
 def _looks_like_json_schema(schema: Any) -> bool:
     if not isinstance(schema, dict):
@@ -31,6 +33,7 @@ class _RawJsonSchemaAdapter:
         self._schema = deepcopy(schema)
 
     def validate_python(self, value: Any) -> Any:
+        validate_json_schema(value, self._schema)
         return value
 
     def json_schema(self) -> dict[str, Any]:

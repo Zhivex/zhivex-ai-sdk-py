@@ -58,6 +58,7 @@ from ._agent_execution import (
 )
 from ._agent_execution import _resolve_tool_registry as _resolve_tool_registry
 from ._agent_execution import _should_refresh_summary as _should_refresh_summary
+from ._agent_execution import _repair_tool_result_order
 from ._agent_memory import _restore_session_memory
 from ._agent_run_state import (
     _agent_run_result_from_state,
@@ -188,6 +189,7 @@ def stream_live_agent_impl(
             and resolved_session.summary is None
         ):
             await _restore_session_memory(resolved_session, live_agent.memory)
+        resolved_session.messages = _repair_tool_result_order(resolved_session.messages)
 
         run_id = _new_id("run")
         started_at_ms = _now_ms()
@@ -625,6 +627,7 @@ def stream_live_agent_impl(
                             resume_messages = _strip_runtime_system_messages(
                                 input_messages, resolved_instructions
                             )
+                            setattr(suspended, "_context_indexes", list(range(len(resume_messages))))
                             transcript_offset = len(resolved_session.messages)
                             resume_messages.extend(transcript[transcript_offset:])
                             resume_messages.append(
@@ -805,6 +808,8 @@ def stream_live_agent_impl(
                 suspended_at_ms=suspended_at_ms,
                 suspended=suspended,
                 orchestration_path=list(trace.orchestration_path),
+                session=resolved_session,
+                context_indexes=getattr(suspended, "_context_indexes", None),
             )
             suspended_result: AgentRunResult[AgentOutputT] = AgentRunResult(
                 run_id=run_id,

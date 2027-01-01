@@ -58,6 +58,8 @@ The examples in this repository use the following default mapping:
 
 - `ValidationError`, `ParseError`, `UnsupportedFeatureError` -> `400`
 - `ProviderHTTPError` -> `503` when retryable, otherwise `502`
+- `ProviderConnectionError` -> `504` on timeout, `503` when retryable, otherwise `502` (shown in `examples/integrations/fastapi_chat_api.py`)
+- `ProviderResponseError` -> `502` (shown in the same example)
 - `ConfigurationError` -> `500`
 - any unexpected exception -> `500`
 
@@ -87,6 +89,12 @@ The SDK already exposes transport helpers that map cleanly to FastAPI:
 - `to_ui_message_stream_response(...)` for SSE-style UI message streams
 
 The streaming example adapts those helpers into `fastapi.responses.StreamingResponse` so the API layer stays thin.
+
+`stream_text(...)` returns before the provider responds. `to_text_stream(...)` and the body of `to_text_stream_response(...)` raise the original error when a text, object, agent or gateway stream fails. The example waits for the first chunk inside the handler, so an early failure becomes an HTTP error. A later failure aborts the connection. Use `to_ui_message_stream_response(...)` when clients need an in-band error event.
+
+`to_sse_stream(result.event_stream())` encodes error events with the exception class and a generic `message`, plus `status` and `retryable` for `ProviderHTTPError` and `retryable` for `ProviderConnectionError` and `ProviderResponseError`. Log the full error on the server through `collect()` or `on_event`.
+
+A provider stream that ends without its terminal event raises `ParseError`. Adapters that already rejected truncated streams keep their earlier error types.
 
 ### Stream and HTTP shutdown
 

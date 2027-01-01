@@ -42,7 +42,7 @@ Contracts do not import the agent runtime or run-state implementations at execut
 
 Foundation, agent and gateway APIs accept an optional `total_timeout_ms`. A shared monotonic deadline covers awaited model calls, tools, retry backoff, fallback targets and streaming production. Nested calls inherit the remaining deadline and cannot extend it. Agent budgets include middleware, resumed approvals and realtime startup; the existing `RunLimits.max_wall_time_ms` also uses monotonic elapsed time. Wall-clock timestamps remain in persistent records for audit purposes.
 
-`timeout_ms` retains its per-call meaning. Adapters retain exponential retry backoff and gateway retains linear backoff by default. Both respect `Retry-After`; `retry_jitter` is an optional finite fraction from zero to one. Budget expiry cancels awaited work and raises `TimeoutError`. It does not roll back an external write. Streams remain explicitly owned and must be closed on disconnect.
+`timeout_ms` retains its per-call meaning. Adapters retain exponential retry backoff and gateway retains linear backoff by default. Both respect `Retry-After` up to 60 seconds and stop retrying when a provider asks for longer; `retry_jitter` is an optional finite fraction from zero to one. Budget expiry cancels awaited work and raises `TimeoutError`. It does not roll back an external write. Streams remain explicitly owned and must be closed on disconnect.
 
 ```python
 result = await run_agent(
