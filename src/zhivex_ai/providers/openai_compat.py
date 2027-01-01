@@ -706,8 +706,6 @@ def _map_tool_choice(
     if tool_choice is None:
         return None
     if isinstance(tool_choice, str):
-        if provider_name == "openrouter" and tool_choice == "required":
-            raise UnsupportedFeatureError('Provider "openrouter" does not support "tool_choice=\\"required\\"" in Responses API.')
         return tool_choice
     if provider_name == "qwen":
         return {
@@ -738,6 +736,8 @@ def _map_reasoning(input: ModelGenerateInput, provider_name: str) -> dict[str, A
     if input.reasoning is None:
         return None
     if input.reasoning.budget_tokens is not None:
+        if provider_name == "vllm":
+            return {"effort": input.reasoning.effort} if input.reasoning.effort is not None else None
         raise UnsupportedFeatureError(f'Provider "{provider_name}" does not support "reasoning.budgetTokens".')
     return {"effort": input.reasoning.effort}
 
@@ -884,17 +884,28 @@ def _responses_body(model_id: str, provider_name: str, input: ModelGenerateInput
         _validate_qwen_responses_tools(model_id, input, merged_tools)
     if provider_name == "qwen" and input.tool_choice == "required" and len(merged_tools) != 1:
         raise UnsupportedFeatureError('Provider "qwen" only supports `tool_choice="required"` when exactly one tool is available.')
+    tool_choice = _map_tool_choice(input.tool_choice, provider_name=provider_name)
+    parallel_tool_calls = None if provider_name == "qwen" else True if merged_tools else None
+    if provider_name == "ollama":
+        # Ollama ignores tool_choice and parallel_tool_calls.
+        parallel_tool_calls = None
+        if tool_choice == "none":
+            merged_tools = []
+        elif tool_choice not in (None, "auto"):
+            raise UnsupportedFeatureError('Provider "ollama" does not support required or named tool_choice.')
+        tool_choice = None
     body = {
         "model": model_id,
         "instructions": _system_instructions(input.messages),
         "input": _to_qwen_responses_input(input.messages, model_id) if provider_name == "qwen" else _to_responses_input(input.messages, provider_name, model_id),
         "tools": merged_tools or None,
-        "tool_choice": _map_tool_choice(input.tool_choice, provider_name=provider_name),
+        "tool_choice": tool_choice,
         "text": _map_structured_output(input),
         "temperature": input.temperature,
         "max_output_tokens": input.max_tokens,
         "reasoning": None if provider_name == "qwen" else _map_reasoning(input, provider_name),
-        "parallel_tool_calls": None if provider_name == "qwen" else True if merged_tools else None,
+        "parallel_tool_calls": parallel_tool_calls,
+        "thinking_token_budget": input.reasoning.budget_tokens if provider_name == "vllm" and input.reasoning else None,
         **provider_options,
         **(_qwen_reasoning_options(model_id, input) if provider_name == "qwen" else {}),
         "stream": True if stream else None,
@@ -2939,6 +2950,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     if payload.get("type") in {
                         "response.reasoning_summary_text.delta",
                         "response.reasoning_summary_text.done",
+                        "response.reasoning_text.delta",
+                        "response.reasoning_text.done",
                     }:
                         yield StreamProviderDataEvent(provider=self.provider, data=deepcopy(payload))
                         continue

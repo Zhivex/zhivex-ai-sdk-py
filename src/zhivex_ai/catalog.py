@@ -661,8 +661,6 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         capabilities = (
             replace(
                 _OPENAI_LANGUAGE,
-                structured_output=False,
-                json_mode=False,
                 parallel_tool_calls=False,
                 files=False,
                 web_search=True,
@@ -740,12 +738,12 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         context_window = None if deprecated else 1_048_576
         max_output = {
             "gemini-4-carbon": 1_048_576,
-            "gemini-4-hydrogen": 65_536,
+            "gemini-4-hydrogen": 1_048_576,
             "gemini-4-neon": 1_048_576,
         }.get(model_id)
         sources: tuple[str, ...] = (
             f"https://aistudio.google.com/docs/models/{model_id}"
-            if model_id in {"gemini-4-carbon", "gemini-4-neon"}
+            if model_id in {"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"}
             else "https://aistudio.google.com/docs/thinking",
         )
         if deprecated:
@@ -1299,7 +1297,7 @@ default_model_catalog = create_model_catalog(
             "deepseek", "deepseek-flash",
             recommended_for=("reasoning", "tools", "vision"),
             source_urls=("https://api-docs.deepseek.com/quick_start/pricing/", "https://api-docs.deepseek.com/guides/web_tools/"),
-            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, web_search=True, parallel_tool_calls=True),
+            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, files=True, web_search=True, parallel_tool_calls=True),
             verified_at="2026-12-16", support_evidence="offline-contract",
         ),
         _entry(

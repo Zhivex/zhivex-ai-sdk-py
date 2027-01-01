@@ -43,8 +43,21 @@ Exact profiles take precedence. An ID without a profile inherits the contract of
 | Kimi | `kimi-k3` and later | `reasoning_effort` with the K3.2 effort levels. |
 | Anthropic | Newer than 5.5, or newer than 5.2 for Fable and Mythos | The Claude 5.6 contract. Advisor choice, newer computer toolsets and Haiku forced tool choice are left to the provider. |
 | Gemini and Vertex | General `gemini-4` and later IDs and unversioned names. Media, live, embedding and other specialized variants are excluded. | `reasoning.effort` is sent as `thinkingLevel`. `none` is rejected. |
+| DeepSeek | V4.1 and later, and unversioned aliases such as `deepseek-pro` | The `deepseek-flash` contract with images, files and web tools. The provider validates `top_p` and `max_tokens`. |
+| Qwen | General `qwen4` and later IDs. Omni, media, embedding and other specialized variants are excluded. | The Qwen4 route. The provider validates upper output and budget limits. |
 
-Azure deployments and Qwen4 keep exact matching. IDs outside these families behave as before.
+Azure deployments keep exact matching. IDs outside these families behave as before.
+
+## Adapter corrections
+
+- **DeepSeek.** `tool_choice="auto"` and `"none"` keep thinking enabled. Required and named tool choice still disable thinking, or fail when thinking is requested explicitly. Every model uses the [current effort mapping](https://api-docs.deepseek.com/guides/thinking_mode): `minimal` and `low` become `low`, `medium`, `high` and `xhigh` become `high`, and `max` stays `max`. Known models reject `max_tokens` above 393,216.
+- **DeepSeek files.** [Documents](https://api-docs.deepseek.com/guides/document_parsing/) must be uploaded first with `provider.files().upload(data=..., filename=...)` and referenced with `FilePart(file_id=...)` in a user message to `deepseek-flash`. PDF, Word and PowerPoint uploads default to `purpose="text_recognition"`, which DeepSeek bills per page. Use `"rich_layout_recognition"` to keep figures. Other files default to `"user_data"`. Pass `metadata={"expires_after_seconds": 3600}` to expire a file. Uploaded files cannot be downloaded. Inline `FilePart.data` works for JPEG, PNG, GIF and WebP.
+- **Gemini 4 Hydrogen** follows [long-decode](https://aistudio.google.com/docs/long-decode) continuations on Gemini and Vertex.
+- **Qwen4** accepts [PDF input](https://docs.qwencloud.com/developer-guides/tool-calling/pdf-understanding). A URL works on both routes. Inline data selects Chat Completions, the only route that documents it. Qwen bills PDF parsing per page.
+- **Claude Haiku 5.5** maps `none` to `thinking: {"type": "disabled"}`, allowed at `high` effort or below.
+- **OpenRouter.** `openai/gpt-6.2-sol` supports native structured output. JSON requests set `provider.require_parameters=true` unless you set it yourself, because one upstream endpoint lacks structured outputs. Other models accept `tool_choice="required"`.
+- **Ollama.** `OLLAMA_API_KEY` is read only for `https://ollama.com`. Pass `api_key` for any other server. Ollama ignores `tool_choice`, so `"auto"` is omitted, `"none"` withholds tools, and forced choices are rejected.
+- **vLLM.** `reasoning.budget_tokens` is sent as `thinking_token_budget`, which Responses accepts from vLLM 0.34. Streamed `response.reasoning_text` events arrive as provider data. [Realtime](https://docs.vllm.ai/en/latest/serving/online_serving/speech_to_text/) transcribes mono 16 kHz PCM16 audio. The first frame starts an utterance and `is_final=True` ends it. Set `provider_options={"language": "es", "prompt": "..."}` on the session config.
 
 ## Retirement dates
 

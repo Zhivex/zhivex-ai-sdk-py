@@ -11,12 +11,12 @@ certification. Azure remains outside this refresh. Bedrock lists
 | --- | --- | --- | --- |
 | `claude-opus-5-5` | `low` through `max` | adaptive, always on | auto / none |
 | `claude-sonnet-5-5` | `low` through `max`; `none` maps to `between_tools` | adaptive / between_tools | auto / none |
-| `claude-haiku-5-5` | `low` through `max` (no `none`) | adaptive only | auto / none / forced |
+| `claude-haiku-5-5` | `low` through `max`; `none` maps to `disabled` | adaptive / disabled | auto / none / forced |
 
 Sonnet's `none` skips up-front reasoning; it still permits thinking between tool
-calls. Haiku 5.5 rejects `effort=none`, `thinking.disabled`, and `between_tools`;
-use a lower adaptive effort such as `low`. Native `disabled` and manual token
-budgets are rejected on Opus/Sonnet/Haiku 5.5. `between_tools` remains
+calls. Haiku 5.5 accepts `thinking.disabled` at effort `high` or below and
+rejects `between_tools`. Native `disabled` is rejected on Opus/Sonnet 5.5, and
+manual token budgets are rejected on Opus/Sonnet/Haiku 5.5. `between_tools` remains
 Sonnet-only and accepts effort at most `high`. Opus defaults to `medium`;
 Sonnet defaults to `high`; Haiku defaults to `medium`. Opus and Sonnet reject
 forced tool use; Haiku 5.5 allows it per the Claude API. Haiku 5.5 has no

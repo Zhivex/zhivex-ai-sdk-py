@@ -33,8 +33,8 @@ def _sol_capabilities() -> ModelCapabilities:
     return ModelCapabilities(
         streaming=True,
         tools=True,
-        structured_output=False,
-        json_mode=False,
+        structured_output=True,
+        json_mode=True,
         tool_choice=True,
         parallel_tool_calls=False,
         vision=True,
@@ -64,13 +64,23 @@ class _OpenRouterSol(ChatCompletionsResultMixin):
     def _body(self, input: ModelGenerateInput, stream: bool) -> dict[str, Any]:
         validate_message_parts(self, input.messages)
         body = deepcopy(input.provider_options or {})
+        structured = input.structured_output
+        if structured and structured.mode == "native":
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": structured.name or "response",
+                    "strict": True,
+                    "schema": create_schema_adapter(structured.schema).json_schema(),
+                },
+            }
         fmt = body.get("response_format")
-        if (input.structured_output and input.structured_output.mode == "native") or (
-            isinstance(fmt, dict) and fmt.get("type") in {"json_schema", "json_object"}
-        ):
-            raise UnsupportedFeatureError(
-                f"{_SOL_ROUTE} does not support native structured output or JSON mode."
-            )
+        if isinstance(fmt, dict) and fmt.get("type") in {"json_schema", "json_object"}:
+            # Not every upstream endpoint enforces JSON output for this model.
+            routing = body.get("provider") or {}
+            if not isinstance(routing, dict):
+                raise ValidationError("OpenRouter provider routing must be an object.")
+            body["provider"] = {"require_parameters": True, **routing}
         if body.get("parallel_tool_calls"):
             raise UnsupportedFeatureError(
                 f"{_SOL_ROUTE} does not support parallel_tool_calls."

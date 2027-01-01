@@ -15,7 +15,7 @@ from _bootstrap import load_dotenv_if_available
 
 load_dotenv_if_available()
 
-from zhivex_ai import ReasoningConfig, create_deepseek, generate_object, generate_text, hosted_tool  # noqa: E402
+from zhivex_ai import FilePart, ModelMessage, ReasoningConfig, TextPart, create_deepseek, generate_object, generate_text, hosted_tool  # noqa: E402
 
 
 class ProviderSummary(BaseModel):
@@ -45,6 +45,17 @@ async def main() -> None:
             prompt="Find the latest DeepSeek release notes and cite the sources.",
         )
         print(answer.text)
+
+    if document := os.getenv("DEEPSEEK_DOCUMENT"):
+        path = Path(document)
+        uploaded = await deepseek.files().upload(data=path.read_bytes(), filename=path.name)
+        try:
+            answer = await generate_text(model=model, messages=[ModelMessage(role="user", parts=[
+                FilePart(file_id=uploaded.id), TextPart(text="Summarize this document."),
+            ])])
+            print(answer.text)
+        finally:
+            await deepseek.files().delete(uploaded.id)
 
     structured = await generate_object(
         model=model,

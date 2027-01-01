@@ -25,6 +25,8 @@ Related documents:
 - Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
 
 - Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
+- Added the DeepSeek [Files API client](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections) at `provider.files()` and `FilePart(file_id=...)` input on `deepseek-flash`.
+- Qwen4 accepts PDF input. Claude Haiku 5.5 accepts `reasoning.effort="none"`. vLLM maps `reasoning.budget_tokens` to `thinking_token_budget`.
 
 ### Changed
 
@@ -35,12 +37,23 @@ Related documents:
 - Anthropic requests without `max_tokens` use [16000 tokens](docs/providers/tier-1.md#defaults-and-content-mapping) on Claude Opus 4.7 and later or when thinking is enabled. Set `max_tokens=1024` to restore the previous limit.
 - The `Tier-1 provider certification` workflow builds a wheel from the dispatched `main` commit and binds `docs/provider-certification-current-policy.json` to it. Vertex certification defaults to the `global` location. The canary policy now expects `gemini-3.8-flash`, Vertex `gemini-4-hydrogen` and `deepseek-flash`.
 - GPT-Live certification runs and verifies `gpt-live-1.1`.
+- DeepSeek applies one effort mapping to every model: `minimal` and `low` map to `low`, `medium` through `xhigh` to `high`. Previously `deepseek-v4-pro` sent `low` as `high` and `xhigh` as `max`. Known DeepSeek models reject `max_tokens` above 393216.
+- Unprofiled DeepSeek V4.1+ and Qwen4+ IDs inherit their [family contract](docs/MODEL_REFRESH_2027_01_01.md#family-based-fallback).
+- OpenRouter `openai/gpt-6.2-sol` uses native structured output by default and sets `provider.require_parameters` for JSON requests. Pass `mode="prompted"` to keep the previous behavior.
+- Ollama no longer sends `tool_choice` or `parallel_tool_calls`. `"none"` withholds tools, and required or named tool choice raises `UnsupportedFeatureError`.
+- vLLM realtime is transcription-only. It rejects text, tools, audio output, browser tokens and audio other than mono 16 kHz PCM16.
 
 ### Fixed
 
 - `deepseek-chat` now recommends `deepseek-flash` instead of the deprecated `deepseek-v4-flash`.
 - Gemini and Vertex send remote `ImagePart` URLs as `fileData`, strip data URL prefixes from `FilePart.data`, omit foreign `ProviderDataPart` history, and keep `thought` parts out of answers on every model.
 - Bedrock `tool_choice="none"` withholds tools. Earlier tool calls and results in the history are sent as text, because Converse rejects tool blocks without `toolConfig`.
+- DeepSeek keeps thinking enabled with `tool_choice="auto"` or `"none"`. Only required and named tool choice disable it.
+- `gemini-4-hydrogen` follows long-decode continuations on Gemini and Vertex, up to 1,048,576 output tokens.
+- vLLM realtime sends the `session.update` and commit sequence the server expects and completes a response on `transcription.done`.
+- `create_ollama(base_url="https://ollama.com/v1")` reads `OLLAMA_API_KEY`.
+- OpenRouter Responses forwards `tool_choice="required"`.
+- Responses streams emit `response.reasoning_text.delta` and `.done` as provider data events.
 
 ### Deprecated
 

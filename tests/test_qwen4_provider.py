@@ -230,7 +230,7 @@ async def test_qwen4_rejects_invalid_requests_before_dispatch(model_id, streamin
             "tool_choice": ToolChoiceName("weather"),
         },
         {"provider_options": {"audio": {}}},
-        {"messages": [ModelMessage(role="user", parts=[FilePart(data="AA", media_type="application/pdf")])]},
+        {"messages": [ModelMessage(role="user", parts=[FilePart(data="AA", media_type="application/zip")])]},
         {"messages": [ModelMessage(role="assistant", parts=[ImagePart(image="https://example.test/i")])]},
     ]
     if model_id.endswith("preview"):

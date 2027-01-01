@@ -136,7 +136,7 @@ _ANTHROPIC_MID_CONVERSATION_SYSTEM_PREFIXES = (
     "claude-haiku-5-5",
 )
 _ANTHROPIC_DISABLE_THINKING_PREFIXES = ("claude-opus-5", "claude-sonnet-5")
-_ANTHROPIC_DISABLED_THINKING_EFFORT_CAPPED_PREFIXES = ("claude-opus-5",)
+_ANTHROPIC_DISABLED_THINKING_EFFORT_CAPPED_PREFIXES = ("claude-opus-5", "claude-haiku-5-5")
 _ANTHROPIC_ASSISTANT_PREFILL_UNSUPPORTED_PREFIXES = ("claude-opus-5", "claude-sonnet-5", "claude-haiku-5")
 _ANTHROPIC_WEB_FETCH_UNSUPPORTED_PREFIXES = ("claude-opus-5",)
 _ANTHROPIC_EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
@@ -628,6 +628,8 @@ def _is_anthropic_adaptive_thinking_model(model_id: str) -> bool:
 
 def _supports_disabled_thinking(model_id: str) -> bool:
     normalized = model_id.strip().lower()
+    if normalized.startswith("claude-haiku-5-5"):
+        return True
     return (not _uses_current_claude_contract(normalized)
             and any(normalized.startswith(prefix) for prefix in _ANTHROPIC_DISABLE_THINKING_PREFIXES))
 

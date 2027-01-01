@@ -42,7 +42,7 @@ class Anthropic55Tests(IsolatedAsyncioTestCase):
                 self.assertEqual(self.requests[-1]["thinking"], {"type": expected})
 
     async def test_opus_always_on_rejects_none_and_both_models_reject_manual_budget(self) -> None:
-        for model_id, reasoning in [("claude-opus-5-5", ReasoningConfig(effort="none")), ("claude-opus-5-5", ReasoningConfig(budget_tokens=1024)), ("claude-sonnet-5-5", ReasoningConfig(budget_tokens=1024)), ("claude-haiku-5-5", ReasoningConfig(effort="none")), ("claude-haiku-5-5", ReasoningConfig(budget_tokens=1024))]:
+        for model_id, reasoning in [("claude-opus-5-5", ReasoningConfig(effort="none")), ("claude-opus-5-5", ReasoningConfig(budget_tokens=1024)), ("claude-sonnet-5-5", ReasoningConfig(budget_tokens=1024)), ("claude-haiku-5-5", ReasoningConfig(budget_tokens=1024))]:
             with self.subTest(model_id=model_id, reasoning=reasoning), self.assertRaises(UnsupportedFeatureError):
                 await self.provider.native.language_model(model_id).generate(ModelGenerateInput(messages=self.messages, reasoning=reasoning))
         self.assertEqual(self.requests, [])

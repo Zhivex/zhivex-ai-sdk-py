@@ -15,7 +15,7 @@ NEON = "gemini-4-neon"
 HELIUM = "gemini-helium"
 # Helium shares Neon's continuation protocol and serving defaults.
 NEON_FAMILY = (NEON, HELIUM)
-LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon")
+LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon", "gemini-4-hydrogen")
 LIVE = "gemini-4-live"
 LIVE_TRANSLATE = "gemini-4-live-translate"
 TRANSCRIBE = "gemini-transcribe-1"

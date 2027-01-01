@@ -333,7 +333,7 @@ portable providers remain `contract-supported`. Certification does not change po
 | anthropic | Yes | Yes | Yes | Yes | No | Yes | No | No | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | Yes | No | Yes | No | No | No | No |
 | azure-openai | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | Yes | No | No | No | No | No | No | No | No | No | Yes | Yes | Yes | No | No | No | No | No | No | No | No |
 | bedrock | Yes | Yes | No | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | No |
-| deepseek | Yes | Yes | Yes | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
+| deepseek | Yes | Yes | Yes | Yes | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
 | gemini | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | No | Yes | Yes | Yes | Yes | No | No | Yes | No | No | Yes | Yes | No | No | No | No | Yes | No |
 | kimi | Yes | Yes | Yes | Yes | No | No | No | No | Yes | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | Yes | Yes | No | No | No | No | No |
 | meta | Yes | Yes | Yes | Yes | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No |
@@ -394,7 +394,7 @@ Tool support now follows the same rule everywhere:
 - Kimi native support includes K3.1 Pro, Highspeed and K3 (`kimi-k3`) with always-on reasoning, `reasoning_effort` values `low`/`high`/`max`, native vision, callable tools and strict structured output. K2.6/K2.5 retain their separate `thinking` contract. Moonshot Files, Batch, token estimation and the beta `provider.formulas()` client remain available; embeddings, speech, and transcription are not claimed.
 - DeepSeek uses its official Chat Completions API for portable text generation, streaming, JSON structured output, callable tools, and V4 thinking. `create_deepseek()` reads `DEEPSEEK_API_KEY`, optionally `DEEPSEEK_BASE_URL`, and otherwise targets `https://api.deepseek.com`.
 - The current DeepSeek catalog entries are `deepseek-flash` and `deepseek-v4-pro`. The adapter rejects retired `deepseek-chat` / `deepseek-reasoner` IDs, preserves `reasoning_content` across tool loops, maps portable reasoning effort, and fails fast on combinations that DeepSeek thinking does not accept. Flash accepts images. Its Beta native web search and URL reading tools preserve server calls and citations.
-- Ollama defaults to `base_url="http://localhost:11434/v1"` and `api_key="ollama"` for local compatibility setups. Use `provider.native.*` for Ollama examples and override `OLLAMA_API_KEY` only when you front it with a proxy or remote gateway that requires auth.
+- Ollama defaults to `base_url="http://localhost:11434/v1"` and `api_key="ollama"` for local compatibility setups. Use `provider.native.*` for Ollama examples and set `OLLAMA_API_KEY` for direct cloud access at `https://ollama.com/v1`. Pass `api_key` for any other gateway that requires auth.
 
 ## Installation
 
@@ -1483,7 +1483,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`create_vllm()` reads `VLLM_API_KEY` and `VLLM_BASE_URL`; local development can omit the API key and use the default compatibility token `vllm`. The tier-1 guarantee covers the SDK primitives vLLM exposes through OpenAI-compatible routes: text generation, streaming, structured output/tools, embeddings, transcription, and realtime ASR. Model-specific tasks still matter: embeddings require an embedding model, transcription/realtime require ASR-capable vLLM setup, and vLLM custom endpoints such as tokenize, rerank, classify, and score are intentionally outside the SDK surface for now. A Qwen2.5 server that should execute automatic tool calls must enable vLLM's parser explicitly with `--enable-auto-tool-choice --tool-call-parser hermes`; the SDK agent smoke fails closed when the server only returns unparsed tool-call text.
+`create_vllm()` reads `VLLM_API_KEY` and `VLLM_BASE_URL`; local development can omit the API key and use the default compatibility token `vllm`. The tier-1 guarantee covers the SDK primitives vLLM exposes through OpenAI-compatible routes: text generation, streaming, structured output/tools, embeddings, transcription, and realtime ASR. Realtime ASR takes mono 16 kHz PCM16 audio; see the [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections). Model-specific tasks still matter: embeddings require an embedding model, transcription/realtime require ASR-capable vLLM setup, and vLLM custom endpoints such as tokenize, rerank, classify, and score are intentionally outside the SDK surface for now. A Qwen2.5 server that should execute automatic tool calls must enable vLLM's parser explicitly with `--enable-auto-tool-choice --tool-call-parser hermes`; the SDK agent smoke fails closed when the server only returns unparsed tool-call text.
 
 Kimi/Moonshot native usage:
 
@@ -1558,7 +1558,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-DeepSeek thinking is enabled by default. The current `deepseek-flash` route and the provider-redirected legacy Flash IDs accept user images. V4.1 maps minimal/low to low, medium/high/xhigh to high, and max/ultra to max. Native `top_p` in [0.95, 1] works with thinking; custom values with thinking disabled are rejected. Temperature and forced tool choice retain the existing non-thinking selection. V4 Pro keeps its separate text contract. See `examples/text/deepseek_native.py` and [the September 16 refresh](docs/MODEL_REFRESH_2026_09_16.md).
+DeepSeek thinking is enabled by default. The current `deepseek-flash` route and the provider-redirected legacy Flash IDs accept user images. Every model maps minimal/low to low, medium/high/xhigh to high, and max/ultra to max. Native `top_p` in [0.95, 1] works with thinking; custom values with thinking disabled are rejected. Temperature and forced tool choice retain the existing non-thinking selection. `tool_choice="auto"` and `"none"` keep thinking on. `deepseek-flash` accepts documents uploaded with `provider.files()` as `FilePart(file_id=...)`. V4 Pro keeps its separate text contract. See `examples/text/deepseek_native.py` and [the September 16 refresh](docs/MODEL_REFRESH_2026_09_16.md).
 
 Local Ollama usage follows the same native escape hatch:
 
@@ -1581,7 +1581,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-For local Ollama installs, `api_key="ollama"` is the default compatibility token and is usually sufficient. Set `OLLAMA_API_KEY` only when your Ollama endpoint is behind a proxy or hosted gateway that expects authentication.
+For local Ollama installs, `api_key="ollama"` is the default compatibility token and is usually sufficient. `OLLAMA_API_KEY` is read only when `base_url` is `https://ollama.com/v1`. For a proxy or another hosted gateway, pass `api_key` explicitly.
 
 Adapters may also expose optional factories such as:
 
