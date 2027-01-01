@@ -67,6 +67,7 @@ Related documents:
 
 ### Fixed
 
+- Middleware now treats a stream that ends without a finish event as a `ParseError` failure, so telemetry reports `generate-error` and the circuit breaker counts it. The cache middleware also skips results with `finish_reason="error"`.
 - Gateway stream timeouts count Claude 5.6 output that the adapter holds until the stop reason is known.
 - Claude 5.6 streams keep hidden structured-output text blocks in the same form as `generate(...)`, so redaction policies cover them.
 - `to_sse_stream(...)` reports `retryable` for `ProviderConnectionError` and `ProviderResponseError` and names the public class of private error subclasses.

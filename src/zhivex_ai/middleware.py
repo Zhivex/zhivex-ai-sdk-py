@@ -15,7 +15,8 @@ from dataclasses import asdict, dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .errors import ValidationError, ZhivexAIError
+from ._sse import mark_truncated
+from .errors import ParseError, ValidationError, ZhivexAIError
 from .messages import get_text_from_parts, result_messages
 from .types import (
     CodeExecutionResultPart,
@@ -110,8 +111,6 @@ class _MiddlewareStream:
         self.held: list[StreamEvent] = []
         self.called = False
         self.emitted = False
-        self.completed = False
-        self.finished = False
 
     async def consume(self) -> GenerateResult:
         self.called = True
@@ -145,14 +144,17 @@ class _MiddlewareStream:
             close = getattr(iterator, "aclose", None)
             if close is not None:
                 await close()
-        self.completed = True
-        self.finished = finish is not None
+        if finish is None:
+            # stream_text() rejects this stream, so middleware must see a failure.
+            raise mark_truncated(ParseError(
+                f'Stream from "{self.model.provider}/{self.model.model_id}" ended without a finish event.'
+            ))
         return GenerateResult(
             messages=[ModelMessage(role="assistant", parts=parts)] if parts else [],
             text=get_text_from_parts(parts),
-            finish_reason=finish.finish_reason if finish else None,
-            provider_finish_reason=finish.provider_finish_reason if finish else None,
-            usage=finish.usage if finish else None,
+            finish_reason=finish.finish_reason,
+            provider_finish_reason=finish.provider_finish_reason,
+            usage=finish.usage,
         )
 
 
@@ -201,7 +203,7 @@ class _MiddlewareEventStream:
             state = self._state
             # Replay results produced without consuming a provider stream,
             # such as cache hits or fallbacks before the first event.
-            replay = not state.called or not (state.completed or state.emitted)
+            replay = not state.called or not (state.held or state.emitted)
             for event in _result_events(result) if replay else state.held:
                 yield event
         finally:
@@ -308,6 +310,11 @@ def create_telemetry_middleware(*, on_event: Callable[[dict[str, Any]], Awaitabl
     return middleware
 
 
+def _is_cacheable(result: GenerateResult) -> bool:
+    # A failed generation is not a reusable completion.
+    return getattr(result, "finish_reason", None) != "error"
+
+
 def create_cached_generate_middleware(
     *,
     cache: GenerateCache,
@@ -326,7 +333,8 @@ def create_cached_generate_middleware(
             if cached is not None:
                 return cached
             output = await next()
-            await cache.set(key, output)
+            if _is_cacheable(output):
+                await cache.set(key, output)
             return output
         finally:
             task = asyncio.current_task()
@@ -345,7 +353,7 @@ def create_cached_generate_middleware(
             if cached is not None:
                 return cached
             output = await next()
-            if active.finished or not active.called:
+            if _is_cacheable(output):
                 await cache.set(key, output)
             return output
         async with in_flight_lock:
