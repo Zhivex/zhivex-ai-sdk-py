@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterable
 from dataclasses import dataclass
 
+from .errors import ParseError
+
 
 @dataclass(slots=True)
 class SSEEvent:
@@ -43,3 +45,8 @@ async def parse_sse(lines: AsyncIterable[str], *, max_event_bytes: int = DEFAULT
 
     if data_lines:
         yield SSEEvent(event=event_name, data="\n".join(data_lines))
+
+
+def truncated_stream_error(provider: str) -> ParseError:
+    """Build the error for a provider stream that closed before completing."""
+    return ParseError(f"{provider} stream ended without a terminal event.")

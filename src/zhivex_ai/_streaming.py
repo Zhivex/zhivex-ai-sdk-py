@@ -82,6 +82,14 @@ class OwnedStream(Generic[ResultT]):
         await asyncio.gather(self._runner, return_exceptions=True)
         await self._broadcast.close()
 
+    async def _raise_for_failure(self) -> None:
+        """Raise the producer's failure without transferring cancellation to it."""
+        await asyncio.wait({self._runner})
+        if not self._runner.cancelled():
+            error = self._runner.exception()
+            if error is not None:
+                raise error
+
     async def __aenter__(self) -> Self:
         return self
 

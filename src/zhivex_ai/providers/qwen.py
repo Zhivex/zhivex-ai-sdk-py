@@ -11,7 +11,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
+from .._sse import parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import (
     hosted_tool,
@@ -640,6 +640,10 @@ class QwenChatLanguageModel(LanguageModel):
                     if not finish_reason or finish_reason == "null":
                         raise ValidationError("Qwen4 Chat stream ended without a terminal finish reason.")
                     check_qwen4_chat_calls(calls, finish_reason)
+                elif finish_reason in (None, "null"):
+                    if is_qwen_omni(self.model_id) and body.get("enable_search") and body.get("thinking_budget"):
+                        raise ValidationError("Qwen Omni search stream ended without a terminal finish reason.")
+                    raise truncated_stream_error(self.provider)
                 for call in calls:
                     yield StreamToolCallEvent(tool_call=call)
                 if finish_reason is not None or usage is not None:

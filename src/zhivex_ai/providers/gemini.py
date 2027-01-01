@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
+from .._sse import truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import hosted_tool, is_callable_tool_definition
 from ..messages import normalize_finish_reason, validate_file_part, validate_message_parts
@@ -2170,6 +2171,7 @@ class GeminiLanguageModel(LanguageModel):
         async def generator() -> AsyncIterable[StreamEvent]:
             chunks = g4.stream_content(response, send) if self.model_id in g4.LONG_DECODE else json_chunks()
             part_offset = 0
+            finished = blocked = False
             async with aclosing(chunks) as source:
                 async for payload in source:
                     if "segmentContinuationToken" in payload:
@@ -2200,12 +2202,19 @@ class GeminiLanguageModel(LanguageModel):
                                 )
                             )
                     part_offset += len(parts)
+                    blocked = blocked or bool((payload.get("promptFeedback") or {}).get("blockReason"))
                     if candidate and candidate.get("finishReason"):
+                        finished = True
                         yield StreamFinishEvent(
                             finish_reason=normalize_finish_reason(candidate["finishReason"]),
                             provider_finish_reason=candidate["finishReason"],
                             usage=_content_usage(payload.get("usageMetadata")),
                         )
+            if not finished:
+                if not blocked:
+                    raise truncated_stream_error(self.provider)
+                # A blocked prompt ends without candidates. Keep the earlier outcome.
+                yield StreamFinishEvent(finish_reason="stop")
 
         return generator()
 

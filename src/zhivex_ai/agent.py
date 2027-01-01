@@ -218,7 +218,7 @@ from .agent_state import (
     agent_child_run_from_state,
     fail_agent_run_resume_claim,
 )
-from .generate_text import generate_text, stream_text
+from .generate_text import _follow_up_tool_choice, generate_text, stream_text
 from .messages import is_callable_tool_definition, provider_data_part, tool_result_part
 from .schema import create_schema_adapter
 from .skills import SkillArtifact, SkillRegistry, SkillSet
@@ -1048,6 +1048,7 @@ class AgentRuntime:
                 current_prompt = handoff.input or f"Continue the delegated task from {trace.orchestration_path[-2]}."
                 current_messages = None
                 handoff_depth += 1
+                tool_choice = _follow_up_tool_choice(cast(Any, tool_choice))
         except ToolExecutionSuspended as suspended:
             suspended_at_ms = _now_ms()
             trace.finished_at_ms = suspended_at_ms
@@ -1643,6 +1644,7 @@ class AgentRuntime:
                 if pending_provider_responses:
                     conversation_messages.extend(pending_provider_responses)
                     persisted_run_messages.extend(pending_provider_responses)
+                    tool_choice = _follow_up_tool_choice(cast(Any, tool_choice))
                     continue
                 break
         except Exception as error:

@@ -19,6 +19,19 @@ Related documents:
 
 ## Unreleased
 
+### Changed
+
+- `tool_choice="required"` and `ToolChoiceName(...)` now apply only to the first step of a multi-step `generate_text`, `stream_text` or agent run. Later steps, including agent handoffs, use the provider default so the model can finish with text.
+- `ToolExecutionOptions(stop_on_error=True)` now stops parallel tool batches at the first failure. Queued tools do not start and running siblings are cancelled.
+- `stream_text(...).text_stream()`, `to_text_stream(...)` and `to_text_stream_response(...)` now raise the error that ended a failed stream. Previously they ended silently.
+- A stream that ends without its terminal event now fails with `ParseError` instead of reporting `finish_reason="stop"`. Custom `LanguageModel.stream` implementations must emit `StreamFinishEvent`.
+
+### Fixed
+
+- `to_sse_stream(...)` and `to_sse_response(...)` serialize stream and agent error events with the error type and a generic message.
+- The FastAPI streaming example maps provider failures before the first chunk to an HTTP error status.
+- Gemini runs registered user tools named `search`, `google_search` or `googleSearch`.
+
 ## 0.32.0 — 2026-12-16
 
 ### Changed

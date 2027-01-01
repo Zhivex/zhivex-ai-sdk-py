@@ -165,3 +165,12 @@ remain Beta and do not promote partner models to the Stable Google contract.
 ## September 2026 model compatibility
 
 The latest-model refresh adds catalog entries, optional native support flags, optional stream metadata and long-context pricing fields without renaming root exports. Provider requests remain subject to each model's upstream contract. GPT-6 Sol/Luna reject `minimal` effort; Astra/GPT-6.1 Sol reject `none` and `minimal`. Sampling requires a model supporting effort `none`. Replace GPT-6 `prompt_cache_retention` with native `prompt_cache_options.ttl`. Claude 5.5 rejects manual thinking budgets and forced tool selection; Sonnet 5.5 maps normalized effort `none` to upstream `between_tools`. Invalid combinations now fail before HTTP dispatch. These checks do not change Azure or Bedrock adapter contracts.
+
+## Generation and streaming reliability
+
+These fixes keep every Stable signature and export. They correct failure handling and multi-step behavior:
+
+- `stream_text(...).text_stream()` and `to_text_stream(...)` raise the error that ended the stream. Catch it around the loop, or read `event_stream()` to keep receiving failures as events.
+- Streams without a terminal event fail with `ParseError` instead of `finish_reason="stop"`. Custom `LanguageModel.stream` implementations and scripted mock events must end with `StreamFinishEvent`.
+- Forced `tool_choice` applies only to the first step. To force a tool on every step, call `generate_text` once per step with `max_steps=1` and pass the returned messages forward.
+- Parallel `stop_on_error=True` cancels running sibling tools. Set `parallel=False` when no started tool may be interrupted.

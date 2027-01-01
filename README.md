@@ -367,6 +367,8 @@ Tool support now follows the same rule everywhere:
 - `N/A` in the portable table means model construction through `provider(...)` is disabled for that provider; native capability values belong to the separate `Native Extras` table.
 - Provider-specific hosted tools, raw Responses settings, Gemini built-in tools, and similar knobs must go through `provider.native.*`.
 - First-class hosted tool definitions are the preferred native path for OpenAI, Azure OpenAI, Gemini, Vertex, and Anthropic. Legacy raw `provider_options` payloads remain accepted where already supported for backward compatibility.
+- A forced `tool_choice` (`"required"` or `ToolChoiceName(...)`) applies only to the first step of a multi-step run. Later steps and agent handoffs use the provider default. `"auto"` and `"none"` apply to every step.
+- With `ToolExecutionOptions(parallel=True, stop_on_error=True)`, the first tool failure stops queued tools and cancels running siblings.
 - Hosted tools now fail fast in the shared foundation layer when they target the wrong provider, request an unsupported hosted-tool class, or use hosted-only combinations such as unsupported `tool_choice="none"` / `ToolChoiceName(...)`.
 - The `Agent Capabilities` table above is beta metadata. It documents the current hosted-tool and provider-managed approval story, but it is not a stable promise that every provider will keep identical semantics release to release.
 - Tier-1 support means the provider participates in the stable surface story, production API examples, and contract-level support assertions in this repository.
@@ -511,6 +513,8 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+`text_stream()` raises the same error as `collect()` when generation fails. A provider stream that closes before its terminal event fails with `ParseError`, and tools requested in that step do not run. `event_stream()` still delivers failures as a `StreamErrorEvent`.
 
 ### Structured output streaming
 
@@ -1707,7 +1711,7 @@ The Python SDK now includes helpers for UI and transport-oriented flows:
 - `to_text_stream_response(...)`
 - `to_ui_message_stream_response(...)`
 
-These are useful when wiring the SDK into web servers, SSE endpoints, or custom chat frontends.
+These are useful when wiring the SDK into web servers, SSE endpoints, or custom chat frontends. `to_text_stream_response(...)` raises stream failures while its body is consumed. `to_sse_stream(...)` encodes error events as `{"type": ..., "message": "Stream failed."}`, plus `status` and `retryable` for provider HTTP errors.
 
 For production-style FastAPI integration patterns, see [PRODUCTION_APIS.md](./PRODUCTION_APIS.md) and the reference apps in [`examples/integrations/`](./examples/integrations/).
 

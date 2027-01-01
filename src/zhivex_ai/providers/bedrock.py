@@ -7,6 +7,7 @@ from collections.abc import AsyncIterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .._sse import truncated_stream_error
 from ..errors import ConfigurationError, UnsupportedFeatureError, ValidationError
 from ..messages import normalize_finish_reason
 from ..realtime import CallbackRealtimeSession, RealtimeConnectionFactory, RealtimeSessionCallbacks, encode_audio_frame, tool_result_payload, unsupported_browser_token
@@ -335,6 +336,7 @@ class BedrockLanguageModel(LanguageModel):
             tool_buffers: dict[int, dict[str, Any]] = {}
             finish_reason: str | None = None
             usage: TokenUsage | None = None
+            stopped = False
             async for event in stream:
                 if "contentBlockStart" in event:
                     start = event["contentBlockStart"]
@@ -379,9 +381,12 @@ class BedrockLanguageModel(LanguageModel):
                             )
                         )
                 if "messageStop" in event:
+                    stopped = True
                     finish_reason = event["messageStop"].get("stopReason") or finish_reason
                 if "metadata" in event:
                     usage = _parse_stream_usage(event)
+            if not stopped:
+                raise truncated_stream_error("bedrock")
             yield StreamFinishEvent(
                 finish_reason=normalize_finish_reason(finish_reason),
                 provider_finish_reason=finish_reason,
