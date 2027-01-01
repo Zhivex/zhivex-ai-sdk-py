@@ -627,7 +627,7 @@ def stream_live_agent_impl(
                             resume_messages = _strip_runtime_system_messages(
                                 input_messages, resolved_instructions
                             )
-                            setattr(suspended, "_context_message_count", len(resume_messages))
+                            setattr(suspended, "_context_indexes", list(range(len(resume_messages))))
                             transcript_offset = len(resolved_session.messages)
                             resume_messages.extend(transcript[transcript_offset:])
                             resume_messages.append(
@@ -809,7 +809,7 @@ def stream_live_agent_impl(
                 suspended=suspended,
                 orchestration_path=list(trace.orchestration_path),
                 session=resolved_session,
-                context_message_count=getattr(suspended, "_context_message_count", None),
+                context_indexes=getattr(suspended, "_context_indexes", None),
             )
             suspended_result: AgentRunResult[AgentOutputT] = AgentRunResult(
                 run_id=run_id,

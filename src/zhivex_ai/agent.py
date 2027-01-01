@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, cast
 from uuid import uuid4
 
 from ._agent_budget import enter_budget_scope, exit_budget_scope
-from ._agent_guardrail_messages import _GuardrailMessages
+from ._agent_guardrail_messages import _CallerMessages, _GuardrailMessages
 from ._agent_memory import InMemoryAgentMemory as InMemoryAgentMemory, InMemoryAgentCheckpointStore as InMemoryAgentCheckpointStore
 from ._agent_memory import _restore_session_memory
 from ._agent_execution import _interleave_tool_results, _repair_tool_result_order
@@ -1070,7 +1070,7 @@ class AgentRuntime:
                 suspended=suspended,
                 orchestration_path=list(trace.orchestration_path),
                 session=resolved_session,
-                context_message_count=getattr(suspended, "_context_message_count", None),
+                context_indexes=getattr(suspended, "_context_indexes", None),
             )
             suspended_result: AgentRunResult[Any] = AgentRunResult(
                 run_id=run_id,
@@ -1283,6 +1283,8 @@ class AgentRuntime:
                 )
         if tracked is not None and caller_messages is not None:
             caller_messages[:] = tracked.caller_messages()
+            if isinstance(caller_messages, _CallerMessages):
+                caller_messages.context_indexes = tracked.context_indexes()
             request.messages = list(tracked)
         return request
 
@@ -1416,7 +1418,7 @@ class AgentRuntime:
             structured_output_instructions=structured_output_instructions,
         )
         input_count = len(messages) if messages is not None else int(prompt is not None)
-        transcript_input: list[ModelMessage] = []
+        transcript_input = _CallerMessages()
         _persist_active_skills(session, active_skill_activations)
         guarded_input = await self._run_input_guardrails(
             agent=agent,
@@ -1482,7 +1484,6 @@ class AgentRuntime:
         accumulated_steps: list[GenerateTextStep] = []
         accumulated_tool_results: list[ToolExecutionResult] = []
         conversation_messages = list(built_messages)
-        context_message_count = len(built_messages) - len(transcript_input)
         persisted_run_messages: list[ModelMessage] = []
         remaining_steps = _effective_max_steps(agent.run_limits, max_steps)
         resolved_tool_execution = tool_execution if tool_execution is not None else agent.tool_execution
@@ -1646,7 +1647,8 @@ class AgentRuntime:
                     continue
                 break
         except ToolExecutionSuspended as suspended:
-            setattr(suspended, "_context_message_count", context_message_count)
+            setattr(suspended, "_context_indexes", transcript_input.context_indexes)
+            self._finish_span(span, error=suspended)
             raise
         except Exception as error:
             self._finish_span(span, error=error)

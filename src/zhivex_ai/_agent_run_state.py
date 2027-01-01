@@ -292,7 +292,7 @@ def _agent_run_state_from_suspension(
     suspended: ToolExecutionSuspended,
     orchestration_path: list[str],
     session: AgentSession | None = None,
-    context_message_count: int | None = None,
+    context_indexes: list[int] | None = None,
 ) -> AgentRunState:
     steps = [
         AgentRunStep(
@@ -333,8 +333,8 @@ def _agent_run_state_from_suspension(
                 serialize_messages(cast(list[ModelMessage], suspended.messages)),
             ),
             **(
-                {"resume_session": _resume_session_snapshot(session, context_message_count)}
-                if session is not None and context_message_count is not None
+                {"resume_session": _resume_session_snapshot(session, context_indexes)}
+                if session is not None and context_indexes is not None
                 else {}
             ),
         },
@@ -447,9 +447,9 @@ def _json_safe_mapping(values: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
-def _resume_session_snapshot(session: AgentSession, context_message_count: int) -> JsonValue:
+def _resume_session_snapshot(session: AgentSession, context_indexes: list[int]) -> JsonValue:
     return cast(JsonValue, {
-        "context_message_count": context_message_count,
+        "context_indexes": list(context_indexes),
         "messages": serialize_messages(session.messages),
         "summary": session.summary,
         "state": _json_safe_mapping(session.state),
@@ -484,7 +484,7 @@ async def _restore_resume_session(
         await _restore_session_memory(session, memory)
     stored = _repair_tool_result_order(list(session.messages))
     snapshot = state.metadata.get("resume_session")
-    if isinstance(snapshot, dict) and isinstance(snapshot.get("context_message_count"), int):
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("context_indexes"), list):
         raw = cast(dict[str, Any], snapshot)
         history = deserialize_messages(raw.get("messages") or [])
         advanced = len(stored) > len(history) and stored[: len(history)] == history
@@ -497,7 +497,8 @@ async def _restore_resume_session(
             session.state = dict(raw.get("state") or {})
             session.metadata = {**session.metadata, **dict(raw.get("metadata") or {}), **metadata}
         session.messages = _repair_tool_result_order(session.messages)
-        return session, list(resume_messages[raw["context_message_count"]:])
+        context = set(raw["context_indexes"])
+        return session, [message for index, message in enumerate(resume_messages) if index not in context]
 
     # Suspensions recorded before the snapshot existed carry no boundary.
     start = 0

@@ -291,3 +291,31 @@ async def test_resume_of_suspension_without_snapshot():
     assert texts(resumed.session.messages) == [*texts(prior_history()), "go", "end"]
     assert resumed.session.state == {"k": 1}
     assert texts(model.inputs[-1].messages).count("Be careful.") == 1
+
+
+async def test_resume_keeps_caller_input_reordered_by_guardrail():
+    def reverse(request):
+        request.messages.reverse()
+
+    agent = approval_agent(ScriptedModel([calls("deploy"), answer("end")]), input_guardrails=[reverse])
+    session = create_agent_session(messages=prior_history(2))
+    result = await run_agent(agent=agent, prompt="go", session=session)
+    agent.input_guardrails = []
+    resumed = await resume_agent_run(agent=agent, run_id=result.run_id)
+    assert texts(resumed.session.messages) == [*texts(prior_history(2)), "go", "end"]
+
+
+async def test_suspension_finishes_model_span(monkeypatch):
+    from zhivex_ai import AgentRuntime
+
+    finished = []
+    original = AgentRuntime._finish_span
+
+    def record(self, span, **kwargs):
+        finished.append(kwargs.get("error"))
+        return original(self, span, **kwargs)
+
+    monkeypatch.setattr(AgentRuntime, "_finish_span", record)
+    agent = approval_agent(ScriptedModel([calls("deploy"), answer("end")]))
+    await run_agent(agent=agent, prompt="go")
+    assert [type(error).__name__ for error in finished if error is not None] == ["ToolExecutionSuspended"]
