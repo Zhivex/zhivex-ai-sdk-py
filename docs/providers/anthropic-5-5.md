@@ -1,5 +1,7 @@
 # Claude 5.5 on the direct Anthropic API
 
+For Claude Opus and Sonnet 5.6, see the [January 1 refresh](../MODEL_REFRESH_2027_01_01.md#claude-56).
+
 The SDK validates the September–October 2026 Claude API contracts offline. The
 package remains Beta; these tests do not establish live access or release
 certification. Azure remains outside this refresh. Bedrock lists

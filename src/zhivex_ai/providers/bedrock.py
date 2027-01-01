@@ -7,11 +7,13 @@ from collections.abc import AsyncIterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .._sse import truncated_stream_error
 from ..errors import ConfigurationError, UnsupportedFeatureError, ValidationError
 from ..messages import normalize_finish_reason
 from ..realtime import CallbackRealtimeSession, RealtimeConnectionFactory, RealtimeSessionCallbacks, encode_audio_frame, tool_result_payload, unsupported_browser_token
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
+from .._usage import add_tokens, token_count
 from ..types import (
     AgentCapabilities,
     AudioFrame,
@@ -193,8 +195,22 @@ def _system_blocks(messages: list[ModelMessage]) -> list[dict[str, Any]] | None:
     return [{"text": text}] if text else None
 
 
-def _map_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
-    return [
+def _tool_block_as_text(block: dict[str, Any]) -> dict[str, Any]:
+    if "toolUse" in block:
+        call = block["toolUse"]
+        arguments = json.dumps(call["input"], ensure_ascii=False, default=str)
+        return {"text": f"[Tool call {call['name']} ({call['toolUseId']}): {arguments}]"}
+    if "toolResult" in block:
+        result = block["toolResult"]
+        content = result["content"][0]
+        output = content["text"] if "text" in content else json.dumps(content["json"], ensure_ascii=False, default=str)
+        label = "Tool error" if result.get("status") == "error" else "Tool result"
+        return {"text": f"[{label} ({result['toolUseId']}): {output}]"}
+    return block
+
+
+def _map_messages(messages: list[ModelMessage], *, tools_as_text: bool = False) -> list[dict[str, Any]]:
+    mapped: list[dict[str, Any]] = [
         {
             "role": "assistant" if message.role == "assistant" else "user",
             "content": [block for part in message.parts for block in _map_message_part(part)],
@@ -202,6 +218,10 @@ def _map_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
         for message in messages
         if message.role != "system"
     ]
+    if tools_as_text:
+        for message in mapped:
+            message["content"] = [_tool_block_as_text(block) for block in message["content"]]
+    return mapped
 
 
 def _map_tools(tools: dict[str, Any] | None) -> list[dict[str, Any]] | None:
@@ -224,10 +244,8 @@ def _map_tools(tools: dict[str, Any] | None) -> list[dict[str, Any]] | None:
 
 
 def _map_tool_choice(tool_choice: str | ToolChoiceName | None) -> dict[str, Any] | None:
-    if tool_choice is None or tool_choice == "auto":
+    if tool_choice is None or tool_choice in ("auto", "none"):
         return None
-    if tool_choice == "none":
-        return {}
     if tool_choice == "required":
         return {"any": {}}
     if isinstance(tool_choice, ToolChoiceName):
@@ -238,9 +256,9 @@ def _map_tool_choice(tool_choice: str | ToolChoiceName | None) -> dict[str, Any]
 def _map_tool_config(input: ModelGenerateInput) -> dict[str, Any] | None:
     tools = _map_tools(input.tools)
     tool_choice = _map_tool_choice(input.tool_choice)
-    if not tools:
+    if not tools or input.tool_choice == "none":
         return None
-    return drop_none({"tools": tools, "toolChoice": tool_choice or None})
+    return drop_none({"tools": tools, "toolChoice": tool_choice})
 
 
 def _parse_tool_use(block: dict[str, Any]) -> ToolCallPart | None:
@@ -261,7 +279,11 @@ def _request_payload(model_id: str, input: ModelGenerateInput) -> dict[str, Any]
     inference_config = drop_none({"temperature": input.temperature, "maxTokens": input.max_tokens}) or None
     return drop_none({
         "modelId": model_id,
-        "messages": _map_messages(input.messages),
+        # Converse has no "none" tool choice and rejects tool blocks without toolConfig.
+        "messages": _map_messages(
+            input.messages,
+            tools_as_text=input.tool_choice == "none" and not (input.provider_options or {}).get("toolConfig"),
+        ),
         "system": _system_blocks(input.messages),
         "inferenceConfig": inference_config,
         "toolConfig": _map_tool_config(input),
@@ -276,10 +298,25 @@ def _parse_stream_usage(payload: dict[str, Any]) -> TokenUsage | None:
         usage = metadata.get("usage") if isinstance(metadata, dict) else None
     if not isinstance(usage, dict):
         return None
+    return _parse_usage(usage)
+
+
+def _parse_usage(usage: dict[str, Any]) -> TokenUsage:
+    # Converse reports cached input separately from "inputTokens".
+    cached = token_count(usage.get("cacheReadInputTokens"))
+    written = token_count(usage.get("cacheWriteInputTokens"))
+    input_tokens = add_tokens(usage.get("inputTokens"), cached, written)
+    output_tokens = usage.get("outputTokens")
+    summed = (input_tokens or 0) + (output_tokens or 0)
+    total_tokens = usage.get("totalTokens") or summed
+    if cached or written:
+        total_tokens = max(total_tokens, summed)
     return TokenUsage(
-        input_tokens=usage.get("inputTokens"),
-        output_tokens=usage.get("outputTokens"),
-        total_tokens=usage.get("totalTokens") or ((usage.get("inputTokens") or 0) + (usage.get("outputTokens") or 0)),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        cached_input_tokens=cached,
+        cache_write_input_tokens=written,
     )
 
 
@@ -310,11 +347,7 @@ class BedrockLanguageModel(LanguageModel):
             text=text,
             finish_reason=normalize_finish_reason(response.get("stopReason")),
             provider_finish_reason=response.get("stopReason"),
-            usage=TokenUsage(
-                input_tokens=usage.get("inputTokens"),
-                output_tokens=usage.get("outputTokens"),
-                total_tokens=usage.get("totalTokens") or ((usage.get("inputTokens") or 0) + (usage.get("outputTokens") or 0)),
-            ),
+            usage=_parse_usage(usage),
             raw_response=response,
         )
 
@@ -335,6 +368,7 @@ class BedrockLanguageModel(LanguageModel):
             tool_buffers: dict[int, dict[str, Any]] = {}
             finish_reason: str | None = None
             usage: TokenUsage | None = None
+            stopped = False
             async for event in stream:
                 if "contentBlockStart" in event:
                     start = event["contentBlockStart"]
@@ -379,9 +413,12 @@ class BedrockLanguageModel(LanguageModel):
                             )
                         )
                 if "messageStop" in event:
+                    stopped = True
                     finish_reason = event["messageStop"].get("stopReason") or finish_reason
                 if "metadata" in event:
                     usage = _parse_stream_usage(event)
+            if not stopped:
+                raise truncated_stream_error("bedrock")
             yield StreamFinishEvent(
                 finish_reason=normalize_finish_reason(finish_reason),
                 provider_finish_reason=finish_reason,

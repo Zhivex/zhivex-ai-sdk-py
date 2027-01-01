@@ -13,7 +13,7 @@ WAV and an output WAV path. It receives audio without claiming local playback.
 
 ```python
 session = await create_openai().native.live().connect({
-    "model": "gpt-live-1",
+    "model": "gpt-live-1.1",
     "instructions": "Be concise. Delegate requests needing tools to the backend.",
     "delegation": {"type": "client"},
     "audio": {"format": {"type": "audio/pcm", "rate": 24000},
@@ -66,7 +66,8 @@ finalization. Send and transport cleanup are bounded to five seconds.
 
 ## Certification boundary
 
-The exact-wheel runner checks two full rounds of audio roundtrip, an audio request
+The exact-wheel runner targets `gpt-live-1.1`, the replacement for the deprecated
+`gpt-live-1` used in the retained September evidence. It checks two full rounds of audio roundtrip, an audio request
 that interrupts active speech, and client delegation to `gpt-5.6-luna` with exactly
 one real callable-tool execution, returned-result acknowledgment and spoken marker.
 Every case requires confirmed finalization, usage, closed transport and actual

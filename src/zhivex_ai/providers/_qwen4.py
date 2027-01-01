@@ -27,7 +27,7 @@ _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 def is_qwen4(model_id: str) -> bool:
-    return model_id.lower() in {"qwen4-max", "qwen4-max-preview"}
+    return model_id.lower() in {"qwen4-max", "qwen4-max-preview", "qwen4-35b-a3b"}
 
 
 def check_qwen4_endpoint(model_id: str, base_url: str) -> None:

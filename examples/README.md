@@ -295,7 +295,7 @@ Run `realtime/qwen_live_translate.py` with a mono PCM16/16 kHz WAV to translate 
 ## September 2026 provider examples
 
 - [OpenAI hosted multi-agent](text/openai_multi_agent.py): native GPT-6.1 Sol with final-answer collection and continuation history.
-- [Claude 5.5 reasoning](text/anthropic_55.py): direct Opus adaptive and Sonnet between-tools behavior.
+- [Claude 5.5 and 5.6 reasoning](text/anthropic_55.py): direct Opus adaptive and Sonnet between-tools behavior.
 - [Gemini Voices](audio/gemini_voices.py): voice design, 3.8 TTS synthesis and cleanup.
 - [Qwen rerank](retrieval/qwen_rerank.py): native Beijing text ranking and document indices.
 

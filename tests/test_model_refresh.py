@@ -454,7 +454,7 @@ class CatalogFreshnessTests(TestCase):
             ("gemini", "gemini-3.7-flash", "deprecated", "gemini-3.8-flash"),
             ("qwen", "qwen3.8-max-preview", "deprecated", "qwen3.8-max"),
             ("openai", "gpt-image-1.5", "retired", "gpt-image-2.6-sunburst"),
-            ("azure-openai", "gpt-image-1.5", "stable", None),
+            ("azure-openai", "gpt-image-1.5", "deprecated", "gpt-image-2.6-flare"),
         ):
             entry = default_model_catalog.find(host, model)
             self.assertEqual((entry.availability, entry.replacement_model_id), (status, replacement))

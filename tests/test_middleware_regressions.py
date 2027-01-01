@@ -9,6 +9,7 @@ import pytest
 from tests.contracts.test_tier1_provider_contracts import _contract_cases, _fake_fetch
 from zhivex_ai import (
     ModelMessage,
+    ParseError,
     ValidationError,
     create_cached_generate_middleware,
     create_circuit_breaker_middleware,
@@ -265,8 +266,9 @@ async def test_stream_cache_replays_tool_loops_and_skips_truncated_streams() -> 
 
     truncated = ScriptedModel([StreamTextDeltaEvent(text_delta="partial")])
     wrapped = wrap_language_model(truncated, [create_cached_generate_middleware(cache=create_in_memory_generate_cache())])
-    assert await _events(wrapped) == truncated.events
-    await _events(wrapped)
+    for _ in range(2):
+        with pytest.raises(ParseError, match="without a finish event"):
+            await _events(wrapped)
     assert truncated.calls == 2
 
 
@@ -304,3 +306,31 @@ async def test_circuit_breaker_counts_mid_stream_failures() -> None:
         await _events(wrapped)
     with pytest.raises(CircuitBreakerOpenError):
         await wrapped.stream(REQUEST)
+
+
+async def test_stream_without_finish_event_fails_in_middleware() -> None:
+    seen: list = []
+    model = ScriptedModel([StreamTextDeltaEvent(text_delta="x")])
+    wrapped = wrap_language_model(model, [
+        create_telemetry_middleware(on_event=lambda event: seen.append(event["type"])),
+        create_circuit_breaker_middleware(failure_threshold=1),
+    ])
+    with pytest.raises(ParseError, match="without a finish event"):
+        await stream_text(model=wrapped, prompt="hi").collect()
+    assert seen == ["generate-start", "generate-error"]
+    with pytest.raises(CircuitBreakerOpenError):
+        await wrapped.stream(REQUEST)
+
+
+async def test_cache_skips_failed_results() -> None:
+    class Failing(ScriptedModel):
+        async def generate(self, input):
+            self.calls += 1
+            return GenerateResult(text="", finish_reason="error")
+
+    model = Failing([StreamFinishEvent(finish_reason="error")])
+    wrapped = wrap_language_model(model, [create_cached_generate_middleware(cache=create_in_memory_generate_cache())])
+    for _ in range(2):
+        await wrapped.generate(REQUEST)
+        await _events(wrapped)
+    assert model.calls == 4

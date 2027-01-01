@@ -32,7 +32,7 @@
       "tier1": true
     },
     {
-      "expected_model": "gemini-3.7-flash",
+      "expected_model": "gemini-3.8-flash",
       "id": "gemini-standard",
       "provider": "gemini",
       "stability": "stable",
@@ -40,7 +40,7 @@
       "tier1": true
     },
     {
-      "expected_model": "gemini-3.7-flash",
+      "expected_model": "gemini-4-hydrogen",
       "id": "vertex-standard",
       "provider": "vertex",
       "stability": "stable",
@@ -82,7 +82,7 @@
       ]
     },
     {
-      "expected_model": "deepseek-v4-flash",
+      "expected_model": "deepseek-flash",
       "id": "deepseek-standard",
       "provider": "deepseek",
       "required_operations": [

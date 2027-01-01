@@ -1,0 +1,58 @@
+# January 1, 2027 model refresh
+
+This refresh adds the models released in late December 2026, records announced retirement dates, and gives unprofiled model IDs a family-based wire contract. Facts come from provider documentation reviewed on January 1, 2027. New language, realtime and live routes have offline contract coverage only. No live calls were made.
+
+## New models
+
+| Host | Model IDs | Notes |
+| --- | --- | --- |
+| [Gemini](https://aistudio.google.com/docs/models/gemini-helium) | `gemini-helium` | Thinking levels `minimal` through `xhigh`, implicit caching only, and long-decode continuation. |
+| [Vertex](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium) | `gemini-helium` | `global` and `us` only. Uses `v1beta1` by default, which long decodes require. |
+| [Vertex](https://docs.cloud.google.com/gemini/platform/models/gemini/4-live-translate) | `gemini-4-live-translate` | Realtime on `global`. Requires `translation_target_language_code`. Tools are unsupported. |
+| [Kimi](https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart) | `kimi-k3.2-flash` | Top-level `reasoning_effort` with `low`, `medium`, `high`, `xhigh` or `max`. |
+| [Anthropic](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide) | `claude-opus-5-6`, `claude-sonnet-5-6` | See [Claude 5.6](#claude-56). |
+| [OpenAI](https://developers.openai.com/api/docs/models/gpt-6.2-cyber) | `gpt-6.2-cyber` | Own profile: limited access, Responses only, text input, reasoning and native structured output. Tools, web search and image or file input are rejected. Send `provider_options={"access_programs": {"cyber": "daybreak_red"}}`. |
+| [OpenAI](https://developers.openai.com/api/docs/pricing#healthcare-model-configurations) | `gpt-6.3-astra-healthcare` | Limited access, Responses only. Inherits the Astra contract, including web search, without audio or video input. |
+| [OpenAI](https://developers.openai.com/api/docs/pricing#legal-model-configurations) | `gpt-6.3-astra-law`, `gpt-6.2-astra-law` | Trusted Access, Responses only. Same inheritance as the healthcare configurations. |
+| [OpenAI](https://developers.openai.com/api/docs/models/gpt-live-1.2) | `gpt-live-1.2` | Native live sessions. Video input travels over your own WebRTC connection. |
+| [Qwen](https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b) | `qwen4-35b-a3b` | Uses the Qwen4 route. Regional pricing stays application-owned. |
+| [Meta](https://dev.meta.ai/docs/pricing-rate-limits) | `muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0` | Wonder is in preview. Ember 1.0 has long-context rates above 200K input tokens. |
+
+Catalog-only additions: OpenAI `text-embedding-3-small` and `text-embedding-3-large`, Gemini `gemini-embedding-2` and `gemini-embedding-001`, and Azure `gpt-image-2.6-flare`. The Gemini Embedding 2 rate covers text input.
+
+The GPT-6.2 Cyber model page lists structured outputs and prompt caching. The SDK also allows streaming and reasoning effort, and applies the GPT-6.2 effort and sampling checks. Use `native.responses()` to send raw requests outside this profile. Healthcare and law configurations have no catalog pricing because OpenAI publishes only promotional rates for them.
+
+## Claude 5.6
+
+Adaptive thinking is always on. Use `low` through `max`. When migrating from Sonnet 5.5, replace `none` or `between_tools` with `low`. Tool choice is `auto` or `none`, sampling overrides and assistant prefill are rejected, and computer use requires `computer_toolset_20260801`. Opus 5.6 accepts web fetch. Advisors can be Opus 5, 5.5 or 5.6, or Fable and Mythos 5 through 5.2. Sonnet 5.6 also accepts itself.
+
+- Client tool calls are released only when the stop reason is `tool_use`. In streams they arrive just before the finish event.
+- `schema_enforcement_failed` maps to `finish_reason="error"` and stays in `provider_finish_reason`. Retry a limited number of times.
+- With a native JSON schema, only the last text block becomes `text`. Earlier blocks remain replayable in history. After `schema_enforcement_failed`, no JSON text is exposed, so `generate_object` and `stream_object` fail. Streamed JSON arrives once the stop reason is known.
+
+## Family-based fallback
+
+Exact profiles take precedence. An ID without a profile inherits the contract of its family:
+
+| Provider | Unprofiled IDs | Inherited behavior |
+| --- | --- | --- |
+| OpenAI | Dated snapshots and `-preview` or `-latest` forms of a profiled GPT-6.1 Terra, 6.2 or 6.3 model | The base model's contract. |
+| OpenAI | `-healthcare` and `-law` configurations of those models | The base contract with web search, on Responses only and without audio or video input. |
+| OpenAI | Other `gpt-6.2` and later IDs with at most one general tier name, such as `gpt-6.4-nova` | GPT-6 Responses route with tools, reasoning and structured output. The provider validates options. |
+| OpenAI | Other specialized variants, such as `gpt-6.4-cyber` or `gpt-6.3-astra-finance` | The conservative GPT-6.2 Cyber profile. |
+| Kimi | `kimi-k3` and later | `reasoning_effort` with the K3.2 effort levels. |
+| Anthropic | Newer than 5.5, or newer than 5.2 for Fable and Mythos | The Claude 5.6 contract. Advisor choice, newer computer toolsets and Haiku forced tool choice are left to the provider. |
+| Gemini and Vertex | General `gemini-4` and later IDs and unversioned names. Media, live, embedding and other specialized variants are excluded. | `reasoning.effort` is sent as `thinkingLevel`. `none` is rejected. |
+
+Azure deployments and Qwen4 keep exact matching. IDs outside these families behave as before.
+
+## Retirement dates
+
+`ModelCatalogEntry.retirement_date` is an optional ISO `YYYY-MM-DD` date as published by the host, in the host's calendar. It is informational: availability does not change automatically, and some Google entries past that date remain `deprecated` because the host redirects them. "No sooner than" dates are omitted.
+
+Run `python scripts/check_catalog_freshness.py --retirements` to list active entries retiring within `--within-days` or already past their date.
+
+- [Qwen](https://www.alibabacloud.com/help/en/model-studio/model-depreciation) retired `qwen3-coder-plus`, `qwen3-tts-instruct-flash` and its snapshot, and `qwen3-asr-flash-2026-02-10` on October 10, 2026. `qwen3.5-plus` retires on January 19, 2027, and `qwen-plus`, `qwen-flash`, `qwen3-coder-flash`, `qwen3-asr-flash`, `qwen3-asr-flash-realtime` and `qwen3-tts-flash` on March 1, 2027. Replacements outside the catalog are left unset: `qwen-audio-3.1-asr-flash` and `qwen-audio-3.1-tts-flash` for the March audio models, and `fun-asr` and `cosyvoice-v3.5-plus` for the October ones.
+- [Azure](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule) retires `gpt-image-1.5` and `gpt-image-2` on March 1, 2027. Both are deprecated in favor of `gpt-image-2.6-flare`.
+- `deepseek-chat` now points to `deepseek-flash`.
+- Kimi has not published a fixed retirement date for the K2 series.

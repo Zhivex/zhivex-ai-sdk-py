@@ -21,29 +21,96 @@ Related documents:
 
 ### Added
 
-- `generate_text(...)` and `stream_text(...)` accept an optional `observer` and emit `zhivex.generate_text` and `zhivex.stream_text` spans.
-- `create_agent_trace_collector(...)` accepts `max_runs`, `max_events_per_run` and `run_id`, and reports `events_dropped`. `AgentTraceArtifact` records `tool_errors`.
+- Added a weekly [dependency security audit](docs/DEPENDENCY_COMPATIBILITY.md#dependency-security-audit) that runs `make security-check` between releases and can be started on demand.
+- `ProviderConnectionError` reports network failures and transport timeouts from the built-in HTTP transport, with `retryable` and `timed_out` flags. `ProviderResponseError` reports undecodable response bodies and oversized SSE events. Both are Stable root exports and still match handlers for the original `httpx` exception or `json.JSONDecodeError`.
+- `GatewayConfig.stream_idle_timeout_ms` optionally bounds the gap between stream events after the first one. It defaults to `None`.
+- `TokenUsage` gains optional `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` fields. They break down the inclusive `input_tokens` and `output_tokens` totals, are summed across steps, and survive agent state, gateway and UI serialization. `TokenPricing` gains optional `cached_input_cost_per_1k_tokens` and `cache_write_input_cost_per_1k_tokens` rates for `estimate_token_cost`.
+- Added [20 catalog routes](docs/MODEL_REFRESH_2027_01_01.md), including Gemini Helium, Kimi K3.2 Flash, Claude Opus and Sonnet 5.6, GPT-6.2 Cyber, GPT-6 Astra healthcare and law configurations, GPT-Live 1.2, Qwen4 35B A3B, Muse Wonder and Ember, Vertex Live Translate 4, and direct OpenAI and Gemini embeddings.
+- Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
+- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 - `zhivex serve` requires a bearer token when `ZHIVEX_SERVE_TOKEN` is set. `--auth-token-env` selects another environment variable.
 - UI message parsers accept `allowed_roles`, and UI message streams accept `error_mapper`.
+- `generate_text(...)` and `stream_text(...)` accept an optional `observer` and emit `zhivex.generate_text` and `zhivex.stream_text` spans.
+- `create_agent_trace_collector(...)` accepts `max_runs`, `max_events_per_run` and `run_id`, and reports `events_dropped`. `AgentTraceArtifact` records `tool_errors`.
 
 ### Changed
 
-- `AgentTraceCollector` keeps the 100 most recent runs and 4096 events per run by default. Pass `None` for unlimited retention. Events without a `run_id` are grouped under their run.
+- The gateway retries streams that end without a terminal event before any output is committed, matching dropped connections, and records them as `transport_error`.
+- Package metadata now declares the MIT license as a PEP 639 SPDX expression (`License-Expression: MIT`) and omits the deprecated license classifier. The license terms are unchanged.
+- `apply_safety_policy_to_agent(...)` now combines its approval policy with the agent's existing one. Both must approve, and a denial wins over a suspension. To keep a single policy, pass `approval=False` or assign `agent.approval_policy` afterwards. To let an existing policy decide for specific tools, list them in `ApprovalPolicyOptions(allow_tool_names=[...])`.
+- The `review_sensitive` preset now suspends sensitive tool calls for human review when the agent has a `run_store`. Without a run store, and for provider-managed approvals, it still denies. Use `preset="locked_down"` or `deny_tool_names` to keep denying.
+- `permission_allowlist_approval_policy(...)` now denies tools that require approval but declare no `permissions`, including remote tools that require approval by default. Add an allowed permission to those tools, or set `requires_approval=False` on tools you trust.
+- The default redaction rules are case-insensitive and also cover prefixed keys such as `OPENAI_API_KEY` and `access_token`, quoted JSON keys, passwords, and `sk-` keys. `redact_json(...)` redacts string values stored under those key names. Ordinary prose such as "Basic usage" is no longer redacted.
+- With agent memory attached, the model now receives the full session history until a summary is due (`SummaryConfig.max_messages`, 12 by default). Previously history beyond `preserve_recent_messages` (8 by default) was dropped before any summary existed. Set `max_messages` equal to `preserve_recent_messages` to cap the context at the old size.
+- The default memory summary now keeps the newest `max_summary_chars` characters instead of the oldest, and includes each message once. With `preserve_recent_messages=0`, every message goes into the summary from the first turn. Stored summaries, including duplicated ones written by earlier versions, are rebuilt on the next refresh without migration. Implement a custom `AgentMemory.summarize(...)` if you need different retention.
+- `tool_choice="required"` and `ToolChoiceName(...)` now apply only to the first step of a multi-step `generate_text`, `stream_text` or agent run. Later steps, including agent handoffs, use the provider default so the model can finish with text.
+- `ToolExecutionOptions(stop_on_error=True)` now stops parallel tool batches at the first failure. Queued tools do not start and running siblings are cancelled.
+- `stream_text(...).text_stream()`, `to_text_stream(...)` and `to_text_stream_response(...)` now raise the error that ended a failed stream. Previously they ended silently.
+- A stream that ends without its terminal event now fails with `ParseError` instead of reporting `finish_reason="stop"`. Custom `LanguageModel.stream` implementations must emit `StreamFinishEvent`.
+- Dict JSON Schemas are now validated for structured output and tool arguments. Values that break common keywords such as `type`, `required`, `enum` or `additionalProperties` raise `ValidationError`.
+- Structured output that does not match its schema raises `zhivex_ai.ValidationError`, which also remains a `ValueError`. The Pydantic error is available as `__cause__`. An unknown `mode` is rejected before the model call.
+- `finish_reason` now means the same thing across providers; `provider_finish_reason` keeps the raw value. A successful turn that calls a tool reports `"tool-calls"` on OpenAI Responses, Gemini, Vertex and chat-completions adapters, where it could previously be `"stop"`. OpenAI and chat-completions refusals report `"refusal"`. Gemini safety and recitation stops, Gemini blocked prompts and Bedrock guardrail stops report `"content-filter"`. Anthropic `stop_sequence` reports `"stop"` and `pause_turn` reports `"length"`. Malformed Gemini and Bedrock output reports `"error"`, so affected agent runs now end as failed. OpenAI grounded generation reports `"stop"` for completed responses. Update checks that expect the previous values, or read `provider_finish_reason`.
+- The gateway treats `finish_reason="content-filter"` like `"refusal"`: the attempt is recorded with `reason="provider_refusal"`, and `fallback_on_refusal=True` moves to the next target.
+- Automatic retry waits are capped at 60 seconds. When `Retry-After` asks for longer, adapters raise the error immediately and the gateway moves to the next target. `ProviderHTTPError.retry_after_ms` still holds the full requested value.
+- `input_tokens` and `output_tokens` now include every billed token on all providers. Gemini and Vertex `output_tokens` include thinking tokens and `input_tokens` include tool-use prompt tokens. Anthropic and Bedrock `input_tokens` include cache reads and writes, and their `total_tokens` grows accordingly. Anthropic streams now keep the input counts sent in `message_start`. Budgets and cost estimates for these providers can rise; review `BudgetGuard` limits and set cache rates on `TokenPricing`. Subtract the new breakdown fields to recover the previous values.
+- Unprofiled OpenAI, Kimi, Anthropic and Gemini IDs inherit a [family-based contract](docs/MODEL_REFRESH_2027_01_01.md#family-based-fallback). General GPT-6.2 and later IDs keep tools and structured output. Specialized GPT-6 variants get a conservative text and structured-output profile.
+- Claude 5.6 and later reject forced tool choice, release client tool calls only after a `tool_use` stop, and read JSON output from the last text block. `schema_enforcement_failed` maps to `error`.
+- Marked four retired and eight retiring Qwen models and deprecated Azure `gpt-image-1.5` and `gpt-image-2`. Gateways using the default catalog skip the retired Qwen IDs.
+- Gemini and Vertex `images()` default to `gemini-3.1-flash-lite-image`, which supports 1K output. Gemini `batches().create(...)` defaults to `gemini-3.5-flash-lite`. Pass an explicit model to keep the previous choice.
+- Anthropic requests without `max_tokens` use [16000 tokens](docs/providers/tier-1.md#defaults-and-content-mapping) on Claude Opus 4.7 and later or when thinking is enabled. Set `max_tokens=1024` to restore the previous limit.
+- The `Tier-1 provider certification` workflow builds a wheel from the dispatched `main` commit and binds `docs/provider-certification-current-policy.json` to it. Vertex certification defaults to the `global` location. The canary policy now expects `gemini-3.8-flash`, Vertex `gemini-4-hydrogen` and `deepseek-flash`.
+- GPT-Live certification runs and verifies `gpt-live-1.1`.
 - `parse_ui_message_request(...)`, `deserialize_ui_message(...)`, `from_ui_message(...)` and `from_ui_messages(...)` reject `system` and unknown roles. Add system instructions on the server, or pass `allowed_roles` for trusted input.
 - Malformed UI messages raise `ParseError`, and `from_ui_message(...)` raises `ValidationError` for rejected roles. Catch these in place of `JSONDecodeError`, `ValueError`, `KeyError` and `TypeError`.
 - `to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` send a generic error message to clients. Use `error_mapper` to choose a client-safe message and log the original error on the server.
 - `zhivex serve` refuses a non-loopback `--host` without a bearer token. Set `ZHIVEX_SERVE_TOKEN`, or pass `--allow-unauthenticated` behind an authenticating proxy.
 - `wrap_language_model(...)` applies middleware to streams. Cache hits are replayed as stream events and stream failures count toward the circuit breaker.
 - `create_circuit_breaker_middleware(...)` keeps separate state per provider and model. An open circuit raises `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError`.
+- `AgentTraceCollector` keeps the 100 most recent runs and 4096 events per run by default. Pass `None` for unlimited retention. Events without a `run_id` are grouped under their run.
 
 ### Fixed
 
-- OTel spans export `gen_ai.response.finish_reasons`.
-- `summarize_agent_trace(...)` reports tool errors for trace artifacts.
+- `to_ui_message_stream(...)` emits an error chunk when a `stream_object(...)` result fails JSON parsing or schema validation.
+- Middleware now treats a stream that ends without a finish event as a `ParseError` failure, so telemetry reports `generate-error` and the circuit breaker counts it. The cache middleware also skips results with `finish_reason="error"`.
+- Gateway stream timeouts count Claude 5.6 output that the adapter holds until the stop reason is known.
+- Claude 5.6 streams keep hidden structured-output text blocks in the same form as `generate(...)`, so redaction policies cover them.
+- `to_sse_stream(...)` reports `retryable` for `ProviderConnectionError` and `ProviderResponseError` and names the public class of private error subclasses.
+- Gateway structured output calls now record refusals and content filters as `provider_refusal`, and `stream_object(...)` falls back on them when `fallback_on_refusal=True`.
+- Updated the development-only `docutils` lock entry from 0.23 to 0.23.2 to fix CVE-2026-144963 and CVE-2026-144966 and restore `make security-check`.
+- Apps from `create_responses_app` and `create_agent_playground_app` now report the installed SDK version in their OpenAPI document instead of a fixed `0.25.0`.
+- Agent sessions now store each tool result directly after the assistant message that called it. Previously all results were appended after the final answer, so the next turn sent an invalid history to providers. `AgentRunResult.messages` uses the same order. Sessions saved by earlier versions are repaired automatically when loaded, and the repaired order is written back on the next save. No migration is required.
+- `resume_agent_run(...)` now continues the original session and keeps its full history, summary, state, and metadata. Previously it replaced stored memory with the model context, which dropped older messages and state, duplicated instructions, and saved runtime system messages into the transcript. Suspended runs record a session snapshot in `AgentRunState.metadata["resume_session"]` until they are resumed. Runs suspended before this change reload memory on resume. Applications that compensated for the old behavior should stop re-adding history or stripping instructions after resume.
+- Approval policies now receive `tool_metadata["requires_approval"] = True` for tools that require approval, so `create_approval_policy(...)` no longer approves them by default. The same flag is stored in `PendingApproval.metadata`.
+- Redaction now covers tool results and tool errors in `AgentRunResult`, events, session memory, run stores, and suspended runs. It also covers copies of content kept in provider metadata, such as OpenAI text and raw tool-call payloads, and plaintext reasoning content.
+- The agent memory window no longer starts with a tool result whose call was cut off. The window is extended to include that call.
+- `to_sse_stream(...)` and `to_sse_response(...)` serialize stream and agent error events with the error type and a generic message.
+- The FastAPI streaming example maps provider failures before the first chunk to an HTTP error status.
+- Gemini runs registered user tools named `search`, `google_search` or `googleSearch`.
+- `generate_object` and `stream_object` include the JSON Schema, name and description in `prompted` mode. Structured output wrapped in a Markdown code fence is accepted.
+- Provider models and native clients no longer include API keys or tokens in `repr()`. The `api_key` attribute remains readable.
+- Gemini now sends its API key in the `x-goog-api-key` header on HTTP and Live WebSocket requests, so the key stays out of URLs and `httpx` logs. Custom `fetch` implementations, proxies and `realtime_connection_factory` hooks that read the `key` query parameter must read that header instead.
+- `max_retries` now retries 408, 429 and 5xx responses on OpenAI, Azure OpenAI, vLLM, Anthropic, Gemini, Vertex, Kimi and Qwen, and retries connection failures on every HTTP adapter. Read and write timeouts are not retried automatically. Retries remain off by default.
+- Every HTTP adapter now fills `ProviderHTTPError.response_headers` and `retry_after_ms`. Non-finite `Retry-After` values such as `inf` are ignored.
+- With `fallback_on_refusal=True`, gateway streams hold provider metadata that arrives before any output, so OpenAI, Anthropic and DeepSeek refusals can fall back.
+- Without a catalog, the gateway accepts image input for DeepSeek Flash vision models and for Bedrock Claude models named in the `claude-sonnet-5` form.
+- The gateway no longer classifies untyped errors as retryable because their text contains a fragment such as `rate` inside `generate`.
+- `deepseek-chat` now recommends `deepseek-flash` instead of the deprecated `deepseek-v4-flash`.
+- Gemini and Vertex send remote `ImagePart` URLs as `fileData`, strip data URL prefixes from `FilePart.data`, omit foreign `ProviderDataPart` history, and keep `thought` parts out of answers on every model.
+- Bedrock `tool_choice="none"` withholds tools. Earlier tool calls and results in the history are sent as text, because Converse rejects tool blocks without `toolConfig`.
 - `create_file_generate_cache(...)` restores messages, content parts and token usage as typed objects. Existing cache entries remain readable.
 - Wrapped portable models keep rejecting hosted tools and `provider_options`.
 - SSE and NDJSON parsing keep U+2028 and other Unicode separators inside JSON strings.
 - `collect_ui_message(...)` returns the latest assistant message of the turn when the last step ended with tool results.
+- OTel spans export `gen_ai.response.finish_reasons`.
+- `summarize_agent_trace(...)` reports tool errors for trace artifacts.
+
+### Deprecated
+
+- `create_azure_openai(api_version=...)` has no effect on the versionless `/openai/v1` API and now emits a `DeprecationWarning`. Remove the argument.
+
+### Removed
+
+- The Imagen `predict` route in Gemini and Vertex `images()`. Google retired these models, and `imagen-*` IDs now raise `UnsupportedFeatureError`.
 
 ## 0.32.0 — 2026-12-16
 

@@ -15,9 +15,10 @@ from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from .._sse import decode_sse_json, truncated_stream_error
+from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import hosted_tool, is_callable_tool_definition
-from ..messages import normalize_finish_reason, validate_file_part, validate_message_parts
+from ..messages import _resolve_finish_reason, validate_file_part, validate_message_parts
 from ..realtime import (
     CallbackRealtimeSession,
     RealtimeConnectionFactory,
@@ -26,8 +27,9 @@ from ..realtime import (
     open_websocket_connection,
     tool_result_payload,
 )
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
+from .._usage import add_tokens, token_count
 from ..types import (
     AgentCapabilities,
     AudioFrame,
@@ -52,6 +54,7 @@ from ..types import (
     FileSearchStoreListResult,
     FileSearchStoresClient,
     FilesClient,
+    FinishReason,
     GenerateResult,
     GeneratedCodePart,
     GeneratedMedia,
@@ -108,6 +111,7 @@ from ..types import (
     PortableSupport,
 )
 from . import _gemini_4 as g4
+from ._model_families import is_later_gemini
 from . import _gemini_duplex
 from ._gemini_decisions import GeminiDecisionsClient
 from ._gemini_voices import GeminiVoicesClient
@@ -315,7 +319,13 @@ def _map_file_part(part: FilePart) -> dict[str, Any]:
     if part.file_id is not None:
         raise ValidationError('Provider "gemini" does not support "file_id". Use "file_uri" instead.')
     if part.data is not None:
-        return {"inlineData": {"mimeType": part.media_type or "application/octet-stream", "data": part.data}}
+        data, media_type = part.data, part.media_type
+        if data.startswith("data:"):
+            header, separator, data = data[len("data:"):].partition(",")
+            if not separator or not header.endswith(";base64"):
+                raise ValidationError("Gemini inline files require base64 data URLs.")
+            media_type = media_type or header.removesuffix(";base64").lower()
+        return {"inlineData": {"mimeType": media_type or "application/octet-stream", "data": data}}
     file_uri = part.file_uri or part.url
     if file_uri is None:
         raise ValidationError('Provider "gemini" requires "file_uri" or "url" for remote file references.')
@@ -325,12 +335,23 @@ def _map_file_part(part: FilePart) -> dict[str, Any]:
     return {"fileData": payload}
 
 
+_IMAGE_EXTENSION_TYPES = {
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
+    "gif": "image/gif", "heic": "image/heic", "heif": "image/heif",
+}
+
+
 def _map_part(part: Any) -> dict[str, Any]:
     if part.type == "text":
         return {"text": part.text}
     if part.type == "image":
         data = part.image
         media_type = part.media_type or "image/jpeg"
+        if data[:8].lower().startswith(("https://", "http://", "gs://")):
+            if not part.media_type:
+                extension = urlparse(data).path.rsplit(".", 1)[-1].lower()
+                media_type = _IMAGE_EXTENSION_TYPES.get(extension, media_type)
+            return {"fileData": {"mimeType": media_type, "fileUri": data}}
         if data.startswith("data:") and ";base64," in data:
             header, body = data[len("data:"):].split(";base64,", 1)
             media_type = part.media_type or header.lower()
@@ -395,11 +416,6 @@ def _map_messages(messages: list[ModelMessage], model_id: str = "") -> list[dict
                 mapped = _map_part(part)
                 if part.type == "text" and message.role == "assistant" and part.provider_metadata.get("thought_signature"):
                     mapped["thoughtSignature"] = part.provider_metadata["thought_signature"]
-                if part.type == "file" and part.data and part.data.startswith("data:"):
-                    header, separator, data = part.data.partition(",")
-                    if not separator or not header.endswith(";base64"):
-                        raise ValidationError("Gemini 4 inline files require base64 data URLs.")
-                    mapped["inlineData"]["data"] = data
                 parts.append(mapped)
             if parts:
                 if message.role == "tool" and previous_role == "tool":
@@ -408,14 +424,15 @@ def _map_messages(messages: list[ModelMessage], model_id: str = "") -> list[dict
                     contents.append({"role": "model" if message.role == "assistant" else "user", "parts": parts})
                 previous_role = message.role
         return contents
-    return [
-        {
-            "role": "model" if message.role == "assistant" else "user",
-            "parts": [_map_part(part) for part in message.parts],
-        }
-        for message in messages
-        if message.role != "system"
-    ]
+    mapped_messages: list[dict[str, Any]] = []
+    for message in messages:
+        if message.role == "system":
+            continue
+        # Opaque provider data, such as history from another provider, has no Gemini form.
+        parts = [_map_part(part) for part in message.parts if part.type != "provider-data"]
+        if parts or not message.parts:
+            mapped_messages.append({"role": "model" if message.role == "assistant" else "user", "parts": parts})
+    return mapped_messages
 
 
 def _google_search_tool() -> dict[str, Any]:
@@ -690,7 +707,7 @@ def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] |
         if effort is None:
             return None
         g4.validate_settings(model_id, {"thinkingLevel": effort})
-        return {"thinkingLevel": effort.upper() if model_id == g4.NEON else effort}
+        return {"thinkingLevel": effort.upper() if model_id in g4.NEON_FAMILY else effort}
     if _is_gemini_3_model(model_id):
         if input.reasoning.budget_tokens is not None:
             raise UnsupportedFeatureError(
@@ -707,6 +724,11 @@ def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] |
                 'Provider "gemini" does not support "reasoning.effort=minimal" for Gemini 3 Pro or Gemini 3.8 Flash models.'
             )
         return {"thinkingLevel": input.reasoning.effort} if input.reasoning.effort is not None else None
+    if input.reasoning.effort is not None and is_later_gemini(model_id):
+        # Unprofiled newer models use thinking levels; the provider validates the value.
+        if input.reasoning.effort == "none":
+            raise UnsupportedFeatureError(f'{model_id} does not support "reasoning.effort=none".')
+        return {"thinkingLevel": input.reasoning.effort}
     if input.reasoning.effort is not None:
         raise UnsupportedFeatureError(
             'Provider "gemini" does not support "reasoning.effort" for models earlier than Gemini 3.'
@@ -974,18 +996,34 @@ def _gemini_upload_allowed_suffixes(base_url: str) -> tuple[str, ...]:
     return tuple(suffixes)
 
 
+def _gemini_auth_headers(client: Any) -> dict[str, str]:
+    """Send the API key in a header so it stays out of URLs and access logs."""
+    if not client.api_key or getattr(client, "provider", None) == "vertex" or getattr(client, "vertex", False):
+        return {}
+    return {"x-goog-api-key": client.api_key}
+
+
+def _gemini_json_headers(client: Any) -> dict[str, str]:
+    return {"content-type": "application/json", **_gemini_auth_headers(client)}
+
+
+def _gemini_url_with_query(url: str, params: dict[str, Any] | None) -> str:
+    query = urlencode(dict(params or {}))
+    return f"{url}?{query}" if query else url
+
+
 @dataclass(slots=True)
 class GeminiFilesClient(FilesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _json_url(self, path: str) -> str:
-        return f"{self.base_url}{path}?key={self.api_key}"
+        return f"{self.base_url}{path}"
 
     def _upload_url(self) -> str:
-        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/files?key={self.api_key}"
+        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/files"
 
     def _file_url(self, file_id: str) -> str:
         name = file_id.strip("/")
@@ -1009,7 +1047,7 @@ class GeminiFilesClient(FilesClient):
         start = await self.fetch(
             self._upload_url(),
             headers={
-                "content-type": "application/json",
+                **_gemini_json_headers(self),
                 "x-goog-upload-protocol": "resumable",
                 "x-goog-upload-command": "start",
                 "x-goog-upload-header-content-length": str(len(raw)),
@@ -1023,6 +1061,7 @@ class GeminiFilesClient(FilesClient):
                 f'Provider "{self.provider}" request failed with status {start.status_code}.',
                 start.status_code,
                 response_body=await start.text(),
+                response_headers=_response_headers(start),
             )
         upload_url = start.headers.get("x-goog-upload-url") or start.headers.get("X-Goog-Upload-URL")
         if not upload_url:
@@ -1049,6 +1088,7 @@ class GeminiFilesClient(FilesClient):
                 f'Provider "{self.provider}" request failed with status {finalize.status_code}.',
                 finalize.status_code,
                 response_body=await finalize.text(),
+                response_headers=_response_headers(finalize),
             )
         payload = await finalize.json()
         return _normalize_gemini_file(dict(payload.get("file") or payload), provider=self.provider)
@@ -1057,7 +1097,7 @@ class GeminiFilesClient(FilesClient):
         response = await self.fetch(
             self._json_url("/files"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1066,6 +1106,7 @@ class GeminiFilesClient(FilesClient):
                 f'Provider "{self.provider}" request failed with status {response.status_code}.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return [_normalize_gemini_file(dict(item), provider=self.provider) for item in payload.get("files") or []]
@@ -1074,7 +1115,7 @@ class GeminiFilesClient(FilesClient):
         response = await self.fetch(
             self._file_url(file_id),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1083,6 +1124,7 @@ class GeminiFilesClient(FilesClient):
                 f'Provider "{self.provider}" request failed with status {response.status_code}.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_gemini_file(await response.json(), provider=self.provider)
 
@@ -1095,7 +1137,7 @@ class GeminiFilesClient(FilesClient):
         response = await self.fetch(
             self._file_url(file_id),
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1104,6 +1146,7 @@ class GeminiFilesClient(FilesClient):
                 f'Provider "{self.provider}" request failed with status {response.status_code}.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return True
 
@@ -1111,12 +1154,12 @@ class GeminiFilesClient(FilesClient):
 @dataclass(slots=True)
 class GeminiCountTokensClient(CountTokensClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, model_id: str) -> str:
-        return f"{self.base_url}/models/{model_id}:countTokens?key={self.api_key}"
+        return f"{self.base_url}/models/{model_id}:countTokens"
 
     async def count(
         self,
@@ -1143,7 +1186,7 @@ class GeminiCountTokensClient(CountTokensClient):
             lambda: self.fetch(
                 self._url(model_id),
                 method="POST",
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body={"generateContentRequest": request},
                 timeout_ms=options.timeout_ms if options else None,
             ),
@@ -1155,6 +1198,7 @@ class GeminiCountTokensClient(CountTokensClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return CountTokensResult(
@@ -1177,15 +1221,15 @@ class GeminiCountTokensClient(CountTokensClient):
 
 @dataclass(slots=True)
 class GeminiFileSearchStoresClient(FileSearchStoresClient):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _json_url(self, path: str) -> str:
-        return f"{self.base_url}{path}?key={self.api_key}"
+        return f"{self.base_url}{path}"
 
     def _upload_url(self, store_name: str) -> str:
-        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/{store_name}:uploadToFileSearchStore?key={self.api_key}"
+        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/{store_name}:uploadToFileSearchStore"
 
     async def create(
         self,
@@ -1199,7 +1243,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url("/fileSearchStores"),
             method="POST",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=body or {},
             timeout_ms=None,
         )
@@ -1208,6 +1252,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_file_search_store(await response.json())
 
@@ -1224,11 +1269,11 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         if page_token is not None:
             params.append(f"pageToken={page_token}")
         if params:
-            url = f"{url}&{'&'.join(params)}"
+            url = f"{url}?{'&'.join(params)}"
         response = await self.fetch(
             url,
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1237,6 +1282,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return FileSearchStoreListResult(
@@ -1249,7 +1295,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1258,6 +1304,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_file_search_store(await response.json())
 
@@ -1275,11 +1322,11 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
     async def delete(self, name: str, *, force: bool = False) -> bool:
         url = self._json_url(f"/{name}")
         if force:
-            url = f"{url}&force=true"
+            url = f"{url}?force=true"
         response = await self.fetch(
             url,
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1288,6 +1335,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return True
 
@@ -1315,7 +1363,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
             self._upload_url(file_search_store_name),
             method="POST",
             headers={
-                "content-type": "application/json",
+                **_gemini_json_headers(self),
                 "x-goog-upload-protocol": "resumable",
                 "x-goog-upload-command": "start",
                 "x-goog-upload-header-content-length": str(len(raw)),
@@ -1329,6 +1377,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {start.status_code}.",
                 start.status_code,
                 response_body=await start.text(),
+                response_headers=_response_headers(start),
             )
         upload_url = start.headers.get("x-goog-upload-url") or start.headers.get("X-Goog-Upload-URL")
         if not upload_url:
@@ -1356,6 +1405,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {finalize.status_code}.",
                 finalize.status_code,
                 response_body=await finalize.text(),
+                response_headers=_response_headers(finalize),
             )
         return _normalize_file_search_operation(await finalize.json())
 
@@ -1370,7 +1420,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{file_search_store_name}:importFile"),
             method="POST",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=drop_none(
                 {
                     "fileName": file_name,
@@ -1385,6 +1435,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_file_search_operation(await response.json())
 
@@ -1402,11 +1453,11 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         if page_token is not None:
             params.append(f"pageToken={page_token}")
         if params:
-            url = f"{url}&{'&'.join(params)}"
+            url = f"{url}?{'&'.join(params)}"
         response = await self.fetch(
             url,
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1415,6 +1466,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return FileSearchDocumentListResult(
@@ -1427,7 +1479,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1436,6 +1488,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_file_search_document(await response.json())
 
@@ -1447,7 +1500,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1456,6 +1509,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return True
 
@@ -1526,7 +1580,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1535,6 +1589,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_file_search_operation(await response.json())
 
@@ -1555,7 +1610,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
             await asyncio.sleep(max(poll_interval_ms, 1) / 1000)
 
 
-def _gemini_realtime_url(base_url: str, api_key: str, provider_options: dict[str, Any] | None = None) -> str:
+def _gemini_realtime_url(base_url: str, provider_options: dict[str, Any] | None = None) -> str:
     override = (provider_options or {}).get("realtime_url")
     if isinstance(override, str) and override:
         return override
@@ -1565,13 +1620,22 @@ def _gemini_realtime_url(base_url: str, api_key: str, provider_options: dict[str
     access_token = (provider_options or {}).get("access_token") or (provider_options or {}).get("accessToken")
     if access_token:
         query.setdefault("access_token", str(access_token))
-    else:
-        query.setdefault("key", api_key)
     return urlunparse((scheme, parsed.netloc, "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", "", urlencode(query), ""))
 
 
-def _gemini_realtime_headers(provider_options: dict[str, Any] | None = None) -> dict[str, str]:
-    return dict((provider_options or {}).get("headers") or {})
+def _gemini_realtime_headers(provider_options: dict[str, Any] | None = None, api_key: str | None = None) -> dict[str, str]:
+    options = provider_options or {}
+    headers = dict(options.get("headers") or {})
+    override = options.get("realtime_url")
+    if (
+        api_key
+        and not (isinstance(override, str) and override)
+        and not (options.get("access_token") or options.get("accessToken"))
+        and "key" not in (options.get("realtime_query") or {})
+        and not any(name.lower() == "x-goog-api-key" for name in headers)
+    ):
+        headers["x-goog-api-key"] = api_key
+    return headers
 
 
 def _gemini_realtime_tools(config: RealtimeSessionConfig) -> list[dict[str, Any]] | None:
@@ -1932,7 +1996,7 @@ def _gemini_realtime_parse_event(payload: dict[str, Any], *, background: bool = 
 def _parse_assistant_message(candidate: dict[str, Any] | None, *, long_decode: bool = False) -> ModelMessage:
     parts: list[ContentPart] = []
     for index, part in enumerate(((candidate or {}).get("content") or {}).get("parts", [])):
-        if long_decode and part.get("thought") is True:
+        if part.get("thought") is True:
             continue
         if part.get("text"):
             signature = _part_thought_signature(part) if long_decode else None
@@ -2017,7 +2081,7 @@ def _grounding_source(chunk: dict[str, Any]) -> GroundingSource | None:
     return None
 
 
-def _extract_grounding(candidates: list[dict[str, Any]], *, long_decode: bool) -> _Grounding:
+def _extract_grounding(candidates: list[dict[str, Any]]) -> _Grounding:
     result = _Grounding()
     source_by_url: dict[str, int] = {}
     offset = 0
@@ -2045,7 +2109,7 @@ def _extract_grounding(candidates: list[dict[str, Any]], *, long_decode: bool) -
         # concatenated visible text and retains original positions in provider_metadata.
         part_offsets: dict[int, int] = {}
         for index, part in enumerate((candidate.get("content") or {}).get("parts") or []):
-            if long_decode and part.get("thought") is True:
+            if part.get("thought") is True:
                 continue
             part_offsets[index] = offset
             offset += len((part.get("text") or "").encode("utf-8"))
@@ -2074,13 +2138,14 @@ def _content_sender(self: Any, input: ModelGenerateInput | GroundedModelGenerate
     url = self._url("streamGenerateContent?alt=sse" if stream else "generateContent")
 
     async def send(continuation: str | None = None) -> ResponseLike:
-        if self.provider == "vertex" and self.model_id == g4.NEON and urlparse(url).path.startswith("/v1/"):
+        if self.provider == "vertex" and self.model_id in g4.NEON_FAMILY and urlparse(url).path.startswith("/v1/"):
             limit = (body.get("generationConfig") or {}).get("maxOutputTokens", 0)
             if limit > g4.MAX_SEGMENT_TOKENS or continuation is not None or "continuationToken" in body:
-                raise ConfigurationError("Vertex Gemini 4 Neon long decodes require API version v1beta1.")
+                name = "Gemini 4 Neon" if self.model_id == g4.NEON else "Gemini Helium"
+                raise ConfigurationError(f"Vertex {name} long decodes require API version v1beta1.")
         response = await with_retry(
             lambda: self.fetch(
-                url, headers={"content-type": "application/json"},
+                url, headers=_gemini_json_headers(self),
                 json_body={**body, "continuationToken": continuation} if continuation else body,
                 timeout_ms=input.timeout_ms, stream=stream,
             ),
@@ -2089,37 +2154,64 @@ def _content_sender(self: Any, input: ModelGenerateInput | GroundedModelGenerate
         )
         if response.status_code >= 400:
             raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.",
-                                    response.status_code, response_body=await response.text())
+                                    response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return response
 
     return send
 
 
+def _gemini_finish_reason(
+    payload: dict[str, Any], candidate: dict[str, Any] | None, *, has_tool_calls: bool,
+) -> tuple[FinishReason | None, str | None]:
+    reason = candidate.get("finishReason") if candidate else None
+    if not reason:
+        feedback = payload.get("promptFeedback") or payload.get("prompt_feedback") or {}
+        blocked = feedback.get("blockReason") or feedback.get("block_reason")
+        if blocked and blocked != "BLOCK_REASON_UNSPECIFIED":
+            return "content-filter", blocked
+        return None, reason
+    return _resolve_finish_reason(reason, has_tool_calls=has_tool_calls), reason
+
+
 def _content_usage(usage: dict[str, Any] | None) -> TokenUsage | None:
     if not usage:
         return None
-    return TokenUsage(input_tokens=usage.get("promptTokenCount"), output_tokens=usage.get("candidatesTokenCount"),
-                      total_tokens=usage.get("totalTokenCount", (usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)))
+    # Gemini counts thinking and tool-use prompt tokens only in the total.
+    reasoning = token_count(usage.get("thoughtsTokenCount"))
+    input_tokens = add_tokens(usage.get("promptTokenCount"), token_count(usage.get("toolUsePromptTokenCount")))
+    output_tokens = add_tokens(usage.get("candidatesTokenCount"), reasoning)
+    return TokenUsage(
+        input_tokens=input_tokens, output_tokens=output_tokens,
+        total_tokens=usage.get("totalTokenCount", (input_tokens or 0) + (output_tokens or 0)),
+        cached_input_tokens=token_count(usage.get("cachedContentTokenCount")),
+        reasoning_tokens=reasoning,
+    )
+
+
+def _result_usage(usage: dict[str, Any]) -> TokenUsage | None:
+    result = _content_usage(usage)
+    if result is not None and not result.total_tokens:
+        result.total_tokens = (result.input_tokens or 0) + (result.output_tokens or 0)
+    return result
 
 
 @dataclass(slots=True)
 class GeminiLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     def __post_init__(self) -> None:
         if self.model_id in g4.REALTIME_ONLY:
             raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
         if self.model_id in g4.THINKING_LEVELS:
-            self.capabilities = replace(self.capabilities, embeddings=False, parallel_tool_calls=self.model_id == g4.NEON)
+            self.capabilities = replace(self.capabilities, embeddings=False, parallel_tool_calls=self.model_id in g4.NEON_FAMILY)
 
     def _body(self, input: ModelGenerateInput) -> dict[str, Any]:
         validate_message_parts(self, input.messages)
@@ -2142,19 +2234,15 @@ class GeminiLanguageModel(LanguageModel):
         candidate = (payload.get("candidates") or [None])[0]
         assistant_message = _parse_assistant_message(candidate, long_decode=self.model_id in g4.LONG_DECODE)
         usage = payload.get("usageMetadata") or {}
+        finish_reason, provider_finish_reason = _gemini_finish_reason(
+            payload, candidate, has_tool_calls=any(isinstance(part, ToolCallPart) for part in assistant_message.parts),
+        )
         return GenerateResult(
             messages=[assistant_message],
             text="".join(part.text for part in assistant_message.parts if part.type == "text"),
-            finish_reason=normalize_finish_reason(candidate.get("finishReason") if candidate else None),
-            provider_finish_reason=candidate.get("finishReason") if candidate else None,
-            usage=TokenUsage(
-                input_tokens=usage.get("promptTokenCount"),
-                output_tokens=usage.get("candidatesTokenCount"),
-                total_tokens=usage.get("totalTokenCount")
-                or ((usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)),
-            )
-            if usage
-            else None,
+            finish_reason=finish_reason,
+            provider_finish_reason=provider_finish_reason,
+            usage=_result_usage(usage),
             raw_response=payload,
         )
 
@@ -2165,11 +2253,12 @@ class GeminiLanguageModel(LanguageModel):
         async def json_chunks() -> AsyncGenerator[dict[str, Any], None]:
             async with g4.response_events(response) as frames:
                 async for event in frames:
-                    yield json.loads(event.data)
+                    yield decode_sse_json(event.data)
 
         async def generator() -> AsyncIterable[StreamEvent]:
             chunks = g4.stream_content(response, send) if self.model_id in g4.LONG_DECODE else json_chunks()
             part_offset = 0
+            finished = has_tool_calls = False
             async with aclosing(chunks) as source:
                 async for payload in source:
                     if "segmentContinuationToken" in payload:
@@ -2180,13 +2269,14 @@ class GeminiLanguageModel(LanguageModel):
                     candidate = (payload.get("candidates") or [None])[0]
                     parts = ((candidate or {}).get("content") or {}).get("parts", [])
                     for part_index, part in enumerate(parts, start=part_offset):
-                        if self.model_id in g4.LONG_DECODE and part.get("thought") is True:
+                        if part.get("thought") is True:
                             continue
                         if part.get("text"):
                             signature = _part_thought_signature(part) if self.model_id in g4.LONG_DECODE else None
                             yield StreamTextDeltaEvent(text_delta=part["text"], provider_metadata={"thought_signature": signature} if signature else {})
                         if part.get("functionCall"):
                             call = part["functionCall"]
+                            has_tool_calls = True
                             provider_metadata: dict[str, Any] = {}
                             thought_signature = _part_thought_signature(part)
                             if thought_signature is not None:
@@ -2200,12 +2290,16 @@ class GeminiLanguageModel(LanguageModel):
                                 )
                             )
                     part_offset += len(parts)
-                    if candidate and candidate.get("finishReason"):
+                    finish_reason, provider_finish_reason = _gemini_finish_reason(payload, candidate, has_tool_calls=has_tool_calls)
+                    if provider_finish_reason:
+                        finished = True
                         yield StreamFinishEvent(
-                            finish_reason=normalize_finish_reason(candidate["finishReason"]),
-                            provider_finish_reason=candidate["finishReason"],
+                            finish_reason=finish_reason,
+                            provider_finish_reason=provider_finish_reason,
                             usage=_content_usage(payload.get("usageMetadata")),
                         )
+            if not finished:
+                raise truncated_stream_error(self.provider)
 
         return generator()
 
@@ -2214,7 +2308,7 @@ class GeminiLanguageModel(LanguageModel):
 class GeminiSpeechModel(SpeechModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_SPEECH_CAPABILITIES)
@@ -2224,8 +2318,7 @@ class GeminiSpeechModel(SpeechModel):
             raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     async def generate_speech(
         self,
@@ -2244,7 +2337,7 @@ class GeminiSpeechModel(SpeechModel):
         response = await with_retry(
             lambda: self.fetch(
                 self._url("generateContent"),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body=drop_none({
                     "contents": [{"role": "user", "parts": [{"text": input}]}],
                     "generationConfig": generation_config,
@@ -2260,6 +2353,7 @@ class GeminiSpeechModel(SpeechModel):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         audio, media_type = _extract_gemini_audio_part(payload, provider=self.provider)
@@ -2314,7 +2408,7 @@ def _live_transcripts(payload: dict[str, Any], events: list[Any]) -> list[Any]:
 class GeminiTranscriptionModel(TranscriptionModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_TRANSCRIPTION_CAPABILITIES)
@@ -2324,8 +2418,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
             raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     async def transcribe(
         self,
@@ -2366,7 +2459,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
         response = await with_retry(
             lambda: self.fetch(
                 self._url("generateContent"),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body=body,
                 timeout_ms=options.timeout_ms if options else None,
             ),
@@ -2378,6 +2471,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         if self.model_id == g4.TRANSCRIBE:
@@ -2392,7 +2486,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
 class GeminiGroundedLanguageModel(GroundedLanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_GROUNDED_CAPABILITIES)
@@ -2402,8 +2496,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
             raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     def _grounding_options(self, options: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
         return options, True
@@ -2431,21 +2524,17 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
         payload = await g4.generate_content(send, model_id=self.model_id, grounding_candidates=grounding_candidates) if long_decode else await (await send()).json()
         candidate = (payload.get("candidates") or [None])[0]
         assistant_message = _parse_assistant_message(candidate, long_decode=long_decode)
-        grounding = _extract_grounding(grounding_candidates or [candidate or {}], long_decode=long_decode)
+        grounding = _extract_grounding(grounding_candidates or [candidate or {}])
         usage = payload.get("usageMetadata") or {}
+        finish_reason, provider_finish_reason = _gemini_finish_reason(
+            payload, candidate, has_tool_calls=any(isinstance(part, ToolCallPart) for part in assistant_message.parts),
+        )
         return GroundedGenerateResult(
             messages=[assistant_message],
             text="".join(part.text for part in assistant_message.parts if part.type == "text"),
-            finish_reason=normalize_finish_reason(candidate.get("finishReason") if candidate else None),
-            provider_finish_reason=candidate.get("finishReason") if candidate else None,
-            usage=TokenUsage(
-                input_tokens=usage.get("promptTokenCount"),
-                output_tokens=usage.get("candidatesTokenCount"),
-                total_tokens=usage.get("totalTokenCount")
-                or ((usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)),
-            )
-            if usage
-            else None,
+            finish_reason=finish_reason,
+            provider_finish_reason=provider_finish_reason,
+            usage=_result_usage(usage),
             raw_response=payload,
             sources=grounding.sources,
             queries=grounding.queries,
@@ -2458,7 +2547,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
 class GeminiEmbeddingModel(EmbeddingModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
@@ -2478,8 +2567,8 @@ class GeminiEmbeddingModel(EmbeddingModel):
         if len(values) == 1:
             response = await with_retry(
                 lambda: self.fetch(
-                    f"{self.base_url}/models/{self.model_id}:embedContent?key={self.api_key}",
-                    headers={"content-type": "application/json"},
+                    f"{self.base_url}/models/{self.model_id}:embedContent",
+                    headers=_gemini_json_headers(self),
                     json_body=drop_none(
                         {
                             "content": {"parts": _embedding_content_parts(values[0])},
@@ -2494,7 +2583,7 @@ class GeminiEmbeddingModel(EmbeddingModel):
                 retry_backoff_ms=_provider_option_value(options, "retry_backoff_ms", "retryBackoffMs") or 250,
             )
             if response.status_code >= 400:
-                raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+                raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
             payload = await response.json()
             return EmbedResult(embeddings=[payload["embedding"]["values"]], raw_response=payload)
 
@@ -2513,8 +2602,8 @@ class GeminiEmbeddingModel(EmbeddingModel):
             )
         response = await with_retry(
             lambda: self.fetch(
-                f"{self.base_url}/models/{self.model_id}:batchEmbedContents?key={self.api_key}",
-                headers={"content-type": "application/json"},
+                f"{self.base_url}/models/{self.model_id}:batchEmbedContents",
+                headers=_gemini_json_headers(self),
                 json_body={"requests": requests},
                 timeout_ms=_provider_option_value(options, "timeout_ms", "timeoutMs"),
             ),
@@ -2522,15 +2611,22 @@ class GeminiEmbeddingModel(EmbeddingModel):
             retry_backoff_ms=_provider_option_value(options, "retry_backoff_ms", "retryBackoffMs") or 250,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         payload = await response.json()
         return EmbedResult(embeddings=[item["values"] for item in payload.get("embeddings") or []], raw_response=payload)
+
+
+def _reject_imagen(model_id: str) -> None:
+    raise UnsupportedFeatureError(
+        f'Imagen model "{model_id}" is retired upstream. Use a Gemini image model such as '
+        '"gemini-3.1-flash-lite-image" or "gemini-nano-banana-3".'
+    )
 
 
 @dataclass(slots=True)
 class GeminiImagesClient(ImagesClient):
     provider: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     base_url: str
     fetch: Fetcher
     vertex: bool = False
@@ -2538,8 +2634,7 @@ class GeminiImagesClient(ImagesClient):
     def _url(self, model: str, action: str) -> str:
         if self.vertex:
             return f"{self.base_url}/publishers/google/models/{model}:{action}"
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{model}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{model}:{action}"
 
     async def generate(
         self,
@@ -2555,41 +2650,29 @@ class GeminiImagesClient(ImagesClient):
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
         del quality, output_format, moderation, user
-        model_id = model or "gemini-2.5-flash-image"
+        model_id = model or "gemini-3.1-flash-lite-image"
         if model_id.startswith("imagen-"):
-            parameters = dict((extra_body or {}).get("parameters") or {})
-            if size:
-                parameters.setdefault("imageSize", size)
-            response = await self.fetch(
-                self._url(model_id, "predict"),
-                headers={"content-type": "application/json"},
-                json_body={
-                    "instances": [{"prompt": prompt, **dict((extra_body or {}).get("instance") or {})}],
-                    "parameters": parameters,
-                },
-                timeout_ms=None,
-            )
-        else:
-            generation_config = deepcopy((extra_body or {}).get("generationConfig") or {})
-            if model_id == "gemini-nano-banana-3" and background:
-                generation_config.setdefault("imageConfig", {})["background"] = background.upper()
-            generation_config.setdefault("responseModalities", ["IMAGE"])
-            if size:
-                generation_config.setdefault("imageConfig", {})["imageSize"] = size
-            response = await self.fetch(
-                self._url(model_id, "generateContent"),
-                headers={"content-type": "application/json"},
-                json_body=drop_none(
-                    {
-                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": generation_config,
-                        **{key: value for key, value in dict(extra_body or {}).items() if key not in {"generationConfig", "parameters", "instance"}},
-                    }
-                ),
-                timeout_ms=None,
-            )
+            _reject_imagen(model_id)
+        generation_config = deepcopy((extra_body or {}).get("generationConfig") or {})
+        if model_id == "gemini-nano-banana-3" and background:
+            generation_config.setdefault("imageConfig", {})["background"] = background.upper()
+        generation_config.setdefault("responseModalities", ["IMAGE"])
+        if size:
+            generation_config.setdefault("imageConfig", {})["imageSize"] = size
+        response = await self.fetch(
+            self._url(model_id, "generateContent"),
+            headers=_gemini_json_headers(self),
+            json_body=drop_none(
+                {
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": generation_config,
+                    **{key: value for key, value in dict(extra_body or {}).items() if key not in {"generationConfig", "parameters", "instance"}},
+                }
+            ),
+            timeout_ms=None,
+        )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return self._normalize_images(await response.json())
 
     async def edit(
@@ -2612,9 +2695,9 @@ class GeminiImagesClient(ImagesClient):
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
         del image_filenames, mask_filename, quality, output_format, moderation, user
-        model_id = model or "gemini-2.5-flash-image"
+        model_id = model or "gemini-3.1-flash-lite-image"
         if model_id.startswith("imagen-"):
-            raise UnsupportedFeatureError('Provider "gemini" exposes Imagen generation through images().generate; edit uses Gemini image models.')
+            _reject_imagen(model_id)
         images = image if isinstance(image, list) else [image]
         media_types = image_media_type if isinstance(image_media_type, list) else [image_media_type] * len(images)
         parts: list[dict[str, Any]] = [{"text": prompt}]
@@ -2650,7 +2733,7 @@ class GeminiImagesClient(ImagesClient):
             generation_config.setdefault("imageConfig", {})["imageSize"] = size
         response = await self.fetch(
             self._url(model_id, "generateContent"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=drop_none(
                 {
                     "contents": [{"role": "user", "parts": parts}],
@@ -2661,7 +2744,7 @@ class GeminiImagesClient(ImagesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return self._normalize_images(await response.json())
 
     async def variation(
@@ -2695,19 +2778,6 @@ class GeminiImagesClient(ImagesClient):
 
     def _normalize_images(self, payload: dict[str, Any]) -> ImagesResult:
         images: list[ProviderImage] = []
-        for prediction in payload.get("predictions") or []:
-            if not isinstance(prediction, dict):
-                continue
-            b64_json = prediction.get("bytesBase64Encoded") or prediction.get("imageBytes") or prediction.get("image", {}).get("imageBytes")
-            images.append(
-                ProviderImage(
-                    provider=self.provider,
-                    b64_json=str(b64_json) if b64_json else None,
-                    media_type=prediction.get("mimeType") or "image/png",
-                    revised_prompt=prediction.get("prompt") or prediction.get("revisedPrompt"),
-                    metadata=dict(prediction),
-                )
-            )
         for candidate in payload.get("candidates") or []:
             for part in ((candidate.get("content") or {}).get("parts") or []):
                 if part.get("thought") is True:
@@ -2728,7 +2798,7 @@ class GeminiImagesClient(ImagesClient):
 @dataclass(slots=True)
 class GeminiVideosClient(VideosClient):
     provider: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     base_url: str
     fetch: Fetcher
     vertex: bool = False
@@ -2736,14 +2806,12 @@ class GeminiVideosClient(VideosClient):
     def _url(self, model: str, action: str) -> str:
         if self.vertex:
             return f"{self.base_url}/publishers/google/models/{model}:{action}"
-        return f"{self.base_url}/models/{model}:{action}?key={self.api_key}"
+        return f"{self.base_url}/models/{model}:{action}"
 
     def _operation_url(self, name: str) -> str:
         if name.startswith("http://") or name.startswith("https://"):
             return name
-        if self.vertex:
-            return f"{self.base_url}/{name}"
-        return f"{self.base_url}/{name}?key={self.api_key}"
+        return f"{self.base_url}/{name}"
 
     async def generate(
         self,
@@ -2756,7 +2824,7 @@ class GeminiVideosClient(VideosClient):
     ) -> VideoOperation:
         response = await self.fetch(
             self._url(model, "predictLongRunning"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body={
                 "instances": [{"prompt": prompt, **dict((extra_body or {}).get("instance") or {})}],
                 "parameters": dict(config or {}),
@@ -2765,19 +2833,19 @@ class GeminiVideosClient(VideosClient):
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return self._normalize_operation(await response.json())
 
     async def get_operation(self, name: str, options: RetryOptions | None = None) -> VideoOperation:
         response = await self.fetch(
             self._operation_url(name),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json"} if name.startswith(("http://", "https://")) else _gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return self._normalize_operation(await response.json())
 
     async def wait_operation(
@@ -2800,12 +2868,12 @@ class GeminiVideosClient(VideosClient):
         response = await self.fetch(
             uri if uri.startswith("http") else self._operation_url(uri),
             method="GET",
-            headers={"content-type": "application/octet-stream"},
+            headers={"content-type": "application/octet-stream", **({} if uri.startswith("http") else _gemini_auth_headers(self))},
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         if hasattr(response, "content"):
             content = response.content
             if isinstance(content, bytes):
@@ -2825,7 +2893,7 @@ class GeminiVideosClient(VideosClient):
 @dataclass(slots=True)
 class GeminiMediaClient(MediaClient):
     provider: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     base_url: str
     fetch: Fetcher
     vertex: bool = False
@@ -2833,7 +2901,7 @@ class GeminiMediaClient(MediaClient):
     def _url(self, model: str) -> str:
         if self.vertex:
             return f"{self.base_url}/publishers/google/models/{model}:generateContent"
-        return f"{self.base_url}/models/{model}:generateContent?key={self.api_key}"
+        return f"{self.base_url}/models/{model}:generateContent"
 
     async def generate_music(
         self,
@@ -2847,7 +2915,7 @@ class GeminiMediaClient(MediaClient):
         request_parts = [{"text": prompt}, *[_map_part(part) for part in (parts or [])]]
         response = await self.fetch(
             self._url(model),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=drop_none(
                 {
                     "contents": [{"role": "user", "parts": request_parts}],
@@ -2857,7 +2925,7 @@ class GeminiMediaClient(MediaClient):
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         payload = await response.json()
         media: list[GeneratedMedia] = []
         text_parts: list[str] = []
@@ -2874,25 +2942,24 @@ class GeminiMediaClient(MediaClient):
 @dataclass(slots=True)
 class GeminiBatchesClient(BatchesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, path: str) -> str:
-        separator = "&" if "?" in path else "?"
-        return f"{self.base_url}/{path.lstrip('/')}{separator}key={self.api_key}"
+        return f"{self.base_url}/{path.lstrip('/')}"
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        model = str(body.get("model") or body.get("model_id") or "gemini-2.5-flash")
+        model = str(body.get("model") or body.get("model_id") or "gemini-3.5-flash-lite")
         payload = {key: value for key, value in body.items() if key not in {"model", "model_id"}}
         response = await self.fetch(
             self._url(f"models/{model}:batchGenerateContent"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=payload,
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return await response.json()
 
     async def create_embeddings(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
@@ -2900,24 +2967,24 @@ class GeminiBatchesClient(BatchesClient):
         payload = {key: value for key, value in body.items() if key not in {"model", "model_id"}}
         response = await self.fetch(
             self._url(f"models/{model}:batchEmbedContents"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=payload,
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return await response.json()
 
     async def retrieve(self, batch_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
         response = await self.fetch(
             self._url(batch_id),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return await response.json()
 
     async def list(
@@ -2931,23 +2998,23 @@ class GeminiBatchesClient(BatchesClient):
         response = await self.fetch(
             self._url(f"batches{('?' + query) if query else ''}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return await response.json()
 
     async def cancel(self, batch_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
         response = await self.fetch(
             self._url(f"{batch_id}:cancel"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body={},
             timeout_ms=options.timeout_ms if options else None,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return await response.json()
 
     async def wait(
@@ -2970,13 +3037,12 @@ class GeminiBatchesClient(BatchesClient):
 
 @dataclass(slots=True)
 class GeminiInteractionsClient(InteractionsClient):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
-        query = {"key": self.api_key, **dict(params or {})}
-        return f"{self.base_url}/{path.lstrip('/')}?{urlencode(query)}"
+        return _gemini_url_with_query(f"{self.base_url}/{path.lstrip('/')}", params)
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
         payload = deepcopy(body)
@@ -3005,14 +3071,14 @@ class GeminiInteractionsClient(InteractionsClient):
         async def send(body: dict[str, Any]) -> ResponseLike:
             response = await self.fetch(
                 self._url("interactions", {"alt": "sse"} if body.get("stream") else None),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body=body,
                 timeout_ms=options.timeout_ms if options else None,
                 stream=bool(body.get("stream")),
             )
             if response.status_code >= 400:
                 raise ProviderHTTPError(f"Interactions request failed with status {response.status_code}.",
-                                        response.status_code, response_body=await response.text())
+                                        response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
             return response
 
         return await g4.create_interaction(payload, send)
@@ -3031,13 +3097,13 @@ class GeminiInteractionsClient(InteractionsClient):
                 drop_none({"stream": stream, "last_event_id": last_event_id, "alt": "sse" if stream else None}),
             ),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
             stream=bool(stream),
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Gemini request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         return {"stream": response} if stream else await response.json()
 
     async def stream(
@@ -3083,13 +3149,12 @@ def _normalize_cached_content(payload: dict[str, Any]) -> CachedContent:
 
 @dataclass(slots=True)
 class GeminiCachedContentsClient:
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
-        query = urlencode({"key": self.api_key, **drop_none(dict(params or {}))})
-        return f"{self.base_url}/{path.lstrip('/')}?{query}"
+        return _gemini_url_with_query(f"{self.base_url}/{path.lstrip('/')}", drop_none(dict(params or {})))
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> CachedContent:
         model_id = str(body.get("model") or "").rsplit("/", 1)[-1]
@@ -3097,7 +3162,7 @@ class GeminiCachedContentsClient:
             raise UnsupportedFeatureError(f"{model_id} supports implicit caching only.")
         response = await self.fetch(
             self._url("cachedContents"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=deepcopy(body),
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3106,6 +3171,7 @@ class GeminiCachedContentsClient:
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_cached_content(await response.json())
 
@@ -3113,7 +3179,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url(name),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3122,6 +3188,7 @@ class GeminiCachedContentsClient:
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_cached_content(await response.json())
 
@@ -3135,7 +3202,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url("cachedContents", {"pageSize": page_size, "pageToken": page_token}),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3144,6 +3211,7 @@ class GeminiCachedContentsClient:
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return CachedContentListResult(
@@ -3161,7 +3229,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url(name),
             method="PATCH",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=deepcopy(body),
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3170,6 +3238,7 @@ class GeminiCachedContentsClient:
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_cached_content(await response.json())
 
@@ -3177,7 +3246,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url(name),
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3186,6 +3255,7 @@ class GeminiCachedContentsClient:
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return True
 
@@ -3194,7 +3264,7 @@ class GeminiCachedContentsClient:
 class GeminiRealtimeModel(RealtimeModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     realtime_url: str | None = None
@@ -3235,8 +3305,8 @@ class GeminiRealtimeModel(RealtimeModel):
             events = _gemini_realtime_parse_event(payload, background=background)
             return _live_transcripts(payload, events) if self.model_id == g4.LIVE_TRANSCRIBE else events
 
-        url = self.realtime_url or _gemini_realtime_url(self.base_url, self.api_key, resolved_config.provider_options)
-        headers = _gemini_realtime_headers(resolved_config.provider_options)
+        url = self.realtime_url or _gemini_realtime_url(self.base_url, resolved_config.provider_options)
+        headers = _gemini_realtime_headers(resolved_config.provider_options, None if self.realtime_url else self.api_key)
         factory = self.connection_factory or (lambda u, h, o: open_websocket_connection(u, headers=h, options=o))
         connection = await factory(url, headers, options)
 
@@ -3271,7 +3341,7 @@ class GeminiRealtimeModel(RealtimeModel):
         resolved_config = config or RealtimeSessionConfig()
         if self.model_id == g4.DUPLEX:
             raise UnsupportedFeatureError("Duplex requires Live Interactions authentication.")
-        url = self.auth_token_url or f"{self.base_url.replace('/v1beta', '')}/v1alpha/authTokens?key={self.api_key}"
+        url = self.auth_token_url or f"{self.base_url.replace('/v1beta', '')}/v1alpha/authTokens"
         provider_options = resolved_config.provider_options or {}
         live_connect_constraints = _gemini_realtime_live_connect_constraints(resolved_config, self.model_id)
         payload = drop_none(
@@ -3291,7 +3361,7 @@ class GeminiRealtimeModel(RealtimeModel):
             lambda: self.fetch(
                 url,
                 method="POST",
-                headers={"content-type": "application/json"},
+                headers={"content-type": "application/json"} if self.auth_token_url else _gemini_json_headers(self),
                 json_body=payload,
                 timeout_ms=options.timeout_ms if options else None,
             ),
@@ -3303,6 +3373,7 @@ class GeminiRealtimeModel(RealtimeModel):
                 f"Gemini request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         body = await response.json()
         auth_token = dict(body.get("authToken") or body)

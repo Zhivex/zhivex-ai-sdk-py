@@ -12,6 +12,7 @@ from typing import Any
 from .agent import Agent, AgentRunResult, run_agent
 from .agent_state import AgentRunState
 from .messages import create_text_message
+from ._usage import usage_details
 from .types import FinishReason, GenerateResult, JsonValue, LanguageModel, ModelCapabilities, ModelGenerateInput, StreamEvent, TokenUsage, ToolDefinition
 
 
@@ -486,6 +487,7 @@ def _usage_to_json(usage: TokenUsage | None) -> dict[str, JsonValue] | None:
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,
         "total_tokens": usage.total_tokens,
+        **usage_details(usage),
     }
 
 

@@ -4,7 +4,7 @@ Contract support, installed-wheel execution, protected live certification, and p
 
 ## Reviewed release
 
-The current policy is `docs/provider-certification-policy.json`. It requires the published 0.23.0 wheel:
+The published support matrix reads `docs/provider-certification-policy.json`. It requires the published 0.23.0 wheel:
 
 - source: `b129bb5a4741dc0bc235b3b7749d647195758f7b`
 - wheel SHA256: `ccf02e9727edbfbd9bb4019efcfe646b21c31e97d384037ed24b723e1662a464`
@@ -13,6 +13,12 @@ The current policy is `docs/provider-certification-policy.json`. It requires the
 Each target records its model and required operations. The validator rejects a different version, source revision, or artifact hash. A successful local run is `integration-only`; only retained GitHub Actions evidence can be `certified`. Successful records older than 30 days become `stale`, including local integrations. Missing, failed, blocked, or unsupported evidence never certifies a provider.
 
 The JSON Schema rejects unknown fields. Evidence excludes secrets, endpoints, prompts, and model responses; diagnostics use bounded machine codes. Evidence files are reviewed inputs: setting `platform=github-actions` is not cryptographic authentication. Maintainers must obtain records from the linked protected run and verify its conclusion and artifact before committing them.
+
+## Current certification runs
+
+New runs use `docs/provider-certification-current-policy.json`. It keeps the ten targets and their operations, expects models that the catalog lists as stable, and pins no release. `scripts/prepare_provider_certification.py` binds it to one wheel and commit, writing a smoke policy and a certification policy with that exact artifact identity. The workflow builds the wheel from the dispatched `main` commit, as the realtime certification workflow does.
+
+To publish new results in the support matrix, replace `docs/provider-certification-policy.json` with the bound `certification-policy.json` from a run, list the reviewed evidence files, and regenerate the docs. Every listed record must share that artifact identity.
 
 ## Current versus historical evidence
 
@@ -32,23 +38,23 @@ A required target returns nonzero unless current and certified. A valid blocked/
 
 ## Protected cohorts
 
-The manual `Tier-1 provider certification` workflow selects one of ten targets, verifies and installs the reviewed published wheel, then runs only bounded synthetic operations. Policies live at `docs/releases/0.23.0-hu7-*-smoke-policy.json` and `docs/releases/0.23.0-hu8-*-smoke-policy.json`.
+The manual `Tier-1 provider certification` workflow selects one of ten targets, builds and installs a wheel from `main`, binds the current policy to it, then runs only bounded synthetic operations. The historical policies live at `docs/releases/0.23.0-hu7-*-smoke-policy.json` and `docs/releases/0.23.0-hu8-*-smoke-policy.json`.
 
 - HU7: OpenAI, Anthropic, Azure OpenAI, Gemini, Vertex. Required: generation, streaming, structured output, agent tool loop.
 - HU8: Qwen, Kimi, DeepSeek, Meta Standard, vLLM. Qwen/Kimi/DeepSeek mark portable retrieval unsupported; Meta/vLLM require retrieval in addition to the four operations.
 
-Configure the `provider-certification` GitHub environment using the exact secret/variable names declared in the workflow. Azure and vLLM need reviewed deployment IDs; Vertex needs a token and project. A deployment model must match its policy. vLLM is deployment-specific: the historical Qwen2.5 1.5B fixture needs automatic tool choice and the Hermes parser; installing Docker alone is not certification.
+Configure the `provider-certification` GitHub environment using the exact secret/variable names declared in the workflow. Azure and vLLM need reviewed deployment IDs; Vertex needs a token and project. Vertex certification uses `gemini-4-hydrogen`, which needs `global` (the default), `us` or `eu`. vLLM is deployment-specific: the historical Qwen2.5 1.5B fixture needs automatic tool choice and the Hermes parser; installing Docker alone is not certification.
 
 After the workflow is integrated and the protected environment is configured:
 
 ```bash
-gh workflow run provider-certification.yml -f provider=meta
+gh workflow run provider-certification.yml --ref main -f provider=meta
 ```
 
 Inspect the run conclusion; download and review the target artifact, replace only the matching current evidence record, then regenerate docs. Failed runs preserve blocker/failure evidence with 30-day retention. Local runs must never be relabeled as protected runs.
 
 ## Local integration
 
-Install the exact published wheel into a fresh environment. Set `ZHIVEX_SMOKE_USE_INSTALLED=1`, `ZHIVEX_SMOKE_STRICT=1`, `ZHIVEX_SMOKE_AGENTS=1`, `ZHIVEX_SMOKE_PORTABLE_CERTIFICATION=1`, `ZHIVEX_SMOKE_META_CERTIFICATION=1`, and `ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS=1`. Select one provider and its model with `ZHIVEX_SMOKE_PROVIDERS` and the matching `ZHIVEX_SMOKE_*_MODEL`. Point `ZHIVEX_RELEASE_SMOKE_POLICY` at its reviewed policy, `ZHIVEX_SMOKE_ARTIFACT_PATH` at the wheel, and `ZHIVEX_SMOKE_EVIDENCE_PATH` at its evidence file.
+Build or download a wheel for the checked-out version and install it into a fresh environment. Set `ZHIVEX_SMOKE_USE_INSTALLED=1`, `ZHIVEX_SMOKE_STRICT=1`, `ZHIVEX_SMOKE_AGENTS=1`, `ZHIVEX_SMOKE_PORTABLE_CERTIFICATION=1`, `ZHIVEX_SMOKE_META_CERTIFICATION=1`, and `ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS=1`. Run `python scripts/prepare_provider_certification.py --provider openai --wheel dist/<wheel> --revision "$(git rev-parse HEAD)" --output-dir dist/certification` and export the variables it prints. Supply the deployment model yourself for Azure and vLLM.
 
-Run `scripts/run_live_smoke.py` with the fresh environment's Python. Source tests and candidate wheels are separate from the installed published wheel. Gemini certification excludes native token-count/media calls and uses low reasoning for 3.8; these native operations are outside the portable cohort contract. Provider timeouts/unavailability remain explicit blockers rather than successes.
+Run `scripts/run_live_smoke.py` with the fresh environment's Python. Source tests and candidate wheels are separate from the installed published wheel. Gemini certification excludes native token-count/media calls and uses low reasoning for 3.8 and `gemini-4-hydrogen`; these native operations are outside the portable cohort contract. Provider timeouts/unavailability remain explicit blockers rather than successes.

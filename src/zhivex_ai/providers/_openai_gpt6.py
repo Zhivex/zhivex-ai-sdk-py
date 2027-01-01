@@ -13,10 +13,11 @@ from ..messages import validate_message_parts
 from ..runtime import with_retry
 from ..types import FilePart, GenerateResult, ModelGenerateInput, StreamEvent
 from ._chat_completions import ChatCompletionsResultMixin, _image_url, chat_messages
+from ._model_families import gpt6_base, gpt6_kind
 from ._openai_astra63 import ASTRA_63
 from ._payload import drop_none
 from .openai_compat import (
-    OpenAICompatibleLanguageModel, _OPENAI_GPT6_PROFILES, _map_reasoning, _map_structured_output, _parse_json_error,
+    OpenAICompatibleLanguageModel, _map_reasoning, _map_structured_output, _parse_json_error,
     _gpt6_responses_options, _validate_openai_response_body,
 )
 
@@ -25,17 +26,6 @@ def _chat_file(part: FilePart) -> dict[str, Any]:
     if not part.file_id:
         raise UnsupportedFeatureError("GPT-6 Chat file inputs require a file_id. Use Responses for inline files.")
     return {"type": "file", "file": {"file_id": part.file_id}}
-
-
-def _validate_unprofiled_input(input: ModelGenerateInput, options: dict[str, Any], model_id: str) -> None:
-    text = options.get("text")
-    formats = [options.get("response_format"), text.get("format") if isinstance(text, dict) else None]
-    advanced = {"tools", "tool_choice", "reasoning", "reasoning_effort", "multi_agent", "parallel_tool_calls"}
-    if (input.tools or input.tool_choice is not None or input.reasoning is not None
-            or input.structured_output is not None and input.structured_output.mode == "native"
-            or any(options.get(key) for key in advanced)
-            or any(isinstance(fmt, dict) and fmt.get("type") in ("json_object", "json_schema") for fmt in formats)):
-        raise UnsupportedFeatureError(f'OpenAI model "{model_id}" has no declared GPT-6 profile.')
 
 
 @dataclass
@@ -80,7 +70,7 @@ class _OpenAIChat(ChatCompletionsResultMixin):
                 json_body=drop_none(body), timeout_ms=input.timeout_ms, stream=stream,
             )
             if response.status_code >= 400:
-                raise _parse_json_error(self.provider, response.status_code, await response.text())
+                raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
             return response
 
         backoff = input.retry_backoff_ms if input.retry_backoff_ms is not None else 250
@@ -99,15 +89,20 @@ class OpenAIGpt6LanguageModel(OpenAICompatibleLanguageModel):
         for field in ("model", "stream"):
             if field in options:
                 raise ValidationError(f"OpenAI {field} is selected by the model or operation.")
-        if self.model_id.strip().lower() not in _OPENAI_GPT6_PROFILES:
-            _validate_unprofiled_input(input, options, self.model_id)
-            return mode, replace(input, provider_options=options)
+        kind = gpt6_kind(self.model_id) if self.provider == "openai" else "general"
+        if mode == "chat" and kind != "general":
+            raise UnsupportedFeatureError(f'OpenAI model "{self.model_id}" requires the Responses API.')
+        if kind == "restricted" and (
+            input.tools or input.tool_choice is not None
+            or any(options.get(key) for key in ("tools", "tool_choice", "multi_agent", "parallel_tool_calls"))
+        ):
+            raise UnsupportedFeatureError(f'OpenAI model "{self.model_id}" does not declare tool support.')
         for message in input.messages:
             for part in message.parts:
                 if isinstance(part, FilePart) and self.provider == "azure-openai":
                     raise UnsupportedFeatureError("Azure GPT-6.2 and 6.3 accept only text and image inputs.")
                 if isinstance(part, FilePart) and (part.media_type or "").strip().lower().startswith(("video/", "audio/")):
-                    if self.model_id.strip().lower() != ASTRA_63 or mode != "responses":
+                    if kind != "general" or gpt6_base(self.model_id) != ASTRA_63 or mode != "responses":
                         raise UnsupportedFeatureError("Audio and video inputs require GPT-6.3 Astra on Responses.")
                 if isinstance(part, FilePart) and part.file_uri:
                     raise UnsupportedFeatureError("OpenAI file inputs use file_id, data or url.")

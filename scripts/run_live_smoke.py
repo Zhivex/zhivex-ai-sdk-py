@@ -505,6 +505,10 @@ def _openai_smoke_reasoning(model_id: str) -> ReasoningConfig | None:
     return None
 
 
+def _gemini_smoke_reasoning(model_id: str) -> ReasoningConfig | None:
+    return ReasoningConfig(effort="low") if model_id.startswith(("gemini-3.8", "gemini-4-hydrogen")) else None
+
+
 def _safe_error_message(error: BaseException) -> str:
     message = str(error)
     secret_markers = (
@@ -642,7 +646,9 @@ async def _run_agent_tool_smoke(*, provider: str, model: LanguageModel) -> None:
             else _openai_smoke_reasoning(model.model_id)
             if provider == "openai"
             else ReasoningConfig(effort="low")
-            if provider == "meta" or (provider in {"gemini", "vertex"} and model.model_id.startswith("gemini-3.8"))
+            if provider == "meta"
+            else _gemini_smoke_reasoning(model.model_id)
+            if provider in {"gemini", "vertex"}
             else None
         ),
         max_retries=1,
@@ -788,7 +794,7 @@ async def _run_gemini() -> tuple[str, bool, str, bool]:
         )
     provider = create_gemini()
     language_model = provider(model)
-    reasoning = ReasoningConfig(effort="low") if model.startswith("gemini-3.8") else None
+    reasoning = _gemini_smoke_reasoning(model)
     result = await generate_text(
         model=language_model,
         prompt="Reply with exactly GEMINI_SMOKE_OK.",
@@ -926,10 +932,13 @@ async def _run_vertex() -> tuple[str, bool, str, bool]:
         )
     provider = create_vertex(project_id=project_id, location=location)
     language_model = provider(model)
+    # Vertex 3.8 certification historically ran generation and streaming at the default effort.
+    reasoning = _gemini_smoke_reasoning(model) if model.startswith("gemini-4") else None
     result = await generate_text(
         model=language_model,
         prompt="Reply with exactly VERTEX_SMOKE_OK.",
         max_tokens=512,
+        reasoning=reasoning,
         max_retries=1,
         retry_backoff_ms=250,
         timeout_ms=20_000,
@@ -961,7 +970,7 @@ async def _run_vertex() -> tuple[str, bool, str, bool]:
             media_details.append(f"media={media_model}")
     certification_ran = _enabled("ZHIVEX_SMOKE_PORTABLE_CERTIFICATION")
     if certification_ran:
-        await _run_portable_certification(provider="vertex", model=language_model)
+        await _run_portable_certification(provider="vertex", model=language_model, reasoning=reasoning)
         media_details.append("portable-certification=ok")
     agent_ran = _enabled("ZHIVEX_SMOKE_AGENTS")
     if agent_ran:

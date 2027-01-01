@@ -367,7 +367,7 @@ async def test_vertex_location_and_version_limits_and_surface_validation():
     for name in ("gemini-4-live", "gemini-4-live-translate"):
         with pytest.raises(UnsupportedFeatureError):
             regional(name)
-        with pytest.raises(UnsupportedFeatureError):
+        with pytest.raises(UnsupportedFeatureError if name == "gemini-4-live" else ConfigurationError):
             regional.realtime_model(name)
     provider = client("vertex", fetch, location="eu", api_version="v1")
     with pytest.raises(ConfigurationError, match="v1beta1"):

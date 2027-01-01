@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Callable
+from contextvars import ContextVar
 from typing import Any, Generic, Self, TypeVar
 
 from .errors import ValidationError
@@ -14,6 +15,9 @@ ResultT = TypeVar("ResultT")
 # Preserve full replay by default on the Stable surface. Servers should set
 # an explicit event limit (for example 4096) for request-owned streams.
 DEFAULT_STREAM_BUFFER_SIZE: int | None = None
+# Lets an adapter report provider activity while it holds events back, so
+# gateway timeouts measure real silence.
+stream_activity: ContextVar[Callable[[], None] | None] = ContextVar("zhivex_stream_activity", default=None)
 
 
 class Broadcast(Generic[EventT]):
@@ -81,6 +85,14 @@ class OwnedStream(Generic[ResultT]):
             self._runner.cancel()
         await asyncio.gather(self._runner, return_exceptions=True)
         await self._broadcast.close()
+
+    async def _raise_for_failure(self) -> None:
+        """Raise the producer's failure without transferring cancellation to it."""
+        await asyncio.wait({self._runner})
+        if not self._runner.cancelled():
+            error = self._runner.exception()
+            if error is not None:
+                raise error
 
     async def __aenter__(self) -> Self:
         return self

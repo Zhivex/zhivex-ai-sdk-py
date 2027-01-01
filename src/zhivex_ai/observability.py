@@ -92,6 +92,9 @@ class TokenPricing:
     output_cost_per_1k_tokens: float | None = None
     total_cost_per_1k_tokens: float | None = None
     currency: str = "USD"
+    # Unset cache rates fall back to input_cost_per_1k_tokens.
+    cached_input_cost_per_1k_tokens: float | None = None
+    cache_write_input_cost_per_1k_tokens: float | None = None
 
 
 @dataclass(slots=True)
@@ -316,11 +319,20 @@ def create_agent_trace_artifact(
 def estimate_token_cost(usage: TokenUsage | None, pricing: TokenPricing) -> CostEstimate:
     if usage is None:
         return CostEstimate(currency=pricing.currency, usage=None)
-    input_cost = (
-        (usage.input_tokens or 0) / 1000 * pricing.input_cost_per_1k_tokens
-        if pricing.input_cost_per_1k_tokens is not None
-        else None
-    )
+    input_cost = None
+    if pricing.input_cost_per_1k_tokens is not None:
+        rate = pricing.input_cost_per_1k_tokens
+        remaining = usage.input_tokens or 0
+        cache_cost = 0.0
+        for tokens, cache_rate in (
+            (usage.cached_input_tokens, pricing.cached_input_cost_per_1k_tokens),
+            (usage.cache_write_input_tokens, pricing.cache_write_input_cost_per_1k_tokens),
+        ):
+            if tokens and cache_rate is not None:
+                billed = min(max(tokens, 0), max(remaining, 0))
+                remaining -= billed
+                cache_cost += billed / 1000 * cache_rate
+        input_cost = remaining / 1000 * rate + cache_cost
     output_cost = (
         (usage.output_tokens or 0) / 1000 * pricing.output_cost_per_1k_tokens
         if pricing.output_cost_per_1k_tokens is not None

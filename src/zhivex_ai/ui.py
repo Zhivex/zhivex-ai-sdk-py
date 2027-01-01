@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
+from ._streaming import OwnedStream
+from ._usage import usage_details
 from .errors import ParseError, ValidationError
 from .types import (
     CodeExecutionResultPart,
@@ -216,6 +218,7 @@ def _usage_from_dict(value: dict[str, Any] | None) -> TokenUsage | None:
         input_tokens=value.get("input_tokens"),
         output_tokens=value.get("output_tokens"),
         total_tokens=value.get("total_tokens"),
+        **usage_details(value),
     )
 
 
@@ -366,6 +369,7 @@ def to_ui_message_stream(
     resolved_id = message_id or _random_id()
 
     async def generator():
+        reported = False
         async for event in event_stream:
             if event.type == "text-delta":
                 yield UIMessageTextChunk(message_id=resolved_id, text_delta=event.text_delta)
@@ -400,7 +404,15 @@ def to_ui_message_stream(
                     usage=getattr(event, "usage", None),
                 )
             elif event.type == "error":
+                reported = True
                 message = await _client_error_message(event.error, error_mapper)
+                yield UIMessageErrorChunk(message_id=resolved_id, error=ToolExecutionError(message=message))
+        # Object streams report parse and validation failures only through collect().
+        if not reported and isinstance(source, OwnedStream):
+            try:
+                await source._raise_for_failure()
+            except Exception as error:
+                message = await _client_error_message(error, error_mapper)
                 yield UIMessageErrorChunk(message_id=resolved_id, error=ToolExecutionError(message=message))
 
     return generator()

@@ -29,6 +29,10 @@ and metadata alerts; leaving the filter out includes all catalog providers.
 Status 1 means at least one pricing or metadata alert; status 0 means none. Invalid
 options return status 2. `--metadata-max-age-days 0` flags any earlier date.
 
+Add `--retirements` to include `retirement_alerts` for active entries whose
+`retirement_date` falls within `--within-days` (`upcoming`) or has arrived
+(`passed`). See the [January 1 refresh](../MODEL_REFRESH_2027_01_01.md).
+
 The check detects age and inconsistent dates, **not new upstream releases, API
 schema changes, retired aliases or missing model IDs**. It also cannot establish
 that source links still describe the same behavior. Review the provider's primary

@@ -299,7 +299,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -365,7 +365,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -428,7 +428,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -489,7 +489,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -552,7 +552,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -617,7 +617,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -1209,7 +1209,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -2511,7 +2511,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -2577,7 +2577,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -2640,7 +2640,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -2701,7 +2701,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -2764,7 +2764,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -2829,7 +2829,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -3421,7 +3421,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -4723,7 +4723,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -4789,7 +4789,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -4852,7 +4852,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -4913,7 +4913,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -4976,7 +4976,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -5041,7 +5041,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
@@ -5633,7 +5633,7 @@
         "total_tokens": 7
       },
       "finish": [
-        "stop",
+        "tool-calls",
         "completed"
       ]
     },
