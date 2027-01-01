@@ -158,9 +158,12 @@ class VertexChatLanguageModel(ChatCompletionsResultMixin):
     provider: str = "vertex"
     raw_predict: bool = False
 
+    def _build_body(self, input: ModelGenerateInput, stream: bool) -> dict[str, Any]:
+        return _body(self.model_id, input, stream)
+
     async def _send(self, input: ModelGenerateInput, stream: bool) -> Any:
         validate_message_parts(self, input.messages)
-        body = _body(self.model_id, input, stream)
+        body = self._build_body(input, stream)
         url = f"{self.base_url}/chat/completions"
         if self.raw_predict:
             publisher, model = self.model_id.split("/", 1)

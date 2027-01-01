@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 import json
 import os
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
@@ -18,6 +18,7 @@ from ..schema import create_schema_adapter
 from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
+    FilePart,
     GenerateResult,
     ImagePart,
     LanguageModel,
@@ -38,6 +39,10 @@ from ..types import (
     ToolChoiceName,
     ToolResultPart,
 )
+from ..realtime import RealtimeConnectionFactory
+from ._deepseek_tools import install_deepseek_tools
+from ._deepseek_files import DeepSeekFilesClient, deepseek_file_content
+from ._model_families import is_later_deepseek
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
 
 
@@ -50,6 +55,20 @@ DEEPSEEK_VISION_MODELS = frozenset({
     "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp",
 })
 DEEPSEEK_RETIRED_MODELS = frozenset({"deepseek-chat", "deepseek-reasoner"})
+DEEPSEEK_MAX_OUTPUT_TOKENS = 393_216
+
+
+def _is_later(model_id: str) -> bool:
+    return model_id not in DEEPSEEK_VISION_MODELS and is_later_deepseek(model_id)
+
+
+def _supports_app_features(model_id: str) -> bool:
+    """Web tools and file input, documented for deepseek-flash."""
+    return model_id == "deepseek-flash" or _is_later(model_id)
+
+
+def _is_forced_tool_choice(tool_choice: Any) -> bool:
+    return tool_choice is not None and tool_choice not in ("auto", "none")
 
 DEEPSEEK_AGENT_CAPABILITIES = AgentCapabilities(
     support_tier="tier-b",
@@ -164,9 +183,9 @@ def _to_chat_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
         content = _message_text(message)
         if content is not None:
             payload["content"] = content
-        if any(isinstance(part, ImagePart) for part in message.parts):
+        if any(isinstance(part, (ImagePart, FilePart)) for part in message.parts):
             if message.role != "user":
-                raise UnsupportedFeatureError("DeepSeek vision accepts images only in user messages.")
+                raise UnsupportedFeatureError("DeepSeek accepts images and files only in user messages.")
             blocks: list[dict[str, Any]] = []
             for part in message.parts:
                 if isinstance(part, TextPart):
@@ -180,6 +199,8 @@ def _to_chat_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
                     if not url.startswith("data:") and (urlparse(url).scheme not in {"http", "https"} or len(url) > 8192):
                         raise ValidationError("DeepSeek image URLs must use HTTP(S) and contain at most 8192 characters.")
                     blocks.append({"type": "image_url", "image_url": {"url": url}})
+                elif isinstance(part, FilePart):
+                    blocks.append(deepseek_file_content(part))
             payload["content"] = blocks
 
         tool_calls = [part.tool_call for part in message.parts if isinstance(part, ToolCallPart)]
@@ -269,7 +290,7 @@ def _map_tools(
     mapped: list[dict[str, Any]] = []
     for definition in tools.values():
         if is_hosted_tool_definition(definition):
-            if (model_id != "deepseek-flash" or definition.provider != "deepseek"
+            if (not _supports_app_features(model_id) or definition.provider != "deepseek"
                     or definition.type not in {"deepseek_web_search", "deepseek_read_url"}):
                 raise UnsupportedFeatureError("DeepSeek hosted web tools require deepseek-flash.")
             if definition.config or definition.requires_approval:
@@ -319,19 +340,15 @@ def _map_tool_choice(tool_choice: str | ToolChoiceName | None) -> str | dict[str
     }
 
 
-def _normalize_reasoning_effort(value: Any, *, flash_v41: bool = False) -> str:
-    if flash_v41:
-        mapping = {"minimal": "low", "low": "low", "medium": "high",
-                   "high": "high", "xhigh": "high", "max": "max", "ultra": "max"}
-        if isinstance(value, str) and value in mapping:
-            return mapping[value]
-        raise UnsupportedFeatureError("Unsupported DeepSeek V4.1 reasoning effort.")
-    if value in {"low", "medium", "high"}:
-        return "high"
-    if value in {"xhigh", "max"}:
-        return "max"
+_DEEPSEEK_EFFORTS = {"minimal": "low", "low": "low", "medium": "high",
+                     "high": "high", "xhigh": "high", "max": "max", "ultra": "max"}
+
+
+def _normalize_reasoning_effort(value: Any) -> str:
+    if isinstance(value, str) and value in _DEEPSEEK_EFFORTS:
+        return _DEEPSEEK_EFFORTS[value]
     raise UnsupportedFeatureError(
-        f'DeepSeek reasoning effort must be low, medium, high, xhigh, or max; received "{value}".'
+        f'DeepSeek reasoning effort must be minimal, low, medium, high, xhigh, or max; received "{value}".'
     )
 
 
@@ -346,13 +363,13 @@ def _validate_thinking_option(value: Any) -> dict[str, str]:
 def _resolve_thinking(
     input: ModelGenerateInput,
     provider_options: dict[str, Any],
-    *, flash_v41: bool = False,
+    *, flash_v41: bool = False, lenient_top_p: bool = False,
 ) -> tuple[dict[str, str] | None, str | None, bool]:
     option_thinking = provider_options.pop("thinking", None)
     option_effort = provider_options.pop("reasoning_effort", None)
     option_tool_choice = provider_options.get("tool_choice")
     option_sampling = set(_DEEPSEEK_SAMPLING_FIELDS.intersection(provider_options))
-    if flash_v41:
+    if flash_v41 or lenient_top_p:
         option_sampling.discard("top_p")
 
     if input.reasoning is not None:
@@ -365,12 +382,12 @@ def _resolve_thinking(
             raise UnsupportedFeatureError('Provider "deepseek" does not support "reasoning.budgetTokens".')
         if input.reasoning.effort == "none":
             return {"type": "disabled"}, None, False
-        if input.reasoning.effort is None or (input.reasoning.effort == "minimal" and not flash_v41):
+        if input.reasoning.effort is None:
             raise UnsupportedFeatureError(
-                'Provider "deepseek" does not support reasoning effort "minimal"; '
-                "use low, medium, high, xhigh, max, or none."
+                'Provider "deepseek" requires a reasoning effort; '
+                "use minimal, low, medium, high, xhigh, max, or none."
             )
-        effort = _normalize_reasoning_effort(input.reasoning.effort, flash_v41=flash_v41)
+        effort = _normalize_reasoning_effort(input.reasoning.effort)
         return {"type": "enabled"}, effort, True
 
     if option_thinking is not None:
@@ -381,22 +398,24 @@ def _resolve_thinking(
                 'DeepSeek provider option "reasoning_effort" cannot be combined with thinking disabled.'
             )
         configured_effort = (
-            _normalize_reasoning_effort(option_effort, flash_v41=flash_v41)
+            _normalize_reasoning_effort(option_effort)
             if option_effort is not None
             else None
         )
         return thinking, configured_effort, enabled
 
+    if option_effort == "none":
+        return {"type": "disabled"}, None, False
     if option_effort is not None:
-        return {"type": "enabled"}, _normalize_reasoning_effort(option_effort, flash_v41=flash_v41), True
+        return {"type": "enabled"}, _normalize_reasoning_effort(option_effort), True
 
     # V4 defaults to thinking. Disable it implicitly when the caller requests a
     # setting that DeepSeek documents as incompatible with thinking mode, so the
     # portable temperature and tool-choice contracts remain effective.
     if (
         input.temperature is not None
-        or input.tool_choice is not None
-        or option_tool_choice is not None
+        or _is_forced_tool_choice(input.tool_choice)
+        or _is_forced_tool_choice(option_tool_choice)
         or bool(option_sampling)
     ):
         return {"type": "disabled"}, None, False
@@ -459,12 +478,19 @@ def _chat_body(
         top_p = provider_options["top_p"]
         if isinstance(top_p, bool) or not isinstance(top_p, (int, float)) or not 0.95 <= top_p <= 1:
             raise ValidationError("DeepSeek V4.1 top_p must be between 0.95 and 1.")
-    thinking, reasoning_effort, thinking_enabled = _resolve_thinking(input, provider_options, flash_v41=model_id in DEEPSEEK_VISION_MODELS)
+    if (model_id in DEEPSEEK_CURRENT_MODELS or model_id in DEEPSEEK_VISION_MODELS) and (
+        input.max_tokens is not None and input.max_tokens > DEEPSEEK_MAX_OUTPUT_TOKENS
+    ):
+        raise ValidationError(f"DeepSeek max_tokens cannot exceed {DEEPSEEK_MAX_OUTPUT_TOKENS}.")
+    later = _is_later(model_id)
+    thinking, reasoning_effort, thinking_enabled = _resolve_thinking(
+        input, provider_options, flash_v41=model_id in DEEPSEEK_VISION_MODELS, lenient_top_p=later,
+    )
     if model_id in DEEPSEEK_VISION_MODELS and not thinking_enabled and provider_options.get("top_p", 1) != 1:
         raise UnsupportedFeatureError("DeepSeek V4.1 ignores custom top_p with thinking disabled.")
     if thinking_enabled:
         sampling_fields = set(_DEEPSEEK_SAMPLING_FIELDS.intersection(provider_options))
-        if model_id in DEEPSEEK_VISION_MODELS:
+        if model_id in DEEPSEEK_VISION_MODELS or later:
             sampling_fields.discard("top_p")
         incompatible = sorted(sampling_fields)
         if input.temperature is not None:
@@ -475,10 +501,10 @@ def _chat_body(
                 + ", ".join(dict.fromkeys(incompatible))
                 + "."
             )
-        if input.tool_choice is not None or provider_options.get("tool_choice") is not None:
+        if _is_forced_tool_choice(input.tool_choice) or _is_forced_tool_choice(provider_options.get("tool_choice")):
             raise UnsupportedFeatureError(
-                "DeepSeek V4 does not accept tool_choice while thinking is enabled. "
-                'Use reasoning=ReasoningConfig(effort="none") or omit tool_choice.'
+                "DeepSeek does not accept required or named tool_choice while thinking is enabled. "
+                'Use reasoning=ReasoningConfig(effort="none") or tool_choice="auto".'
             )
 
     messages = _to_chat_messages(input.messages)
@@ -773,6 +799,8 @@ def create_deepseek(
     api_key: str | None = None,
     base_url: str | None = None,
     fetch: Fetcher | None = None,
+    api_mode: Literal["chat", "responses"] = "chat",
+    realtime_connection_factory: RealtimeConnectionFactory | None = None,
 ) -> ProviderBundle:
     resolved_key = api_key or os.getenv("DEEPSEEK_API_KEY")
     if not resolved_key:
@@ -793,12 +821,21 @@ def create_deepseek(
             base_url=resolved_base_url,
             fetch=requester,
             capabilities=replace(
-                DEEPSEEK_CHAT_CAPABILITIES, vision=model_id in DEEPSEEK_VISION_MODELS,
-                web_search=model_id == "deepseek-flash",
-                agent_capabilities=replace(DEEPSEEK_AGENT_CAPABILITIES, hosted_web_search=model_id == "deepseek-flash"),
+                DEEPSEEK_CHAT_CAPABILITIES, vision=model_id in DEEPSEEK_VISION_MODELS or _is_later(model_id),
+                files=_supports_app_features(model_id),
+                web_search=_supports_app_features(model_id),
+                agent_capabilities=replace(
+                    DEEPSEEK_AGENT_CAPABILITIES, hosted_web_search=_supports_app_features(model_id),
+                ),
             ),
         ),
+        files_client_factory=lambda: DeepSeekFilesClient(
+            provider="deepseek", api_key=resolved_key,
+            base_url=resolved_base_url.removesuffix("/beta"), fetch=requester,
+        ),
     )
+    install_deepseek_tools(native, api_key=resolved_key, base_url=resolved_base_url, fetch=requester,
+                           api_mode=api_mode, connection_factory=realtime_connection_factory)
     return create_provider_bundle(
         name="deepseek",
         native=native,

@@ -6,6 +6,12 @@
 
 The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) changes how unprofiled model IDs are handled. General GPT-6.2 and later IDs now accept tools and structured output, and later Kimi K3, Claude and Gemini IDs follow their family's request rules. Requests to those IDs that relied on the older handling may now be validated before dispatch.
 
+Vertex `<publisher>/<model>` IDs that used to reach the Gemini endpoint now follow the [third-party routing rules](docs/providers/vertex-partner-models.md#behavior-changes) or fail before dispatch.
+
+`create_bedrock` gains optional keyword arguments. Recognized model families change some request behavior, listed under [Bedrock behavior changes](docs/providers/bedrock.md#behavior-changes).
+
+The [shared decisions contract](docs/DECISIONS.md) is additive and Beta, and ships only in the new `zhivex_ai.decisions` namespace. The raw Gemini decisions client keeps its behavior.
+
 The [0.32.0 candidate](docs/releases/0.32.0.md) adds model profiles and the Beta catalog surface `decisions`. Consumers matching `ModelApiSurface` exhaustively should handle this value. Exact IDs can now trigger model-specific validation. Legacy model IDs remain distinct catalog records. The SDK catalog alias `gemini-flash-latest` now resolves to 3.8 on both hosts.
 
 `ModelPricing.next_pricing` is an optional trailing field. Existing single-window prices and serialized records remain valid. Use `for_date()` to get the active window. The original fields still describe the first window. A successor must use the same currency and start the day after the previous inclusive end date.
@@ -79,6 +85,8 @@ The stable surface is defined in [STABILITY.md](./STABILITY.md) and enforced by 
 The package root is a compatibility aggregator for the current Beta release line, while focused namespaces expose optional product areas:
 
 - `zhivex_ai.evals`
+- `zhivex_ai.model_profiles`
+- `zhivex_ai.decisions`
 - `zhivex_ai.workflows`
 - `zhivex_ai.integrations.protocols`
 - `zhivex_ai.experimental`
@@ -211,3 +219,23 @@ The gateway records `"content-filter"` results as refusals. `GatewayConfig.strea
 `TokenUsage` adds `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` as trailing optional fields that default to `None`. Existing constructors and persisted payloads keep working, and older readers ignore the extra keys. `dataclasses.asdict(usage)` now returns six keys. `TokenPricing` adds two trailing optional cache rates.
 
 `input_tokens` and `output_tokens` are inclusive on every provider. For Gemini and Vertex, `output_tokens` now includes thinking tokens. For Anthropic and Bedrock, `input_tokens` and `total_tokens` now include cached input. To recover the earlier exclusive counts, subtract `reasoning_tokens` from Gemini `output_tokens`, or subtract `cached_input_tokens` and `cache_write_input_tokens` from Anthropic and Bedrock `input_tokens`. Usage stored before this change keeps its original counts.
+
+## Media migration
+
+OpenAI `gpt-realtime-*` IDs passed to `speech_model()` now use the Realtime API, which needs the `realtime` extra and returns WAV by default. Legacy TTS IDs keep their route. `gpt-live-*` IDs passed to `realtime_model()` now use `/live/sessions`. See the [media guide](docs/providers/media.md).
+
+`qwen-audio-3*` and later IDs now use the DashScope media APIs, whose `provider_options` differ from Qwen3-TTS and Qwen3-ASR. Older IDs keep their routes.
+
+DeepSeek keeps Chat Completions by default. `create_deepseek(api_mode="responses")` opts into the Responses route, which rejects strict tools, prefix completion and Chat-only options such as `stop`.
+
+OpenRouter speech for dedicated TTS models now uses `/audio/speech` and defaults to PCM; replace `provider_options["audio"]["format"]` with `response_format`. `openai/*` and `google/lyria*` keep the previous route. Later Gemini media IDs inherit their family contract, so a live-only ID such as `gemini-live-2` is rejected on text routes.
+
+## Provider factory controls and reasoning continuity
+
+`create_gemini(store=...)` and `create_anthropic(prefix_mismatch_behavior=...)` are additive keyword-only arguments. Existing calls keep working.
+
+- `create_gemini()` now sends `store=false` on Generate Content requests. Pass `store=None` to omit the field and follow the project setting, as before.
+- `prefix_mismatch_behavior` defaults to `None`, which leaves Anthropic requests unchanged.
+- OpenAI, Azure OpenAI, OpenRouter, Meta, Qwen, vLLM and Ollama replay reasoning from earlier turns, which adds input tokens. Drop reasoning parts from history to avoid that.
+- On GPT-6.2 and later, `system` travels as a `developer` message. Set `provider_options["instructions"]` on a native model to keep the top-level field.
+- Meta Muse tool loops use stateless Responses. Set `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions.

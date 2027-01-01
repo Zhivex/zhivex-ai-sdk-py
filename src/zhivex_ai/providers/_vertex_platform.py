@@ -17,6 +17,7 @@ from ._vertex_chat import (
     maas_capabilities,
     resolve_maas_model,
 )
+from ._vertex_partner import VertexPartnerChatModel, chat_capabilities, resolve_chat_model
 from ._vertex_native import _request, resource_url
 from .openai_compat import OpenAICompatibleLanguageModel
 
@@ -446,6 +447,12 @@ class VertexModelGardenClient:
             raise ValidationError("Expected a model ID and a Vertex endpoint ID.")
         model = resolve_maas_model(model)
         resolved = capabilities if capabilities is not None else maas_capabilities(model)
+        partner = resolve_chat_model(model) if endpoint == "openapi" else model
+        if endpoint == "openapi" and chat_capabilities(partner) is not None:
+            return VertexPartnerChatModel(
+                model_id=partner, base_url=resource_url(self.base_url, "endpoints/openapi"), fetch=self.fetch,
+                capabilities=capabilities if capabilities is not None else chat_capabilities(partner) or resolved,
+            )
         if model in MISTRAL_VERTEX_MODELS and endpoint == "openapi":
             return VertexChatLanguageModel(
                 model_id=model, base_url=self.base_url.rstrip("/"), fetch=self.fetch,

@@ -149,6 +149,7 @@ _OPAQUE_PROVIDER_KEYS = {
     "encrypted_index", "anthropic_thinking_blocks", "anthropic_tool_block_type", "toolset_name",
     "server_name", "server_label", "provider_event_type", "approval_status", "data", "b64_json",
     "image_url", "continuation_token", "continuationToken",
+    "vertex_anthropic_thinking_blocks", "vertex_anthropic_tool_block_type",
 }
 _PROVIDER_PAYLOAD_KEYS = {"input", "arguments", "args", "action", "actions", "output", "content"}
 
@@ -240,7 +241,8 @@ class RedactionPolicy:
                     ))
                 elif (
                     isinstance(part, ProviderDataPart) and isinstance(part.data, dict)
-                    and ("reasoning_content" in part.data
+                    and ("reasoning_content" in part.data or "reasoning_details" in part.data
+                         or isinstance(part.data.get("reasoning"), str)
                          or part.data.get("type") in {"reasoning", "openai_multi_agent_item"})
                 ):
                     parts.append(replace(part, data=self._redact_provider_value(part.data)))

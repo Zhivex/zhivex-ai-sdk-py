@@ -37,6 +37,7 @@ from ..types import (
     ToolCallPart,
 )
 from ._payload import drop_none
+from ._responses_replay import message_phase
 
 _PROVIDER_MANAGED_TOOL_NAMES = {
     "apply_patch_call": "apply_patch",
@@ -342,6 +343,11 @@ def _parse_output_item(item: dict[str, Any], provider_name: str, *, multi_agent:
         for content in item.get("content") or []:
             if isinstance(content, dict):
                 parts.extend(_parse_output_content_part(content))
+        phase = message_phase(item, provider_name)
+        if phase:
+            for part in parts:
+                if isinstance(part, TextPart):
+                    part.provider_metadata["phase"] = phase
     elif item_type == "reasoning" or item_type in {"program", "program_output"}:
         parts.append(_provider_data_part_for(provider_name, deepcopy(item)))
     elif item_type == "function_call":

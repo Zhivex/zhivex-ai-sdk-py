@@ -15,7 +15,7 @@ NEON = "gemini-4-neon"
 HELIUM = "gemini-helium"
 # Helium shares Neon's continuation protocol and serving defaults.
 NEON_FAMILY = (NEON, HELIUM)
-LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon")
+LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon", "gemini-4-hydrogen")
 LIVE = "gemini-4-live"
 LIVE_TRANSLATE = "gemini-4-live-translate"
 TRANSCRIBE = "gemini-transcribe-1"
@@ -30,14 +30,19 @@ THINKING_LEVELS = {
     NEON: ("low", "medium", "high", "xhigh"),
     HELIUM: ("minimal", "low", "medium", "high", "xhigh"),
 }
+# Vertex cyber variants share their base model's thinking levels. Google does not
+# document their continuation or caching behavior, so only the levels are inherited.
+CYBER_THINKING_LEVELS = {
+    f"{model_id}-cyber-permissive": THINKING_LEVELS[model_id]
+    for model_id in ("gemini-4-argon", "gemini-4-carbon", NEON, HELIUM)
+}
+CYBER_LOCATIONS = {
+    f"{model_id}-cyber-permissive": locations for model_id, locations in (
+        ("gemini-4-argon", ("global", "us", "eu")), ("gemini-4-carbon", ("global", "us")),
+        (NEON, ("global", "us", "eu")), (HELIUM, ("global", "us")),
+    )
+}
 IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", *NEON_FAMILY}
-# Vertex allowlisted variants share the serving contract of their base model.
-CYBER_SUFFIX = "-cyber-permissive"
-_CYBER_BASES = (NEON, HELIUM, "gemini-4-carbon", "gemini-4-argon")
-NEON_FAMILY = (*NEON_FAMILY, *(base + CYBER_SUFFIX for base in NEON_FAMILY))
-LONG_DECODE = (*LONG_DECODE, *(base + CYBER_SUFFIX for base in LONG_DECODE))
-THINKING_LEVELS.update({base + CYBER_SUFFIX: THINKING_LEVELS[base] for base in _CYBER_BASES})
-IMPLICIT_CACHE_ONLY |= {base + CYBER_SUFFIX for base in _CYBER_BASES if base in IMPLICIT_CACHE_ONLY}
 MAX_SEGMENT_TOKENS = 65_536
 MAX_CONTEXT_TOKENS = 1_048_576
 SAMPLING_KEYS = {
@@ -56,9 +61,9 @@ SAMPLING_KEYS = {
 
 
 def vertex_locations(model_id: str) -> tuple[str, ...]:
-    if model_id in (HELIUM, HELIUM + CYBER_SUFFIX, "gemini-4-carbon" + CYBER_SUFFIX):
-        return ("global", "us")
-    return ("global", "us", "eu")
+    if model_id in CYBER_LOCATIONS:
+        return CYBER_LOCATIONS[model_id]
+    return ("global", "us") if model_id == HELIUM else ("global", "us", "eu")
 
 
 def vertex_location_error(model_id: str) -> str:
@@ -231,7 +236,7 @@ async def generate_content(
         token = next_token(
             candidate.get("continuationToken", candidate.get("continuation_token")),
             seen,
-            segment_size=32_768 if model_id.removesuffix(CYBER_SUFFIX) == "gemini-4-carbon" else MAX_SEGMENT_TOKENS,
+            segment_size=32_768 if model_id == "gemini-4-carbon" else MAX_SEGMENT_TOKENS,
         )
 
 
@@ -300,7 +305,7 @@ async def stream_content(
 def _next_interaction(
     body: dict[str, Any], state: dict[str, Any], seen: set[str]
 ) -> dict[str, Any]:
-    segment_size = 32_768 if str(body.get("model")).removesuffix(CYBER_SUFFIX) == "gemini-4-carbon" and not body.get("stream") else MAX_SEGMENT_TOKENS
+    segment_size = 32_768 if body.get("model") == "gemini-4-carbon" and not body.get("stream") else MAX_SEGMENT_TOKENS
     token = next_token(state.get("continuation_token"), seen, segment_size=segment_size)
     result = {**body, "continuation_token": token}
     if body.get("store") is not False:

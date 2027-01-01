@@ -6,6 +6,8 @@ from dataclasses import dataclass, fields, replace
 from datetime import date
 from typing import Any, Iterable, Literal, Sequence
 
+from ._catalog_platforms import platform_entries
+from ._media_catalog import media_catalog_entries
 from .errors import ValidationError
 from .types import ModelCapabilities
 
@@ -626,12 +628,6 @@ def _gemini_december_media() -> Iterable[ModelCatalogEntry]:
                     _usd(1.25, 7.50, url, effective_from="2026-12-10"),
         )
     yield _entry(
-        "gemini", "gemini-decision-2", api_surface="decisions", availability="preview",
-        verified_at="2026-12-16", support_evidence="offline-contract",
-        capabilities=_capabilities(vision=True, audio_input=True, files=True),
-        source_urls=("https://aistudio.google.com/docs/decisions-api",),
-    )
-    yield _entry(
         "gemini", "lyria-4", api_surface="media", recommended_for=("audio",),
         verified_at="2026-12-16", support_evidence="offline-contract",
         capabilities=replace(_SPEECH, audio_input=True),
@@ -675,8 +671,6 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         capabilities = (
             replace(
                 _OPENAI_LANGUAGE,
-                structured_output=False,
-                json_mode=False,
                 parallel_tool_calls=False,
                 files=False,
                 web_search=True,
@@ -754,12 +748,12 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         context_window = None if deprecated else 1_048_576
         max_output = {
             "gemini-4-carbon": 1_048_576,
-            "gemini-4-hydrogen": 65_536,
+            "gemini-4-hydrogen": 1_048_576,
             "gemini-4-neon": 1_048_576,
         }.get(model_id)
         sources: tuple[str, ...] = (
             f"https://aistudio.google.com/docs/models/{model_id}"
-            if model_id in {"gemini-4-carbon", "gemini-4-neon"}
+            if model_id in {"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"}
             else "https://aistudio.google.com/docs/thinking",
         )
         if deprecated:
@@ -821,7 +815,7 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
                 realtime_tools=not translate,
                 web_search=not translate,
                 reasoning=not translate,
-                vision=not translate and not duplex,
+                vision=not translate,
                 realtime_browser_tokens=not duplex,
             ),
             source_urls=("https://aistudio.google.com/docs/live-api/duplex",) if duplex else ("https://aistudio.google.com/docs/live-api", *_GEMINI_MODELS),
@@ -897,7 +891,7 @@ def _january_model_refresh() -> Iterable[ModelCatalogEntry]:
         )
     yield entry(
         "azure-openai", "gpt-image-2.6-flare", api_surface="image", recommended_for=("vision",),
-        support_evidence="catalog-only", capabilities=_IMAGE, source_urls=_AZURE_MODELS,
+        capabilities=_IMAGE, source_urls=_AZURE_MODELS,
     )
     for page, input_rate, output_rate, cached, write in (
         ("opus-5-6", 4, 20, 0.20, 5), ("sonnet-5-6", 2, 10, 0.10, 2.5),
@@ -974,6 +968,41 @@ def _january_model_refresh() -> Iterable[ModelCatalogEntry]:
         )
 
 
+def _profiled_text_models() -> Iterable[ModelCatalogEntry]:
+    common: dict[str, Any] = {
+        "verified_at": _JANUARY_VERIFIED_AT, "support_evidence": "offline-contract",
+        "recommended_for": ("chat", "reasoning", "tools", "vision"),
+    }
+    gpt6_limits: dict[str, Any] = {"context_window_tokens": 1_050_000, "max_input_tokens": 922_000, "max_output_tokens": 128_000}
+    yield _entry(
+        "openai", "gpt-6-cyber", availability="limited",
+        source_urls=("https://developers.openai.com/api/docs/models/gpt-6-cyber",),
+        capabilities=replace(_OPENAI_LANGUAGE, web_search=True),
+        pricing=ModelPricing(
+            "USD", _OPENAI_PRICING, 20, 100, 2, effective_from="2026-11-05",
+            long_context_threshold_tokens=272_000, long_context_input_per_1m_tokens=40,
+            long_context_output_per_1m_tokens=150, cache_write_per_1m_tokens=25,
+        ),
+        **common, **gpt6_limits,
+    )
+    for model_id in ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"):
+        yield _entry(
+            "azure-openai", model_id, capabilities=replace(_OPENAI_LANGUAGE, files=False),
+            source_urls=(*_AZURE_MODELS, "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning"),
+            **common, **gpt6_limits,
+        )
+    for page, regions in (
+        ("4-argon", ("global", "us", "eu")), ("4-carbon", ("global", "us")),
+        ("4-neon", ("global", "us", "eu")), ("helium", ("global", "us")),
+    ):
+        yield _entry(
+            "vertex", f"gemini-{page}-cyber-permissive", availability="limited", regions=regions,
+            capabilities=_GEMINI_LANGUAGE,
+            source_urls=(f"https://docs.cloud.google.com/gemini/platform/models/gemini/{page}",),
+            **common,
+        )
+
+
 # Retirement dates as published by each host, in the host's own calendar.
 _RETIREMENT_DATES: dict[str, dict[str, tuple[str, ...]]] = {
     "openai": {
@@ -990,10 +1019,11 @@ _RETIREMENT_DATES: dict[str, dict[str, tuple[str, ...]]] = {
         "2027-03-01": ("gpt-image-1.5", "gpt-image-2"),
         "2027-09-02": ("gpt-5.4",),
         "2027-09-21": ("gpt-5.4-mini", "gpt-5.4-nano"),
-        "2027-10-26": ("gpt-5.5",),
+        "2027-10-26": ("gpt-5.5", "gpt-6.1-terra"),
         "2027-11-04": ("gpt-image-2.6-flare",),
         "2028-01-11": ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-astra"),
         "2028-02-09": ("text-embedding-3-large", "text-embedding-3-small"),
+        "2028-03-11": ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol"),
     },
     "gemini": {
         "2026-05-25": ("gemini-3.1-flash-lite-preview",),
@@ -1042,9 +1072,9 @@ _JANUARY_LIFECYCLE: dict[tuple[str, str], tuple[ModelAvailability, str | None]] 
     ("qwen", "qwen-plus"): ("deprecated", "qwen3.7-plus"),
     ("qwen", "qwen-flash"): ("deprecated", "qwen3.8-flash"),
     ("qwen", "qwen3-coder-flash"): ("deprecated", "qwen3.8-flash"),
-    ("qwen", "qwen3-asr-flash"): ("deprecated", None),
+    ("qwen", "qwen3-asr-flash"): ("deprecated", "qwen-audio-3.1-asr-flash"),
     ("qwen", "qwen3-asr-flash-realtime"): ("deprecated", None),
-    ("qwen", "qwen3-tts-flash"): ("deprecated", None),
+    ("qwen", "qwen3-tts-flash"): ("deprecated", "qwen-audio-3.1-tts-flash"),
 }
 
 
@@ -1128,12 +1158,6 @@ def _catalog_completion() -> Iterable[ModelCatalogEntry]:
             source_urls=(f"{_OPENAI_PRICING}#healthcare-model-configurations",),
             capabilities=replace(_OPENAI_LANGUAGE, web_search=True),
         )
-    yield entry(
-        "openai", "gpt-6-cyber", availability="limited", recommended_for=("reasoning", "tools", "vision"),
-        source_urls=openai_card("gpt-6-cyber"), capabilities=replace(_OPENAI_LANGUAGE, web_search=True),
-        pricing=_openai_rates(20, 100, 2, write=25, long=(40, 150), effective_from="2026-11-05"),
-        **_GPT6_LIMITS,
-    )
     # OpenAI documents only reasoning and tool use for this model, at promotional rates.
     yield entry(
         "openai", "gpt-6-rosalind", availability="limited", recommended_for=("reasoning", "tools"),
@@ -1147,18 +1171,10 @@ def _catalog_completion() -> Iterable[ModelCatalogEntry]:
         pricing=_openai_rates(5, 30, 0.5),
     )
     yield entry(
-        "openai", "gpt-transcribe", api_surface="transcription", support_evidence="offline-contract", recommended_for=("audio",),
-        source_urls=openai_card("gpt-transcribe"), capabilities=_TRANSCRIPTION,
-        pricing=_rates(_OPENAI_PRICING, per_minute=0.0045),
+        "openai", "gpt-live-transcribe", api_surface="transcription", recommended_for=("audio",),
+        source_urls=openai_card("gpt-live-transcribe"), capabilities=_TRANSCRIPTION,
+        pricing=_rates(_OPENAI_PRICING, per_minute=0.017),
     )
-    for model_id, retires in (
-        ("gpt-6.1-terra", "2027-10-26"), ("gpt-6.1-sol", "2028-03-11"),
-        ("gpt-6-sol", "2028-03-11"), ("gpt-6-luna", "2028-03-11"),
-    ):
-        yield replace(entry(
-            "azure-openai", model_id, recommended_for=general, source_urls=_AZURE_MODELS,
-            capabilities=replace(_OPENAI_LANGUAGE, files=False), **_GPT6_LIMITS,
-        ), retirement_date=retires)
     banana = "gemini-nano-banana-2.1"
     yield entry(
         "gemini", banana, api_surface="image", recommended_for=("vision",), capabilities=_IMAGE,
@@ -1171,20 +1187,6 @@ def _catalog_completion() -> Iterable[ModelCatalogEntry]:
         regions=("global",), source_urls=(f"{_VERTEX_CARDS}/nano-banana-2-1",),
         context_window_tokens=131_072, max_output_tokens=32_768,
     )
-    for base, card, regions, neon in (
-        ("gemini-helium", "helium", ("global", "us"), True),
-        ("gemini-4-neon", "4-neon", ("global", "us", "eu"), True),
-        ("gemini-4-carbon", "4-carbon", ("global", "us"), False),
-        ("gemini-4-argon", "4-argon", ("global", "us", "eu"), False),
-    ):
-        yield entry(
-            "vertex", f"{base}-cyber-permissive", availability="limited", regions=regions,
-            support_evidence="offline-contract",
-            recommended_for=("reasoning", "tools", "vision"), source_urls=(f"{_VERTEX_CARDS}/{card}#cyber",),
-            capabilities=replace(_GEMINI_LANGUAGE, embeddings=False, parallel_tool_calls=neon),
-            context_window_tokens=1_048_576,
-            max_output_tokens=None if base == "gemini-4-argon" else 1_048_576,
-        )
     # Model Studio documents only JSON mode for the hosted Kimi model.
     hosted = replace(_QWEN_LANGUAGE, web_search=True)
     for model_id, card, context, output, schema in (
@@ -1274,7 +1276,7 @@ def _completed_fields() -> dict[tuple[str, str], dict[str, Any]]:
         add("openai", model_id, pricing=pricing, **limits)
     for model_id, rate in (
         ("gpt-live-1.2", 0.05), ("gpt-live-1.1", 0.05), ("gpt-live-1", 0.05),
-        ("gpt-realtime-translate", 0.034), ("gpt-realtime-whisper", 0.017),
+        ("gpt-realtime-translate", 0.034), ("gpt-realtime-whisper", 0.017), ("gpt-transcribe", 0.0045),
     ):
         add("openai", model_id, pricing=_rates(_OPENAI_PRICING, per_minute=rate))
     # Media routes record the rates of their primary modality.
@@ -1313,6 +1315,10 @@ def _completed_fields() -> dict[tuple[str, str], dict[str, Any]]:
     add("vertex", "gemini-embedding-2", regions=("global", "us", "eu"), max_input_tokens=8_192,
         source=f"{_VERTEX_CARDS}/embedding-2")
     add("vertex", "gemini-4-argon", context_window_tokens=1_048_576, source=f"{_VERTEX_CARDS}/4-argon")
+    # The output limit stays unset: the adapter does not follow long decodes on these variants.
+    for card in ("helium", "4-neon", "4-carbon", "4-argon"):
+        add("vertex", f"gemini-{card}-cyber-permissive", context_window_tokens=1_048_576,
+            source=f"{_VERTEX_CARDS}/{card}#cyber")
 
     add("gemini", "gemini-3.1-pro-preview", max_input_tokens=1_048_576, max_output_tokens=65_536,
         pricing=_gemini_rates("gemini-3.1-pro-preview", 2, 12, 0.2, long=(200_000, 4, 18)))
@@ -1362,6 +1368,20 @@ def _completed_fields() -> dict[tuple[str, str], dict[str, Any]]:
     ):
         add("openrouter", model_id, pricing=_rates(_openrouter_source(model_id), *rates),
             context_window_tokens=context, max_output_tokens=output)
+    for model_id, input_rate, media_rate in (
+        ("google/gemini-nano-banana-3", 1.5, 30), ("google/gemini-3.8-flash-tts", 1, 18),
+    ):
+        add("openrouter", model_id, pricing=_rates(_openrouter_source(model_id), input_rate, media_rate))
+    add("openrouter", "google/lyria-4", pricing=_rates(_openrouter_source("google/lyria-4"), per_request=0.1))
+
+    # Meta bills video per second (0.08), transcription per hour (0.18) and SAM per 1,000 images (2.50).
+    meta_units: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("muse-image-2.0", {"per_image": 0.01}), ("muse-image-1.0", {"per_image": 0.01}),
+        ("sam-3.1", {"per_image": 0.0025}), ("muse-video-2.0", {"per_minute": 4.8}),
+        ("muse-voice-transcribe-1.0", {"per_minute": 0.003}), ("muse-realtime-voice-1.0", {"per_minute": 0.02}),
+    )
+    for model_id, unit in meta_units:
+        add("meta", model_id, pricing=_rates(_META_PRICING, **unit))
     return updates
 
 
@@ -1406,7 +1426,9 @@ def _with_completion(entries: Iterable[ModelCatalogEntry]) -> Iterable[ModelCata
 default_model_catalog = create_model_catalog(
     _with_completion(_with_lifecycle([
         *_catalog_completion(),
+        *platform_entries(_entry, ModelPricing),
         *_january_model_refresh(),
+        *_profiled_text_models(),
         *_december_model_refresh(),
         *(
             _entry(
@@ -1648,7 +1670,7 @@ default_model_catalog = create_model_catalog(
             "deepseek", "deepseek-flash",
             recommended_for=("reasoning", "tools", "vision"),
             source_urls=("https://api-docs.deepseek.com/quick_start/pricing/", "https://api-docs.deepseek.com/guides/web_tools/"),
-            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, web_search=True, parallel_tool_calls=True),
+            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, files=True, web_search=True, parallel_tool_calls=True),
             verified_at="2026-12-16", support_evidence="offline-contract",
         ),
         _entry(
@@ -3232,5 +3254,6 @@ default_model_catalog = create_model_catalog(
             ),
             capabilities=_LOCAL_LANGUAGE,
         ),
+        *media_catalog_entries(),
     ]))
 )

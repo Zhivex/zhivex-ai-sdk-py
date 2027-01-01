@@ -20,9 +20,12 @@ class DocsOnboardingTests(TestCase):
             "zhivex_ai.experimental.realtime",
             "zhivex_ai.experimental.qwen",
             "zhivex_ai.experimental.gemini",
+            "zhivex_ai.experimental.media",
+            "zhivex_ai.decisions",
             "zhivex_ai.integrations",
             "zhivex_ai.integrations.protocols",
             "zhivex_ai.integrations.responses",
+            "zhivex_ai.model_profiles",
             "zhivex_ai.workflows",
         }
         deep_imports: list[str] = []
@@ -106,6 +109,7 @@ class DocsOnboardingTests(TestCase):
             self.assertIn("examples/agents/quickstart_agent.py", source)
             self.assertIn("zhivex_ai.workflows", source)
             self.assertIn("zhivex_ai.evals", source)
+            self.assertIn("zhivex_ai.decisions", source)
             self.assertIn("zhivex_ai.experimental", source)
         for heading in ["## Core Product", "## Extension Areas", "## Non-Goals For The Core"]:
             self.assertIn(heading, scope)

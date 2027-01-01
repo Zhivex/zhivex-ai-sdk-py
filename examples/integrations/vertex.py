@@ -2,6 +2,7 @@
 
 python examples/integrations/vertex.py --model gemini-3.8-flash
 python examples/integrations/vertex.py --adc --project YOUR_PROJECT --location global
+python examples/integrations/vertex.py --adc --project YOUR_PROJECT --model anthropic/claude-sonnet-5-6 --effort low
 python examples/integrations/vertex.py --adc --project YOUR_PROJECT --responses --model xai/grok-4.6
 python examples/integrations/vertex.py --adc --project YOUR_PROJECT --normalized-responses --model xai/grok-4.6
 """
@@ -19,7 +20,7 @@ if str(EXAMPLES_ROOT) not in sys.path:
     sys.path.insert(0, str(EXAMPLES_ROOT))
 
 from _bootstrap import load_dotenv_if_available
-from zhivex_ai import create_vertex, generate_text
+from zhivex_ai import ReasoningConfig, create_vertex, generate_text
 
 
 async def main() -> None:
@@ -27,7 +28,8 @@ async def main() -> None:
     parser.add_argument("--adc", action="store_true")
     parser.add_argument("--project")
     parser.add_argument("--location", default="global")
-    parser.add_argument("--model")
+    parser.add_argument("--model", help="Gemini ID or a third-party <publisher>/<model> ID (Beta)")
+    parser.add_argument("--effort", choices=["low", "medium", "high"], help="Reasoning effort")
     responses_mode = parser.add_mutually_exclusive_group()
     responses_mode.add_argument("--responses", action="store_true", help="Use the Beta native Responses endpoint with an accessible compatible model")
     responses_mode.add_argument("--normalized-responses", action="store_true", help="Normalize the Beta Responses route through generate_text")
@@ -60,7 +62,8 @@ async def main() -> None:
     result = await generate_text(
         model=vertex.native.model_garden().responses_model(model_id) if args.normalized_responses else vertex(model_id),
         prompt="Explain asynchronous programming in one sentence.",
-        max_tokens=512,
+        max_tokens=4096 if args.effort else 512,
+        reasoning=ReasoningConfig(effort=args.effort) if args.effort else None,
         timeout_ms=30000,
     )
     print(result.text)

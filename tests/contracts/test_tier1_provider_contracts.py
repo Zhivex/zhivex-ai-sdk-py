@@ -279,7 +279,7 @@ def _fake_fetch(case: ProviderContractCase, requests: list[dict[str, Any]]) -> C
             return _anthropic_response(stream)
         if case.response_family == "gemini":
             return _gemini_response(stream)
-        if case.response_family == "chat":
+        if case.response_family == "chat" and not url.endswith("/responses"):
             return _chat_completions_response(stream)
         return _openai_compatible_response(stream)
 
@@ -363,7 +363,7 @@ async def test_tier_1_tool_choice_contract_is_mapped(case: ProviderContractCase)
         assert request["tools"][0]["name"] == "weather"
     elif case.provider_name == "meta":
         assert request["tool_choice"] == "auto"
-        assert request["tools"][0]["function"]["name"] == "weather"
+        assert request["tools"][0]["name"] == "weather"
     elif case.response_family == "chat":
         assert request["tool_choice"] == {"type": "function", "function": {"name": "weather"}}
         assert request["tools"][0]["function"]["name"] == "weather"

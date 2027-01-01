@@ -9,12 +9,14 @@ from urllib.parse import urlsplit
 
 from .._http import Fetcher, default_fetch
 from ..errors import ConfigurationError, ProviderHTTPError, ValidationError, UnsupportedFeatureError, _response_headers
-from ..realtime import CallbackRealtimeSession, RealtimeConnectionFactory, RealtimeSessionCallbacks, open_websocket_connection, unsupported_browser_token
+from ..realtime import RealtimeConnectionFactory, RealtimeSessionCallbacks, open_websocket_connection, unsupported_browser_token
 from ..runtime import _with_response_retry as with_retry
 from ..types import AudioInput, TranscriptionOutput
 from ..types import AgentCapabilities, CountTokensResult, EmbedResult, EmbeddingContent, EmbeddingModel, HostedToolDefinition, ModelCapabilities, ModelGenerateInput, PortableSupport, RealtimeConnectOptions, RealtimeSession, RealtimeSessionConfig, RealtimeTokenResult, RetryOptions, TokenCountDetail
 from ._vertex_platform import VertexAgentPlatformClient, VertexModelGardenClient, VertexRagClient
 from . import _gemini_4 as g4
+from ._gemini_media import GeminiLiveSession
+from ._gemini_media_families import media_profile
 from ._vertex_native import VertexBatchesClient, VertexCachedContentsClient, VertexInteractionsClient, VertexVideosClient, VertexMediaClient
 from ._vertex_native import _request
 from ._vertex_auth import VertexAuth, default_credentials
@@ -22,7 +24,10 @@ from ._vertex_chat import (
     GEMMA_MAAS_MODEL, MISTRAL_VERTEX_MODELS, VertexChatLanguageModel,
     VERTEX_MAAS_TEXT_MODELS, resolve_maas_model, maas_capabilities,
 )
+from ._vertex_claude import count_claude_tokens
+from ._vertex_partner import claude_count_model, google_model_id, partner_grounded_model, partner_language_model, partner_route
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
+from ._decisions import decision_model_factory, vertex_decision_base
 from ._payload import drop_none
 from .gemini import (
     GEMINI_CAPABILITIES,
@@ -266,7 +271,7 @@ class VertexEmbeddingModel(EmbeddingModel):
     async def embed(self, values: list[EmbeddingContent], options: Any = None) -> EmbedResult:
         if not values:
             return EmbedResult(embeddings=[])
-        if self.model_id in {"gemini-embedding-2", "gemini-embedding-2-preview"}:
+        if media_profile(self.model_id, "vertex") == "gemini-embedding-2":
             return await self._embed_content(values, options)
         if self.model_id == "multimodalembedding@001":
             return await self._embed_multimodal_predict(values, options)
@@ -449,7 +454,10 @@ def create_vertex(
             return f"{resolved_base.rstrip('/')}/publishers/google/models/{model_id}:countTokens"
 
         async def count(self, **kwargs: Any) -> CountTokensResult:  # type: ignore[override]
-            model_id = kwargs["model_id"]
+            model_id = google_model_id(kwargs["model_id"])
+            claude = None if express else claude_count_model(model_id)
+            if claude is not None:
+                return await count_claude_tokens(resolved_base.rstrip("/"), claude, wrapped_fetch, **kwargs)
             prompt = kwargs.get("prompt")
             messages = kwargs.get("messages")
             system = kwargs.get("system")
@@ -568,7 +576,7 @@ def create_vertex(
             }
             factory = realtime_connection_factory or (lambda u, h, o: open_websocket_connection(u, headers=h, options=o))
             connection = await factory(url, headers, options)
-            session = CallbackRealtimeSession(
+            session = GeminiLiveSession(
                 provider="vertex",
                 model_id=self.model_id,
                 capabilities=self.capabilities,
@@ -593,17 +601,29 @@ def create_vertex(
         ) -> RealtimeTokenResult:
             return await unsupported_browser_token(config=config, options=options)
 
+    def videos_client() -> VertexVideosClient:
+        client = VertexVideosClient(
+            provider="vertex", api_key=None, base_url=resolved_base.rstrip("/"), fetch=wrapped_fetch, vertex=True,
+        )
+        client.express = express
+        return client
+
     def google_language_base(model_id: str) -> str:
         if model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model_id} has no documented Vertex language route.")
-        if model_id in g4.THINKING_LEVELS and not base_url and not express and location not in g4.vertex_locations(model_id):
+        if (model_id in g4.THINKING_LEVELS or model_id in g4.CYBER_LOCATIONS) and not base_url and not express and location not in g4.vertex_locations(model_id):
             raise ConfigurationError(g4.vertex_location_error(model_id))
         if model_id in g4.NEON_FAMILY and not explicit_version and not base_url:
             return resolved_base.replace("/v1", "/v1beta1", 1)
         return resolved_base.rstrip("/")
 
-    def language_model(model_id: str) -> VertexChatLanguageModel | VertexLanguageModel:
-        model_id = resolve_maas_model(model_id)
+    partner_host: dict[str, Any] = dict(base_url=resolved_base, fetch=wrapped_fetch, location=None if base_url else location, express=express)
+
+    def language_model(model_id: str) -> Any:
+        route = partner_route(model_id)
+        if route is not None:
+            return partner_language_model(route, **partner_host)
+        model_id = resolve_maas_model(google_model_id(model_id))
         if model_id in MISTRAL_VERTEX_MODELS:
             if express:
                 raise ConfigurationError("Mistral requires a standard Vertex project configuration.")
@@ -627,7 +647,11 @@ def create_vertex(
             capabilities=replace(GEMINI_CAPABILITIES, tools=False, tool_choice=False, embeddings=False, agent_capabilities=AgentCapabilities()) if model_id == "gemini-3.8-flash-cyber" else GEMINI_CAPABILITIES,
         )
 
-    def grounded_language_model(model_id: str) -> VertexGroundedLanguageModel:
+    def grounded_language_model(model_id: str) -> Any:
+        partner = partner_grounded_model(model_id, **partner_host)
+        if partner is not None:
+            return partner
+        model_id = google_model_id(model_id)
         if model_id == "gemini-3.8-flash-cyber":
             raise UnsupportedFeatureError("Gemini 3.8 Flash Cyber does not support grounding.")
         return VertexGroundedLanguageModel(
@@ -673,13 +697,7 @@ def create_vertex(
             fetch=wrapped_fetch,
             vertex=True,
         ),
-        videos_client_factory=lambda: VertexVideosClient(
-            provider="vertex",
-            api_key=None,
-            base_url=resolved_base.rstrip("/"),
-            fetch=wrapped_fetch,
-            vertex=True,
-        ),
+        videos_client_factory=videos_client,
         media_client_factory=lambda: VertexMediaClient(
             provider="vertex",
             api_key=None,
@@ -694,6 +712,10 @@ def create_vertex(
         caches_client_factory=(lambda: VertexCachedContentsClient(api_key="", base_url=resolved_base, fetch=wrapped_fetch)) if not express else None,
         interactions_client_factory=(lambda: VertexInteractionsClient(api_key="", model_location=None if base_url else location, base_url=resolved_base.replace(f"/{api_version}/", "/v1beta1/", 1), fetch=wrapped_fetch)) if not express else None,
         realtime_model_factory=lambda model_id: VertexRealtimeModel(model_id),
+    )
+    native._decision_model_factory = decision_model_factory(
+        "vertex", resolved_base, wrapped_fetch,
+        resolve_base=lambda: vertex_decision_base(resolved_base, None if base_url else location, express),
     )
     return create_provider_bundle(
         name="vertex",

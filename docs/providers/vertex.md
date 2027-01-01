@@ -1,6 +1,6 @@
 # Google Gemini Enterprise Agent Platform (formerly Vertex AI)
 
-For [0.32.0](../releases/0.32.0.md), use `gemini-4-carbon` with `global`, `us` or `eu` on a project with access. The SDK follows continuation tokens in foreground generation, streaming and native Interactions. Use `gemini-nano-banana-3` with `native.images()` and `gemini-omni-1.2-flash` with `native.interactions()`. The 1.1 Preview instructions below apply to the older route.
+For [0.32.0](../releases/0.32.0.md), use `gemini-4-carbon` with `global`, `us` or `eu` on a project with access. The SDK follows continuation tokens in foreground generation, streaming and native Interactions. Use `gemini-nano-banana-3` with `native.images()` and `gemini-omni-1.2-flash` with `native.videos()` or `native.interactions()` (see the [media guide](media.md#gemini-and-vertex-media-beta)). The 1.1 Preview instructions below apply to the older route.
 
 The SDK retains `create_vertex` and provider ID `vertex` for compatibility.
 The Google platform's new product name does not change those imports or the
@@ -129,6 +129,11 @@ Sources: Google [upload](https://docs.cloud.google.com/gemini-enterprise-agent-p
 [list](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.models/list),
 [update](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.models/patch)
 and [delete](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.models/delete).
+
+### Third-party model routing (Beta)
+
+`vertex("<publisher>/<model>")` routes Claude, Meta Muse, OpenAI GPT, Grok and
+MaaS models to their own endpoints. See [third-party models on Vertex](vertex-partner-models.md).
 
 ### Mistral partner models
 
@@ -863,7 +868,8 @@ capability coverage is claimed for this target.
 See the [January 1 refresh](../MODEL_REFRESH_2027_01_01.md).
 
 The allowlisted `*-cyber-permissive` variants of Helium, Neon, Carbon and Argon use
-the base model's contract. Helium and Carbon variants require `global` or `us`.
+the base model's thinking levels. Helium and Carbon variants require `global` or `us`.
+See [Gemini cyber variants](vertex-partner-models.md#gemini-cyber-variants).
 
 ### Gemini 3.5 Live Translate Preview
 
@@ -1164,9 +1170,9 @@ result = await vertex.native.model_garden().anthropic_messages(
 The client preserves the Anthropic body and response; it inserts
 `anthropic_version="vertex-2023-10-16"` and omits a body `model`, since the ID is
 part of the publisher URL. Native streaming returns the response object for
-application-owned SSE consumption. Use these models through
-`native.model_garden().anthropic_messages`, rather than a Gemini
-`generateContent` language model. Native callers own Anthropic's current
+application-owned SSE consumption. For normalized calls, use
+`vertex("anthropic/claude-sonnet-5-5")` as described in
+[third-party models on Vertex](vertex-partner-models.md). Native callers own Anthropic's current
 thinking, tool-choice and response-replay configuration; the portable Anthropic
 adapter's request normalization is not applied to raw Google requests.
 

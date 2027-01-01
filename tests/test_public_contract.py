@@ -446,3 +446,18 @@ class PublicContractTests(TestCase):
         self.assertIn("beta skill-package layer", readme)
         self.assertIn('pip install "zhivex-ai-sdk[docx]"', readme)
         self.assertIn('zhivex-skills = "zhivex_ai.skill_cli:main"', pyproject)
+
+    def test_stable_provider_factory_controls(self) -> None:
+        import inspect
+
+        for factory, name, default in (
+            ("create_gemini", "store", False),
+            ("create_anthropic", "prefix_mismatch_behavior", None),
+        ):
+            with self.subTest(factory=factory):
+                self.assertIn(factory, STABLE_EXPORTS)
+                parameter = inspect.signature(getattr(zhivex_ai, factory)).parameters[name]
+                self.assertIs(parameter.kind, inspect.Parameter.KEYWORD_ONLY)
+                self.assertIs(parameter.default, default)
+                for doc in ("STABILITY.md", "VERSIONING.md"):
+                    self.assertIn(name, (ROOT / doc).read_text("utf-8"))
