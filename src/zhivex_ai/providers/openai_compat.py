@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
+from .._sse import parse_sse, truncated_stream_error
 from ..errors import (
     ConfigurationError,
     ProviderHTTPError,
@@ -2920,6 +2920,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     if event.data == "[DONE]":
                         if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
                             raise ZhivexAIError("Responses stream ended without a terminal event.")
+                        if not terminal:
+                            raise truncated_stream_error(self.provider)
                         return
                     payload = json.loads(event.data)
                     if payload.get("type") == "error":
@@ -3031,6 +3033,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                             return
                 if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
                     raise ZhivexAIError("Responses stream ended without a terminal event.")
+                if not terminal:
+                    raise truncated_stream_error(self.provider)
             finally:
                 closer = getattr(lines, "aclose", None)
                 if closer is not None:

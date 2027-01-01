@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import parse_sse
+from .._sse import parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import is_hosted_tool_definition, normalize_finish_reason, validate_message_parts
 from ..runtime import with_retry
@@ -689,6 +689,8 @@ class DeepSeekChatLanguageModel(LanguageModel):
             usage_payload: dict[str, Any] | None = None
 
             async def terminal_events() -> AsyncIterable[StreamEvent]:
+                if finish_reason is None:
+                    raise truncated_stream_error(self.provider)
                 for current in tool_call_accumulator.values():
                     yield StreamToolCallEvent(tool_call=_parse_tool_call(current))
                 if usage_payload:
