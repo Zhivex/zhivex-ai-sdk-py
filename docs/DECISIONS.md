@@ -59,7 +59,7 @@ print(result.answers["damaged"].probability, result.answers["team"].choice)
 - **Gemini.** Question names outside `[A-Za-z0-9_-]{1,64}` are aliased on the wire. Safety blocks arrive as `ProviderHTTPError` 400. The raw `provider.native.decisions().create(...)` client is unchanged.
 - **Vertex.** Create the provider with `location="global"`, `"us"` or `"eu"`. `gs://` URIs work. A blocked input returns a `RefusalAnswer` for every question. Pass `provider_options={"headers": {"X-Goog-User-Project": "..."}}` for user credentials or `X-Vertex-AI-LLM-Shared-Request-Type: priority`.
 - **Qwen.** Alibaba serves decisions from a workspace endpoint. Pass `workspace_id` or set `DASHSCOPE_WORKSPACE_ID`. For QwenCloud or another region, pass `base_url`, for example `https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1`.
-- **Ollama.** For cloud models use `create_ollama(api_key=..., base_url="https://ollama.com/v1")`.
+- **Ollama.** For cloud models use `create_ollama(base_url="https://ollama.com/v1")`, which reads `OLLAMA_API_KEY`. Other servers receive only an explicit `api_key`.
 - **vLLM.** `/systemone` is the default because it also covers media, JSON state and pooling-based decision models.
 
 Qwen and Ollama need text or JSON alongside media.

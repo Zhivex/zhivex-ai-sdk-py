@@ -378,3 +378,28 @@ def test_catalog():
         assert entry.api_surface == "decisions"
         assert entry.availability == ("preview" if provider == "vertex" else "stable")
     assert default_model_catalog.find("gemini", "gemini-decision-2").pricing.input_per_1m_tokens == 0.10
+
+
+@pytest.mark.parametrize("options,expected", [
+    ({}, "ollama"),
+    ({"base_url": "http://ollama.com/v1"}, "ollama"),
+    ({"base_url": "https://ollama.com.example.org/v1"}, "ollama"),
+    ({"base_url": "https://ollama.com/v1"}, "cloud-key"),
+    ({"api_key": "explicit"}, "explicit"),
+])
+async def test_ollama_cloud_key_stays_on_ollama_cloud(monkeypatch, options, expected):
+    monkeypatch.setenv("OLLAMA_API_KEY", "cloud-key")
+    fetch = mock(one_reply("ollama"))
+    model = create_decision_model(create_ollama(fetch=fetch, **options), "clef-2")
+    await decide(model=model, input="a", questions=ONE)
+    headers = {k.lower(): v for k, v in fetch.await_args.kwargs["headers"].items()}
+    assert headers["authorization"] == f"Bearer {expected}"
+
+
+async def test_decisions_survive_model_profiles_and_skip_gemini_store():
+    from zhivex_ai.model_profiles import with_model_profiles
+
+    fetch = mock(one_reply("gemini"))
+    provider = with_model_profiles(create_gemini(api_key="k", fetch=fetch), {"tuned": "gemini-4-neon"})
+    await decide(model=create_decision_model(provider), input="a", questions=ONE)
+    assert "store" not in body(fetch)
