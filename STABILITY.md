@@ -236,3 +236,7 @@ The Qwen3.8 LiveTranslate native WebSocket adapter and the focused `zhivex_ai.ex
 `StreamTextDeltaEvent.provider_metadata` is an additive optional dictionary on the existing Stable event (default empty); it preserves OpenAI agent/phase correlation through collection. `NativeSupport.voices` and `NativeSupport.rerank` default to False and describe native capabilities only. `ModelPricing` optionally records a long-context threshold and input/output rates; conservative routing includes the highest applicable advertised rate. Existing constructor positions remain valid.
 
 Gemini Voices types use the documented focused Beta namespace `zhivex_ai.experimental.gemini`. `provider.native.voices()`, Qwen `provider.native.rerank()`, Anthropic 5.5 native features and OpenAI hosted multi-agent remain Beta native extensions. They add no package-root exports or cross-provider guarantee. See the [refresh guide](docs/MODEL_REFRESH_2026_09_30.md) for offline evidence and scope.
+
+## Media clients
+
+`zhivex_ai.experimental.media` is a focused Beta namespace for provider-native media clients, including OpenAI custom voices and the normalized GPT-Live session. Existing `generate_speech`, `transcribe_audio` and realtime contracts are unchanged. See the [media guide](docs/providers/media.md).

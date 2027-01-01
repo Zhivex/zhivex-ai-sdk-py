@@ -170,3 +170,7 @@ remain Beta and do not promote partner models to the Stable Google contract.
 ## September 2026 model compatibility
 
 The latest-model refresh adds catalog entries, optional native support flags, optional stream metadata and long-context pricing fields without renaming root exports. Provider requests remain subject to each model's upstream contract. GPT-6 Sol/Luna reject `minimal` effort; Astra/GPT-6.1 Sol reject `none` and `minimal`. Sampling requires a model supporting effort `none`. Replace GPT-6 `prompt_cache_retention` with native `prompt_cache_options.ttl`. Claude 5.5 rejects manual thinking budgets and forced tool selection; Sonnet 5.5 maps normalized effort `none` to upstream `between_tools`. Invalid combinations now fail before HTTP dispatch. These checks do not change Azure or Bedrock adapter contracts.
+
+## Media migration
+
+OpenAI `gpt-realtime-*` IDs passed to `speech_model()` now use the Realtime API, which needs the `realtime` extra and returns WAV by default. Legacy TTS IDs keep their route. `gpt-live-*` IDs passed to `realtime_model()` now use `/live/sessions`. See the [media guide](docs/providers/media.md).

@@ -25,6 +25,10 @@ Related documents:
 - Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
 
 - Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
+- `generate_speech` synthesizes with `gpt-realtime-2.1-mini` and other GPT Realtime models over the Realtime API, replacing the OpenAI TTS models that shut down on 2027-01-06. See the [media guide](docs/providers/media.md).
+- `gpt-transcribe` support and catalog entry, with `languages[]` and `keywords[]` encoding.
+- Beta `zhivex_ai.experimental.media` namespace with an OpenAI custom voices client and a normalized GPT-Live session.
+- OpenAI `images().edit()` uploads PNG bytes passed as `extra_body["markup"]`.
 
 ### Changed
 
@@ -41,6 +45,7 @@ Related documents:
 - `deepseek-chat` now recommends `deepseek-flash` instead of the deprecated `deepseek-v4-flash`.
 - Gemini and Vertex send remote `ImagePart` URLs as `fileData`, strip data URL prefixes from `FilePart.data`, omit foreign `ProviderDataPart` history, and keep `thought` parts out of answers on every model.
 - Bedrock `tool_choice="none"` withholds tools. Earlier tool calls and results in the history are sent as text, because Converse rejects tool blocks without `toolConfig`.
+- `realtime_model("gpt-live-*")` connects to `/live/sessions` instead of the Realtime endpoint.
 
 ### Deprecated
 

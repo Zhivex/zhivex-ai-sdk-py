@@ -6,6 +6,7 @@ from dataclasses import dataclass, fields, replace
 from datetime import date
 from typing import Any, Iterable, Literal, Sequence
 
+from ._media_catalog import media_catalog_entries
 from .errors import ValidationError
 from .types import ModelCapabilities
 
@@ -2883,5 +2884,6 @@ default_model_catalog = create_model_catalog(
             ),
             capabilities=_LOCAL_LANGUAGE,
         ),
+        *media_catalog_entries(),
     ])
 )

@@ -266,3 +266,7 @@ OpenAI `gpt-6.3-astra` has an independent catalog entry with `offline-contract` 
 ## December 8 model support
 
 Gemini 4, GPT-6.2 and Qwen4-Max have offline tests by host and operation. The 14 catalog entries carry `offline-contract` evidence. OpenRouter remains Experimental. The [operation table](docs/MODEL_REFRESH_2026_12_08.md) lists endpoint restrictions, realtime support and retired IDs.
+
+## Media clients
+
+OpenAI Realtime speech, `gpt-transcribe`, custom voices and normalized GPT-Live access have offline contract coverage only. See the [media guide](docs/providers/media.md).

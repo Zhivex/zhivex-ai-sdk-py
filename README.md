@@ -979,7 +979,7 @@ async def main() -> None:
     )
 
     result = await transcribe_audio(
-        model=openai.transcription_model("gpt-4o-transcribe"),
+        model=openai.transcription_model("gpt-transcribe"),
         audio=audio,
     )
 
@@ -1017,6 +1017,8 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+OpenAI retires its `/audio/speech` models on 2027-01-06. Use `create_openai().speech_model("gpt-realtime-2.1-mini")` with `zhivex-ai-sdk[realtime]`; it returns WAV audio. The [media guide](docs/providers/media.md) covers migration, transcription and custom voices.
 
 ### Agent runtime
 
@@ -2096,7 +2098,7 @@ Realtime event consumers can import every normalized event variant from
 `zhivex_ai.live`, including `RealtimeGoAwayEvent` and
 `RealtimeSessionResumptionEvent`; these notifications are Stable.
 
-GPT-Live `gpt-live-1.1` uses a separate native WebSocket path with durable Agent client delegation. See the [GPT-Live contract and certification scope](docs/agents/gpt-live.md); it is not an alias for `realtime_model()`.
+GPT-Live `gpt-live-1.1` uses a separate native WebSocket path with durable Agent client delegation. See the [GPT-Live contract and certification scope](docs/agents/gpt-live.md); `realtime_model("gpt-live-*")` opens a narrower Beta audio session on the same endpoint.
 
 Vertex's catalog distinguishes restricted targets: Gemini 3.8 Flash Cyber is
 `limited` and has no function/hosted tool support; Robotics ER 2 remains

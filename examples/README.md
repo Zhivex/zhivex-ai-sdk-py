@@ -8,7 +8,7 @@ This folder contains runnable Python examples for the core agent journey and the
 
 - `agents/`: the core agent runtime, tools, streaming, handoffs, approvals, durable state, replay, traces, memory, remote tools, and MCP integration; it also contains optional workflow examples.
 - `text/`: foundation text generation, streaming, structured output, embeddings, and grounded responses.
-- `audio/`: transcription and speech generation.
+- `audio/`: transcription and speech generation. Set `SPEECH_PROVIDER=openai` to synthesize with `gpt-realtime-2.1-mini`.
 - [Flash pricing](integrations/model_catalog.py) compares Developer API and Vertex EU rates across January 1 without network calls.
 - `integrations/`: UI message helpers, HTTP responses, middleware, gateway fallback, model catalog helpers, FastAPI reference APIs, and observability patterns.
 - `production/`: production-style API and worker boundaries for durable agents, idempotency, gateway attempts, and release-ready operational defaults.
