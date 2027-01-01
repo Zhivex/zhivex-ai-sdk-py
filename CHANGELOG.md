@@ -19,8 +19,18 @@ Related documents:
 
 ## Unreleased
 
+### Added
+
+- Added a weekly [dependency security audit](docs/DEPENDENCY_COMPATIBILITY.md#dependency-security-audit) that runs `make security-check` between releases and can be started on demand.
+
+### Changed
+
+- Package metadata now declares the MIT license as a PEP 639 SPDX expression (`License-Expression: MIT`) and omits the deprecated license classifier. The license terms are unchanged.
+
 ### Fixed
 
+- Updated the development-only `docutils` lock entry from 0.23 to 0.23.2 to fix CVE-2026-144963 and CVE-2026-144966 and restore `make security-check`.
+- Apps from `create_responses_app` and `create_agent_playground_app` now report the installed SDK version in their OpenAPI document instead of a fixed `0.25.0`.
 - Agent sessions now store each tool result directly after the assistant message that called it. Previously all results were appended after the final answer, so the next turn sent an invalid history to providers. `AgentRunResult.messages` uses the same order. Sessions saved by earlier versions are repaired automatically when loaded, and the repaired order is written back on the next save. No migration is required.
 - `resume_agent_run(...)` now continues the original session and keeps its full history, summary, state, and metadata. Previously it replaced stored memory with the model context, which dropped older messages and state, duplicated instructions, and saved runtime system messages into the transcript. Suspended runs record a session snapshot in `AgentRunState.metadata["resume_session"]` until they are resumed. Runs suspended before this change reload memory on resume. Applications that compensated for the old behavior should stop re-adding history or stripping instructions after resume.
 
