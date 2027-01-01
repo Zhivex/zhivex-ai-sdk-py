@@ -18,6 +18,7 @@ from ._agent_memory import InMemoryAgentMemory as InMemoryAgentMemory, InMemoryA
 from ._agent_memory import _restore_session_memory
 from ._agent_execution import _interleave_tool_results, _repair_tool_result_order
 from ._agent_run_state import _restore_resume_session
+from ._agent_approvals import _resolve_review_decision
 from .runtime import ExecutionBudget, budgeted, execution_scope
 from ._agent_run_state import (
     _detect_handoff as _detect_handoff,
@@ -1058,6 +1059,9 @@ class AgentRuntime:
             pending = cast(PendingApproval, suspended.pending_approval)
             suspended.steps = [*accumulated_steps, *suspended.steps]
             suspended.tool_results = [*accumulated_tool_results, *suspended.tool_results]
+            from .safety import _redact_suspension
+
+            _redact_suspension(current_agent, suspended)
             run_state = _agent_run_state_from_suspension(
                 run_id=run_id,
                 agent_name=current_agent.name,
@@ -1459,6 +1463,7 @@ class AgentRuntime:
             context=context,
             emit=emit,
             hooks=hooks,
+            resumable=output_agent.run_store is not None,
         )
         lifecycle_model = _LifecycleLanguageModel(
             cast(LanguageModel, agent.model),
@@ -1479,6 +1484,9 @@ class AgentRuntime:
                 "gen_ai.request.model": str(getattr(agent.model, "model_id", "")),
             },
         )
+        from .safety import _agent_redaction_policies, _redact_handoff, _redact_tool_messages, _redact_tool_results
+
+        redactions = _agent_redaction_policies(agent)
         buffer_live_text = live_stream and agent.model.capabilities.streaming and bool(agent.output_guardrails)
         buffered_text_deltas: list[str] = []
         accumulated_steps: list[GenerateTextStep] = []
@@ -1562,10 +1570,16 @@ class AgentRuntime:
                                 await emit(AgentTextDeltaEvent(text_delta=event.text_delta))
                         elif isinstance(event, StreamToolCallEvent):
                             emitted_live_tool_events = True
-                            await emit(AgentToolCallEvent(tool_call=event.tool_call))
+                            tool_call = event.tool_call
+                            for policy in redactions:
+                                tool_call = policy._redact_tool_call(tool_call)
+                            await emit(AgentToolCallEvent(tool_call=tool_call))
                         elif isinstance(event, StreamToolResultEvent):
                             emitted_live_tool_events = True
-                            await emit(AgentToolResultEvent(tool_result=event.tool_result))
+                            tool_result = event.tool_result
+                            for policy in redactions:
+                                tool_result = policy._redact_tool_result(tool_result)
+                            await emit(AgentToolResultEvent(tool_result=tool_result))
                         elif isinstance(event, StreamProviderDataEvent):
                             provider_part = provider_data_part(event.provider, event.data)
                             provider_tool_event = _parse_provider_managed_tool_trace_part(provider_part)
@@ -1668,14 +1682,16 @@ class AgentRuntime:
 
         if not emitted_live_tool_events:
             for tool_call in _extract_tool_calls_from_steps(accumulated_steps):
+                for policy in redactions:
+                    tool_call = policy._redact_tool_call(tool_call)
                 await emit(AgentToolCallEvent(tool_call=tool_call))
-            for tool_result in _extract_provider_tool_results_from_steps(accumulated_steps):
+            for tool_result in _redact_tool_results(agent, _extract_provider_tool_results_from_steps(accumulated_steps)):
                 await emit(AgentToolResultEvent(tool_result=tool_result))
         segment_text = _segment_text(result)
         segment_finish_reason = _segment_finish_reason(result)
         segment_provider_finish_reason = _segment_provider_finish_reason(result)
         if not emitted_live_tool_events:
-            for tool_result in accumulated_tool_results:
+            for tool_result in _redact_tool_results(agent, accumulated_tool_results):
                 await emit(AgentToolResultEvent(tool_result=tool_result))
         # Every approval continuation belongs to this segment. Keep the
         # generated responses separate from old history and runtime approval
@@ -1702,6 +1718,13 @@ class AgentRuntime:
             emit=emit,
         )
         segment_text = guarded_output.text
+        handoff = _detect_handoff(accumulated_tool_results)
+        if redactions:
+            accumulated_tool_results = _redact_tool_results(agent, accumulated_tool_results)
+            conversation_messages = _redact_tool_messages(agent, conversation_messages)
+            persisted_run_messages = _redact_tool_messages(agent, persisted_run_messages)
+            if handoff is not None:
+                handoff = _redact_handoff(agent, handoff)
         _apply_guarded_output(segment_generation, text=segment_text, messages=guarded_output.messages)
         conversation_messages = _replace_messages_by_identity(conversation_messages, original_assistants, guarded_output.messages)
         persisted_run_messages = _replace_messages_by_identity(persisted_run_messages, original_assistants, guarded_output.messages)
@@ -1713,7 +1736,6 @@ class AgentRuntime:
                     await emit(AgentTextDeltaEvent(text_delta=text_delta))
             elif segment_text:
                 await emit(AgentTextDeltaEvent(text_delta=segment_text))
-        handoff = _detect_handoff(accumulated_tool_results)
         segment_output = None if handoff is not None else _parse_agent_output(output_agent, segment_text)
         transcript = list(session.messages)
         transcript.extend(transcript_input)
@@ -1809,6 +1831,7 @@ class AgentRuntime:
         context: AgentContext,
         emit: Callable[[AgentEvent], Awaitable[None]],
         hooks: list[AgentHooks],
+        resumable: bool | None = None,
     ) -> ToolSet:
         wrapped: ToolSet = {}
         tool_limit = agent.run_limits.max_tool_calls
@@ -1975,6 +1998,8 @@ class AgentRuntime:
                 approval_required = _definition.requires_approval is True or (
                     _definition.requires_approval is None and _definition.source in {"remote", "mcp"}
                 )
+                if approval_required:
+                    request.tool_metadata["requires_approval"] = True
                 if approval_required or (
                     _definition.requires_approval is None and agent.approval_policy is not None
                 ):
@@ -1985,6 +2010,9 @@ class AgentRuntime:
                     trace.approval_count += 1
                     if agent.approval_policy is not None:
                         decision = _normalize_approval_decision(await _maybe_await(agent.approval_policy(request)))
+                        decision = _resolve_review_decision(
+                            decision, resumable=agent.run_store is not None if resumable is None else resumable,
+                        )
                     await _call_agent_hooks(hooks, "on_approval", context, agent, request, decision)
                     pending_approval = (
                         _pending_approval_from_request(
@@ -2678,6 +2706,9 @@ def resume_agent_run(
                     f'Tool "{approval_result.tool_name}" failed: '
                     f'{approval_result.error.message if approval_result.error else "Unknown tool error."}'
                 )
+            from .safety import _redact_tool_results
+
+            approval_result = _redact_tool_results(resume_agent_instance, [approval_result])[0]
             resume_messages.append(ModelMessage(role="tool", parts=[tool_result_part(approval_result)]))
             result = await resolved_runtime.run(
                 agent=resume_agent_instance,

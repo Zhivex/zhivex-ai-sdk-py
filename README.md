@@ -1838,7 +1838,7 @@ Tools can suspend a run for human approval by returning `ApprovalDecision.requir
 
 Approval resume continues the original session, keeping its history, summary, and state, and inherits the suspended agent's `tool_execution` defaults. When enabling whole-step retries, read [workflow idempotency](./docs/WORKFLOWS.md#step-retries-and-idempotency) before upgrading or retrying writes.
 
-Safety policies compose approval, redaction, and budget defaults without mutating the original agent. Redacted prompt/messages and retained session history are used for persistence and summaries as well as provider input. Runtime instructions remain separate from the saved transcript. Budget checks run between model/tool operations and accumulate across handoffs; local children share the budget when `include_child_runs=True`. See [budget limits and overshoot](docs/OPERATIONS.md#cost-and-budgets).
+Safety policies compose approval, redaction, and budget defaults without mutating the original agent. An existing `approval_policy` stays in force alongside the safety policy, and `review_sensitive` suspends sensitive calls for human review when the agent has a `run_store` (see [built-in policies](./docs/agents/approvals.md#built-in-policies)). Redacted prompt/messages, tool results, and retained session history are used for persistence and summaries as well as provider input. Runtime instructions remain separate from the saved transcript. Budget checks run between model/tool operations and accumulate across handoffs; local children share the budget when `include_child_runs=True`. See [budget limits and overshoot](docs/OPERATIONS.md#cost-and-budgets).
 
 ```python
 from zhivex_ai import apply_safety_policy_to_agent, create_safety_policy

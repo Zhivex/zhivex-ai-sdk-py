@@ -44,3 +44,23 @@ If a model response contains several local tool calls and one can suspend, the r
 The SDK owns the durable run-state queue, event stream, and resume mechanics. Your application still owns user identity, authorization checks, notification delivery, approval UI, and audit retention.
 
 Provider-managed approvals are beta. They currently cover OpenAI and Azure OpenAI remote MCP approval payloads and reuse the same `approval_policy` hook.
+
+## Built-in policies
+
+These helpers are Beta.
+
+`permission_allowlist_approval_policy(*permissions)` approves a tool only when all of its `permissions` are allowed. A tool that requires approval but declares no permissions is denied, because the allowlist has nothing to check. Tools that do not require approval and declare no permissions are approved.
+
+`create_approval_policy(preset=...)`, which `create_safety_policy(...)` uses by default, offers three presets:
+
+| Preset | Behavior |
+| --- | --- |
+| `permissive` | Approves every tool not listed in `deny_tool_names`. |
+| `review_sensitive` | Requests human review for sensitive tool names, permissions, and hosted tool classes, and for any tool that requires approval. |
+| `locked_down` | Denies every tool not listed in `allow_tool_names`. |
+
+Under `review_sensitive`, the run is suspended when the agent has a `run_store`, so a person can answer through `resume_agent_run(...)`. Without a run store the suspension could not be resumed, so the call is denied. Provider-managed approvals cannot be suspended and are denied as well.
+
+`apply_safety_policy_to_agent(...)` combines its approval policy with one already attached to the agent. A tool runs only if both approve. A denial from either wins, and otherwise a request for human review from either suspends the run. List tools in `ApprovalPolicyOptions(allow_tool_names=[...])` to leave them to the existing policy, or pass `approval=False` to keep only the existing policy.
+
+The runtime sets `request.tool_metadata["requires_approval"]` to `True` when a tool requires approval, either explicitly or by default for remote and MCP tools.

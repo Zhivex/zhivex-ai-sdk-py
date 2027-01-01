@@ -14,8 +14,10 @@ from zhivex_ai import (  # noqa: E402
     ApprovalDecision,
     ModelMessage,
     ToolCall,
+    apply_safety_policy_to_agent,
     create_agent_session,
     create_in_memory_agent_run_store,
+    create_safety_policy,
     create_text_message,
     permission_allowlist_approval_policy,
     resume_agent_run,
@@ -72,6 +74,14 @@ async def main() -> None:
     resumed = await resume_agent_run(agent=agent, run_id=suspended.run_id, approved=True)
     print(resumed.session.state)
     print([message.role for message in resumed.session.messages])
+
+    # The Beta safety policy adds its own review on top of the allowlist.
+    agent.model = lookup_model()
+    agent.approval_policy = permission_allowlist_approval_policy("project:read")
+    safe_agent = apply_safety_policy_to_agent(agent, create_safety_policy(preset="review_sensitive"))
+    pending = await run_agent(agent=safe_agent, prompt="Look up Apollo.")
+    if pending.state is not None:
+        print(pending.state.status, [approval.reason for approval in pending.state.pending_approvals])
 
 
 if __name__ == "__main__":

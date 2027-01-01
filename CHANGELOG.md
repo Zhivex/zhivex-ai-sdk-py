@@ -19,7 +19,17 @@ Related documents:
 
 ## Unreleased
 
+### Changed
+
+- `apply_safety_policy_to_agent(...)` now combines its approval policy with the agent's existing one. Both must approve, and a denial wins over a suspension. To keep a single policy, pass `approval=False` or assign `agent.approval_policy` afterwards. To let an existing policy decide for specific tools, list them in `ApprovalPolicyOptions(allow_tool_names=[...])`.
+- The `review_sensitive` preset now suspends sensitive tool calls for human review when the agent has a `run_store`. Without a run store, and for provider-managed approvals, it still denies. Use `preset="locked_down"` or `deny_tool_names` to keep denying.
+- `permission_allowlist_approval_policy(...)` now denies tools that require approval but declare no `permissions`, including remote tools that require approval by default. Add an allowed permission to those tools, or set `requires_approval=False` on tools you trust.
+- The default redaction rules are case-insensitive and also cover prefixed keys such as `OPENAI_API_KEY` and `access_token`, quoted JSON keys, passwords, and `sk-` keys. `redact_json(...)` redacts string values stored under those key names. Ordinary prose such as "Basic usage" is no longer redacted.
+
 ### Fixed
+
+- Approval policies now receive `tool_metadata["requires_approval"] = True` for tools that require approval, so `create_approval_policy(...)` no longer approves them by default. The same flag is stored in `PendingApproval.metadata`.
+- Redaction now covers tool results and tool errors in `AgentRunResult`, events, session memory, run stores, and suspended runs. It also covers copies of content kept in provider metadata, such as OpenAI text and raw tool-call payloads, and plaintext reasoning content.
 
 - Agent sessions now store each tool result directly after the assistant message that called it. Previously all results were appended after the final answer, so the next turn sent an invalid history to providers. `AgentRunResult.messages` uses the same order. Sessions saved by earlier versions are repaired automatically when loaded, and the repaired order is written back on the next save. No migration is required.
 - `resume_agent_run(...)` now continues the original session and keeps its full history, summary, state, and metadata. Previously it replaced stored memory with the model context, which dropped older messages and state, duplicated instructions, and saved runtime system messages into the transcript. Suspended runs record a session snapshot in `AgentRunState.metadata["resume_session"]` until they are resumed. Runs suspended before this change reload memory on resume. Applications that compensated for the old behavior should stop re-adding history or stripping instructions after resume.
