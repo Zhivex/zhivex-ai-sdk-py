@@ -19,6 +19,19 @@ Related documents:
 
 ## Unreleased
 
+### Added
+
+- Added a weekly [dependency security audit](docs/DEPENDENCY_COMPATIBILITY.md#dependency-security-audit) that runs `make security-check` between releases and can be started on demand.
+
+### Changed
+
+- Package metadata now declares the MIT license as a PEP 639 SPDX expression (`License-Expression: MIT`) and omits the deprecated license classifier. The license terms are unchanged.
+
+### Fixed
+
+- Updated the development-only `docutils` lock entry from 0.23 to 0.23.2 to fix CVE-2026-144963 and CVE-2026-144966 and restore `make security-check`.
+- Apps from `create_responses_app` and `create_agent_playground_app` now report the installed SDK version in their OpenAPI document instead of a fixed `0.25.0`.
+
 ## 0.32.0 — 2026-12-16
 
 ### Changed
