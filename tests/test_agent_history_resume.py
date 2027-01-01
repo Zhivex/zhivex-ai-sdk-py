@@ -33,11 +33,15 @@ from zhivex_ai._agent_run_state import _agent_run_result_from_state
 from zhivex_ai._serde import serialize_messages
 from zhivex_ai.types import ModelMessage, ToolExecutionResult
 
-SCHEMA = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
-
-
-def make_tool(name="lookup", **kwargs):
-    return tool(name=name, schema=SCHEMA, execute=kwargs.pop("execute", lambda data: {"ok": True}), **kwargs)
+def make_tool(name="lookup", arg="prompt", **kwargs):
+    # Closed strict schema that matches the arguments each fixture sends.
+    schema = {
+        "type": "object",
+        "properties": {arg: {"type": "string"}} if arg else {},
+        "required": [arg] if arg else [],
+        "additionalProperties": False,
+    }
+    return tool(name=name, schema=schema, execute=kwargs.pop("execute", lambda data: {"ok": True}), **kwargs)
 
 
 def shape(messages):
@@ -163,7 +167,7 @@ async def test_next_turn_sends_ordered_history_to_providers(provider, legacy, tm
 
     memory = create_sqlite_agent_memory_store(str(tmp_path / "memory.db"))
     agent = Agent(name="a", model=factory(api_key="k", fetch=fetch)(model_id), memory=memory,
-                  tools={"lookup": make_tool()})
+                  tools={"lookup": make_tool(arg=None)})
     first = await run_agent(agent=agent, prompt="hi")
     assert shape(first.session.messages) == TURN
     if legacy:
