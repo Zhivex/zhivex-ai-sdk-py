@@ -281,6 +281,9 @@ async def test_realtime():
     await session.send_audio(AudioFrame(PCM, "audio/pcm", 16000, is_final=True))
     assert [e["type"] for e in socket.sent[-3:]] == [
         "input_audio_buffer.append", "input_audio_buffer.commit", "response.create"]
+    await session.send_audio(AudioFrame(b"", "audio/pcm", is_final=True))
+    assert [e["type"] for e in socket.sent[-3:]] == [
+        "response.create", "input_audio_buffer.commit", "response.create"]
     await session.send_text("hello")
     await session.cancel_response()
     assert socket.sent[-1] == {"type": "response.cancel"}

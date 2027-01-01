@@ -1,5 +1,6 @@
 """Offline contracts for Meta image, video, voice and segmentation."""
 
+import asyncio
 import json
 
 import pytest
@@ -223,3 +224,24 @@ async def test_realtime_voice():
     await session.aclose()
     with pytest.raises(ProviderHTTPError):
         await model.connect()
+
+async def test_realtime_voice_concurrent_results_and_empty_commit():
+    class SlowSocket(FakeSocket):
+        async def send_json(self, payload):
+            await asyncio.sleep(0)
+            await super().send_json(payload)
+
+    call = {"type": "function_call", "delegation_id": "d1", "name": "lookup", "arguments": "{}"}
+    socket = SlowSocket(event("session.created", session={"id": "s1"}),
+                        *(event("delegation.tool_call", call_id=i, **call) for i in ("c1", "c2")),
+                        event("delegation.response.done", delegation_id="d1"))
+    meta, _ = ws_meta(socket)
+    session = await meta.realtime_model(VOICE).connect(
+        RealtimeSessionConfig(turn_detection={"vad_settings": {"type": "manual_endpointing"}}))
+    await take(aiter(session.event_stream()), 3)
+    await asyncio.gather(*(session.send_tool_result(ToolExecutionResult(tool_call_id=i, tool_name="lookup", output=1))
+                           for i in ("c1", "c2")))
+    await session.send_audio(AudioFrame(b"", "audio/pcm", is_final=True))
+    assert [e["type"] for e in socket.sent[1:]] == [
+        "delegation.item.create", "delegation.item.create", "delegation.response.create", "input_audio_buffer.commit"]
+    await session.aclose()
