@@ -21,11 +21,17 @@ Related documents:
 
 ### Added
 
+- Added [39 catalog entries](docs/MODEL_REFRESH_2027_01_01.md#catalog-completion) for OpenAI, Azure, Gemini, Vertex, Qwen, OpenRouter and Ollama, and completed prices and token limits for existing OpenAI, Anthropic, Gemini, Kimi, DeepSeek and Qwen entries. Gemini 4 schedules its January 12, 2027 cache-write rate.
+- Added optional `ModelPricing.per_minute`, `per_image` and `per_request` for [unit pricing](docs/MODEL_REFRESH_2027_01_01.md#unit-pricing).
+
 - Added [20 catalog routes](docs/MODEL_REFRESH_2027_01_01.md), including Gemini Helium, Kimi K3.2 Flash, Claude Opus and Sonnet 5.6, GPT-6.2 Cyber, GPT-6 Astra healthcare and law configurations, GPT-Live 1.2, Qwen4 35B A3B, Muse Wonder and Ember, Vertex Live Translate 4, and direct OpenAI and Gemini embeddings.
 - Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
 - Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
+
+- Retired `kimi-k2`, `kimi-k2.5` and `moonshot-v1-*` and deprecated Gemini `gemini-3.1-flash-image` in favor of `gemini-nano-banana-3`. Gateways using the default catalog skip the retired Kimi IDs and now have costs for more routes, including `gpt-6-astra`, Kimi K3 and DeepSeek.
+- Vertex `*-cyber-permissive` variants of Gemini Helium, Neon, Carbon and Argon follow their base model's contract, including thinking levels and location checks.
 
 - Unprofiled OpenAI, Kimi, Anthropic and Gemini IDs inherit a [family-based contract](docs/MODEL_REFRESH_2027_01_01.md#family-based-fallback). General GPT-6.2 and later IDs keep tools and structured output. Specialized GPT-6 variants get a conservative text and structured-output profile.
 - Claude 5.6 and later reject forced tool choice, release client tool calls only after a `tool_use` stop, and read JSON output from the last text block. `schema_enforcement_failed` maps to `error`.

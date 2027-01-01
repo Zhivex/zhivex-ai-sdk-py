@@ -501,7 +501,7 @@ class LatestCatalogTests(TestCase):
                 with self.subTest(provider=provider, model=model_id):
                     entry = default_model_catalog.find(provider, model_id)
                     self.assertIsNotNone(entry)
-                    self.assertEqual(entry.verified_at, "2026-12-16")
+                    self.assertEqual(entry.verified_at, "2027-01-01" if provider in ("anthropic", "gemini") else "2026-12-16")
                     self.assertEqual(entry.support_evidence, "offline-contract")
                     self.assertTrue(entry.source_urls)
         rerank = default_model_catalog.find("qwen", "qwen3.7-text-rerank")

@@ -1,5 +1,7 @@
 # Stability
 
+Stable `ModelPricing` adds the optional [`per_minute`, `per_image` and `per_request`](docs/MODEL_REFRESH_2027_01_01.md#unit-pricing) fields. Bundled prices and limits remain Beta.
+
 The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) preserves Stable exports. Stable `ModelCatalogEntry` adds the optional `retirement_date` field. Bundled dates and new model entries remain Beta.
 
 The [0.32.0 candidate](docs/releases/0.32.0.md) preserves Stable exports. The catalog gains a `decisions` surface. Gemini Decisions, Duplex WebSocket integration and provider-hosted web tools are Beta. The existing realtime contract retains its stability level. Stable `ModelPricing` adds optional `next_pricing` and `for_date()`. Bundled rates remain Beta.

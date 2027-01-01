@@ -598,16 +598,13 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         december_refresh = {
             ("openai", "gpt-6.2-astra"), ("openai", "gpt-6.2-sol"),
             ("openrouter", "openai/gpt-6.2-sol"),
-            ("gemini", "gemini-4-hydrogen"), ("gemini", "gemini-4-neon"),
-            ("gemini", "gemini-4-live"), ("gemini", "gemini-4-live-translate"),
-            ("vertex", "gemini-4-argon"), ("vertex", "gemini-4-hydrogen"),
-            ("vertex", "gemini-4-neon"), ("qwen", "qwen4-max"), ("qwen", "qwen4-max-preview"),
+            ("vertex", "gemini-4-hydrogen"), ("vertex", "gemini-4-neon"), ("qwen", "qwen4-max-preview"),
         }
         self.assertEqual(december_refresh, {
             (entry.provider, entry.model_id) for entry in entries if entry.verified_at == "2026-12-08"
         })
-        self.assertEqual(len(entries), 266)
-        self.assertEqual(sum(e.support_evidence == "offline-contract" for e in entries), 97)
+        self.assertEqual(len(entries), 305)
+        self.assertEqual(sum(e.support_evidence == "offline-contract" for e in entries), 105)
         self.assertFalse(any(e.support_evidence == "live-smoke" for e in entries))
         for entry in entries:
             with self.subTest(provider=entry.provider, model=entry.model_id):

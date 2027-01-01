@@ -268,7 +268,8 @@ async def test_specialized_gpt6_keeps_structured_output_without_tools(model_id):
     assert fetch.await_count == 2
 
 
-@pytest.mark.parametrize("model_id", ["gpt-6.3-astra-healthcare", "gpt-6.3-astra-law", "gpt-6.2-astra-law", "gpt-6.4-nova"])
+@pytest.mark.parametrize("model_id", ["gpt-6.3-astra-healthcare", "gpt-6.2-astra-healthcare", "gpt-6.2-sol-healthcare", "gpt-6.1-terra-healthcare",
+                         "gpt-6.3-astra-law", "gpt-6.2-astra-law", "gpt-6.4-nova"])
 async def test_gpt6_family_keeps_tools_and_structured_output(model_id):
     calls = []
     fetch = AsyncMock(side_effect=[

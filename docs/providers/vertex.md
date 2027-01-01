@@ -862,6 +862,9 @@ capability coverage is claimed for this target.
 `translation_target_language_code`. Tools are unsupported. Coverage is offline only.
 See the [January 1 refresh](../MODEL_REFRESH_2027_01_01.md).
 
+The allowlisted `*-cyber-permissive` variants of Helium, Neon, Carbon and Argon use
+the base model's contract. Helium and Carbon variants require `global` or `us`.
+
 ### Gemini 3.5 Live Translate Preview
 
 Use `vertex.realtime_model("gemini-3.5-live-translate-preview")` with `global`.

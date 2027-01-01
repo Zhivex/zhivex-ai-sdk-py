@@ -643,7 +643,7 @@ class SeptemberCatalogTests(TestCase):
         for provider, model, surface in cases:
             entry = default_model_catalog.find(provider, model)
             self.assertEqual(entry.api_surface, surface)
-            self.assertEqual(entry.verified_at, "2026-12-16")
+            self.assertIn(entry.verified_at, ("2026-12-16", "2027-01-01"))
             self.assertEqual(entry.support_evidence, "offline-contract")
         for model in ("deepseek-v4-flash", "deepseek-v4-flash-vision-exp"):
             entry = default_model_catalog.find("deepseek", model)

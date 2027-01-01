@@ -170,7 +170,7 @@ The internal module boundaries and validation commands are documented in [SDK ar
 
 ## January model refresh
 
-The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Kimi K3.2 Flash, Claude 5.6, GPT-6.2 Cyber, GPT-Live 1.2 and Muse Wonder and Ember. Unprofiled IDs from these families inherit a family contract, and `entry.retirement_date` exposes announced retirements.
+The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Kimi K3.2 Flash, Claude 5.6, GPT-6.2 Cyber, GPT-Live 1.2 and Muse Wonder and Ember. Unprofiled IDs from these families inherit a family contract, and `entry.retirement_date` exposes announced retirements. Its [catalog completion](docs/MODEL_REFRESH_2027_01_01.md#catalog-completion) fills in prices and limits, and `ModelPricing` accepts `per_minute`, `per_image` and `per_request`.
 
 ## December model refresh
 
@@ -941,7 +941,7 @@ async def main() -> None:
     gemini = create_gemini()
 
     image = await gemini.images().generate(
-        model="gemini-3.1-flash-image",
+        model="gemini-nano-banana-3",
         prompt="A clean product diagram of a solar microgrid.",
     )
     operation = await gemini.native.interactions().create({
@@ -1621,7 +1621,7 @@ The canonical matrix now lives in runtime metadata:
 - `provider.native_support`
 - `provider.tier`
 - `default_model_catalog` is a source-backed Beta snapshot with per-entry review dates (latest refresh on 2027-01-01). It tracks OpenAI/Azure GPT-5.6, GPT Image and Realtime as distinct API IDs; Claude 5 and 4.x versions separately; Gemini/Vertex 3.7 Flash, GA Gemini Omni 1.2 Flash, Transcribe, media, and lifecycle replacements; Qwen3.8 Max/Flash plus distinct snapshots and embedding versions; Kimi K3/K2.x; DeepSeek V4; Meta Muse; and hosted routes. Every entry carries reviewed capabilities, lifecycle, sources, and a verification date. Only true provider aliases resolve to a canonical ID—older versions and previews are never silently remapped. When explicitly passed to `GatewayConfig.model_catalog`, the metadata drives fallback ranking and route evidence; it remains guidance rather than live certification.
-- Catalog recommendations affect ranking, not capability authorization. Retired or non-language entries fail closed in text routing. Source-backed `ModelPricing` is available from `zhivex_ai.catalog`; it preserves per-million input/output rates and effective dates, while regional/tiered prices remain application-owned overrides.
+- Catalog recommendations affect ranking, not capability authorization. Retired or non-language entries fail closed in text routing. Source-backed `ModelPricing` is available from `zhivex_ai.catalog`; it preserves per-million input/output rates, per-minute, per-image and per-request rates, and effective dates, while regional/tiered prices remain application-owned overrides.
 
 To regenerate the markdown tables used above:
 
@@ -1643,7 +1643,7 @@ Notes:
 - `create_gemini().caches()` exposes Gemini explicit context caching through `cachedContents`; pass the returned cache name with `provider_options={"cached_content": cache.name}` or `provider_options={"cachedContent": cache.name}`.
 - `create_gemini().file_search_stores()` exposes Gemini File Search store management.
 - `embed_content(...)` and `embed_content_many(...)` accept text plus `TextPart`, `ImagePart`, and `FilePart` values for Gemini Embedding 2 style multimodal embeddings; `embed(...)` and `embed_many(...)` remain text-compatible.
-- `create_gemini().images()` covers current Gemini/Nano Banana image models such as `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, and `gemini-3-pro-image` through `generateContent`. The default is `gemini-3.1-flash-lite-image` (1K output). Retired `imagen-*` IDs raise `UnsupportedFeatureError`.
+- `create_gemini().images()` covers current Gemini/Nano Banana image models such as `gemini-nano-banana-3`, `gemini-3.1-flash-lite-image`, and `gemini-3-pro-image` through `generateContent`. The default is `gemini-3.1-flash-lite-image` (1K output). Retired `imagen-*` IDs raise `UnsupportedFeatureError`.
 - `create_vertex().images()` mirrors Google image routes through Vertex publisher model endpoints.
 - `create_gemini().videos()` and `create_vertex().videos()` expose Veo long-running operation creation, polling, and download helpers, including the current `veo-3.1-*` model IDs where available.
 - `create_gemini().media()` and `create_vertex().media()` expose Lyria-style native audio/music generation where the Google model route supports it, including `lyria-3-pro-preview` and `lyria-3-clip-preview`.

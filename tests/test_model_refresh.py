@@ -572,6 +572,6 @@ class DecemberCatalogTests(TestCase):
         self.assertEqual(lookup("qwen", "qwen4-max").max_output_tokens, 262144)
         for provider, model_id in (
             ("vertex", "gemini-4-live"),
-            ("openrouter", "openai/gpt-6.2-astra"),
+            ("openrouter", "openai/gpt-6.2-cyber"),
         ):
             self.assertIsNone(lookup(provider, model_id))

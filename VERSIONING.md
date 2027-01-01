@@ -1,5 +1,7 @@
 # Versioning
 
+`ModelPricing.per_minute`, `per_image` and `per_request` are optional trailing fields that default to `None`. Existing constructor calls and serialized records remain valid. A price may now carry only a unit rate, so `conservative_cost_per_1k_tokens()` can return `None` inside an active window. See [unit pricing](docs/MODEL_REFRESH_2027_01_01.md#unit-pricing).
+
 `ModelCatalogEntry.retirement_date` is an optional trailing field that defaults to `None`. Existing constructor calls and serialized records remain valid.
 
 The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) changes how unprofiled model IDs are handled. General GPT-6.2 and later IDs now accept tools and structured output, and later Kimi K3, Claude and Gemini IDs follow their family's request rules. Requests to those IDs that relied on the older handling may now be validated before dispatch.

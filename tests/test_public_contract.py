@@ -249,10 +249,13 @@ class PublicContractTests(TestCase):
         self.assertIsNone(entry.max_input_tokens)
         self.assertIsNone(price.cache_write_per_1m_tokens)
         self.assertIsNone(price.next_pricing)
+        self.assertIsNone(price.per_minute)
+        self.assertIsNone(price.per_image)
+        self.assertIsNone(price.per_request)
 
         # Slotted dataclasses write positional pickle states. Restore the state
         # layout from before and after the optional cache-write rate was added.
-        for record, new_fields in ((entry, 4), (entry, 1), (price, 2), (price, 1)):
+        for record, new_fields in ((entry, 4), (entry, 1), (price, 5), (price, 4), (price, 3)):
             state = [getattr(record, field.name) for field in fields(record)]
             restored = type(record).__new__(type(record))
             restored.__setstate__(state[:-new_fields])

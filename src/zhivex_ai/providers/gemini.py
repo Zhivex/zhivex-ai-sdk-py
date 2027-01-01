@@ -2096,7 +2096,7 @@ def _content_sender(self: Any, input: ModelGenerateInput | GroundedModelGenerate
         if self.provider == "vertex" and self.model_id in g4.NEON_FAMILY and urlparse(url).path.startswith("/v1/"):
             limit = (body.get("generationConfig") or {}).get("maxOutputTokens", 0)
             if limit > g4.MAX_SEGMENT_TOKENS or continuation is not None or "continuationToken" in body:
-                name = "Gemini 4 Neon" if self.model_id == g4.NEON else "Gemini Helium"
+                name = "Gemini 4 Neon" if self.model_id.startswith(g4.NEON) else "Gemini Helium"
                 raise ConfigurationError(f"Vertex {name} long decodes require API version v1beta1.")
         response = await with_retry(
             lambda: self.fetch(
