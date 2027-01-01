@@ -336,3 +336,19 @@ def test_openrouter_chat_reasoning_is_redacted():
     assert first.data["reasoning_details"][0]["signature"] == "target-sig"
     assert first.data["reasoning_details"][1] == sealed
     assert second.data["reasoning"] != "target"
+
+
+async def test_middleware_sees_ordered_stream_history():
+    from zhivex_ai.middleware import wrap_language_model
+
+    seen = []
+
+    async def capture(context, next):
+        seen.append(await next())
+        return seen[-1]
+
+    fetch = AsyncMock(return_value=reply([reasoning("openai"), message("Done.", "final_answer")], True))
+    await stream_text(model=wrap_language_model(model_for("openai", fetch), [capture]), prompt="q").collect()
+    parts = seen[0].messages[0].parts
+    assert [part.type for part in parts] == ["provider-data", "text"]
+    assert parts[1].provider_metadata == {"phase": "final_answer"}
