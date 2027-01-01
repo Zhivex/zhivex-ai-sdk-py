@@ -58,6 +58,8 @@ The examples in this repository use the following default mapping:
 
 - `ValidationError`, `ParseError`, `UnsupportedFeatureError` -> `400`
 - `ProviderHTTPError` -> `503` when retryable, otherwise `502`
+- `ProviderConnectionError` -> `504` on timeout, `503` when retryable, otherwise `502` (shown in `examples/integrations/fastapi_chat_api.py`)
+- `ProviderResponseError` -> `502` (shown in the same example)
 - `ConfigurationError` -> `500`
 - any unexpected exception -> `500`
 
@@ -88,6 +90,12 @@ The SDK already exposes transport helpers that map cleanly to FastAPI:
 
 The streaming example adapts those helpers into `fastapi.responses.StreamingResponse` so the API layer stays thin.
 
+`stream_text(...)` returns before the provider responds. `to_text_stream(...)` and the body of `to_text_stream_response(...)` raise the original error when a text, object, agent or gateway stream fails. The example waits for the first chunk inside the handler, so an early failure becomes an HTTP error. A later failure aborts the connection. Use `to_ui_message_stream_response(...)` when clients need an in-band error event.
+
+`to_sse_stream(result.event_stream())` encodes error events with the exception class and a generic `message`, plus `status` and `retryable` for `ProviderHTTPError` and `retryable` for `ProviderConnectionError` and `ProviderResponseError`. Log the full error on the server through `collect()` or `on_event`.
+
+A provider stream that ends without its terminal event raises `ParseError`. Adapters that already rejected truncated streams keep their earlier error types.
+
 UI stream error chunks contain a generic message. To log the cause and choose what clients see, pass `error_mapper`:
 
 ```python
@@ -116,7 +124,7 @@ SQLite run operations execute their entire transaction in a worker thread. Use `
 
 For reusable connections, own one `HTTPTransport` per application lifespan and event loop, pass it through provider `fetch=`, and close it after in-flight streams end. An injected httpx client is borrowed. Without an owned transport, `await aclose_default_clients()` closes the current loop's default pool during application shutdown. Request timeouts are applied independently on each request while sharing that pool.
 
-Run `make catalog-freshness-check` to detect prices expiring within 30 days without a scheduled successor. Use `price.for_date()` for the active window. Set `next_pricing` for a published rate starting the next day. The gateway resolves the window on each route decision. The command exits nonzero for upcoming or expired prices; `--as-of YYYY-MM-DD` makes audits reproducible. It does not fetch or invent replacement prices. Reviewed GPT-6 Astra pricing is tiered, so default catalog pricing stays unknown; configure reviewed application rates before imposing a cost ceiling on that route.
+Run `make catalog-freshness-check` to detect prices expiring within 30 days without a scheduled successor. Use `price.for_date()` for the active window. Set `next_pricing` for a published rate starting the next day. The gateway resolves the window on each route decision. The command exits nonzero for upcoming or expired prices; `--as-of YYYY-MM-DD` makes audits reproducible. Add `--retirements` to list models whose `retirement_date` is near or has passed. It does not fetch or invent replacement prices. Reviewed GPT-6 Astra pricing is tiered, so default catalog pricing stays unknown; configure reviewed application rates before imposing a cost ceiling on that route.
 
 ## Gateway APIs
 

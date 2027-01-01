@@ -2,6 +2,8 @@
 
 Meta Model API is upstream GA. `create_meta()` joined the Tier-1 contract-supported roster in `0.19.0` with a narrow Stable boundary: Standard `muse-spark-1.2` portable text generation, streaming, structured output, callable tools, the resulting agent tool loop, and application-supplied retrieval through `PortableRetrievalConfig`. Tier-1 does not imply release certification; exact-artifact evidence remains a separate gate.
 
+The catalog also lists preview `muse-wonder-1.0`, `muse-ember-1.1` and `muse-ember-1.0` with offline coverage. See the [January 1 refresh](../MODEL_REFRESH_2027_01_01.md).
+
 ## Setup
 
 Create a Meta Model API key and expose it as `MODEL_API_KEY`. The adapter defaults to `https://api.meta.ai/v1` and the recommended direct model is the Standard `muse-spark-1.2` variant.

@@ -47,6 +47,9 @@ def main() -> None:
             rate = entry.pricing.for_date(day)
             assert rate is not None
             print(day, entry.provider, rate.currency, rate.output_per_1m_tokens, "per 1M output tokens")
+    retiring = default_model_catalog.find("qwen", "qwen3.5-plus")
+    assert retiring is not None
+    print(retiring.model_id, "retires on", retiring.retirement_date, "->", retiring.replacement_model_id)
 
 
 if __name__ == "__main__":

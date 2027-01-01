@@ -71,13 +71,44 @@ class ReleaseArtifactToolingTests(TestCase):
             "uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d "
             "# v10.0.1"
         )
-        for workflow_name in ["ci.yml", "publish-pypi.yml", "publish-testpypi.yml"]:
+        for workflow_name in ["ci.yml", "dependency-audit.yml", "publish-pypi.yml", "publish-testpypi.yml"]:
             workflow = (ROOT / ".github/workflows" / workflow_name).read_text("utf-8")
             self.assertIn(setup_uv, workflow)
             self.assertIn('version: "0.12.4"', workflow)
 
         ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
         self.assertIn("make PYTHON=python security-check", ci_workflow)
+
+    def test_scheduled_dependency_audit_reuses_the_security_gate(self) -> None:
+        workflow = (ROOT / ".github/workflows/dependency-audit.yml").read_text("utf-8")
+        self.assertRegex(workflow, r'(?m)^  schedule:\n(?:\s*#.*\n)*\s+- cron: "[^"]+"$')
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("permissions:\n  contents: read\n", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("uv sync --locked --all-extras", workflow)
+        self.assertIn("uv run --no-sync make PYTHON=python security-check", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("continue-on-error", workflow)
+        action_refs = re.findall(r"uses:\s+[^@\s]+@([^\s#]+)", workflow)
+        self.assertTrue(action_refs)
+        for action_ref in action_refs:
+            self.assertRegex(action_ref, r"^[0-9a-f]{40}$")
+
+    def test_locked_docutils_includes_security_fixes(self) -> None:
+        from packaging.version import Version
+
+        lock = tomllib.loads((ROOT / "uv.lock").read_text("utf-8"))
+        for package in lock["package"]:
+            if package["name"] == "docutils":
+                # CVE-2026-144963 and CVE-2026-144966 are fixed in 0.23.1.
+                self.assertGreaterEqual(Version(package["version"]), Version("0.23.1"))
+
+    def test_license_metadata_uses_spdx_expression(self) -> None:
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
+        self.assertEqual(project["license"], "MIT")
+        self.assertEqual(project["license-files"], ["LICENSE"])
+        self.assertTrue((ROOT / "LICENSE").is_file())
+        self.assertFalse([c for c in project["classifiers"] if c.startswith("License ::")])
 
     def test_manual_validation_requires_opt_in_before_publishing(self) -> None:
         manual = (ROOT / ".github/workflows/publish-testpypi.yml").read_text("utf-8")
@@ -557,8 +588,12 @@ class ReleaseArtifactToolingTests(TestCase):
         self.assertIn("ZHIVEX_SMOKE_PORTABLE_CERTIFICATION: \"1\"", workflow)
         self.assertIn("ZHIVEX_SMOKE_META_CERTIFICATION: \"1\"", workflow)
         self.assertIn("ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS: \"1\"", workflow)
-        self.assertIn("zhivex-ai-sdk==0.23.0", workflow)
-        self.assertIn(expected_sha256, workflow)
+        self.assertNotIn("0.23.0", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("needs: build", workflow)
+        self.assertIn("python scripts/prepare_provider_certification.py", workflow)
+        self.assertIn('--policy "$ZHIVEX_CERTIFICATION_POLICY"', workflow)
+        self.assertNotIn("secrets.", workflow.split("  certify:")[0])
         self.assertIn("retention-days: 30", workflow)
         self.assertNotIn("id-token: write", workflow)
         action_refs = re.findall(r"uses:\s+[^@\s]+@([^\s#]+)", workflow)

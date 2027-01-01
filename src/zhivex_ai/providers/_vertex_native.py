@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from .._http import Fetcher
-from ..errors import ProviderHTTPError, ValidationError, UnsupportedFeatureError
+from ..errors import ProviderHTTPError, ValidationError, UnsupportedFeatureError, _response_headers
 from ..types import (
     CachedContent,
     RetryOptions,
@@ -105,8 +105,8 @@ class VertexInteractionsClient(GeminiInteractionsClient):
         if model in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model} has no documented Vertex Interactions route.")
         if model in g4.THINKING_LEVELS:
-            if self.model_location and self.model_location not in {"global", "us", "eu"}:
-                raise ValidationError(f"Vertex {model} requires location global, us, or eu.")
+            if self.model_location and self.model_location not in g4.vertex_locations(model):
+                raise ValidationError(g4.vertex_location_error(model))
             g4.validate_interaction(body)
         return await self._create_interaction(deepcopy(body), options)
 
@@ -184,6 +184,7 @@ async def _request(
                 f"Vertex request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         if response.status_code == 204 or not await response.text():
             return {}

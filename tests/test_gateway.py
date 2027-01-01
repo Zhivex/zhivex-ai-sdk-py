@@ -175,8 +175,8 @@ class Payload(BaseModel):
 
 
 class GatewayTests(IsolatedAsyncioTestCase):
-    def test_deepseek_gateway_targets_are_text_only(self) -> None:
-        self.assertFalse(supports_vision_input("deepseek", "deepseek-v4-flash"))
+    def test_deepseek_gateway_vision_follows_adapter_models(self) -> None:
+        self.assertTrue(supports_vision_input("deepseek", "deepseek-v4-flash"))
         self.assertFalse(supports_vision_input("deepseek", "deepseek-v4-pro"))
 
     async def test_gateway_falls_back_to_second_provider(self) -> None:

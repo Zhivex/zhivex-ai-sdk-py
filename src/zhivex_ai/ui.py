@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
+from ._usage import usage_details
 from .errors import ParseError, ValidationError
 from .types import (
     CodeExecutionResultPart,
@@ -216,6 +217,7 @@ def _usage_from_dict(value: dict[str, Any] | None) -> TokenUsage | None:
         input_tokens=value.get("input_tokens"),
         output_tokens=value.get("output_tokens"),
         total_tokens=value.get("total_tokens"),
+        **usage_details(value),
     )
 
 
