@@ -23,11 +23,6 @@ Related documents:
 
 - With agent memory attached, the model now receives the full session history until a summary is due (`SummaryConfig.max_messages`, 12 by default). Previously history beyond `preserve_recent_messages` (8 by default) was dropped before any summary existed. Set `max_messages` equal to `preserve_recent_messages` to cap the context at the old size.
 - The default memory summary now keeps the newest `max_summary_chars` characters instead of the oldest, and includes each message once. With `preserve_recent_messages=0`, every message goes into the summary from the first turn. Stored summaries, including duplicated ones written by earlier versions, are rebuilt on the next refresh without migration. Implement a custom `AgentMemory.summarize(...)` if you need different retention.
-
-### Fixed
-
-- The agent memory window no longer starts with a tool result whose call was cut off. The window is extended to include that call.
-
 - `apply_safety_policy_to_agent(...)` now combines its approval policy with the agent's existing one. Both must approve, and a denial wins over a suspension. To keep a single policy, pass `approval=False` or assign `agent.approval_policy` afterwards. To let an existing policy decide for specific tools, list them in `ApprovalPolicyOptions(allow_tool_names=[...])`.
 - The `review_sensitive` preset now suspends sensitive tool calls for human review when the agent has a `run_store`. Without a run store, and for provider-managed approvals, it still denies. Use `preset="locked_down"` or `deny_tool_names` to keep denying.
 - `permission_allowlist_approval_policy(...)` now denies tools that require approval but declare no `permissions`, including remote tools that require approval by default. Add an allowed permission to those tools, or set `requires_approval=False` on tools you trust.
@@ -35,6 +30,7 @@ Related documents:
 
 ### Fixed
 
+- The agent memory window no longer starts with a tool result whose call was cut off. The window is extended to include that call.
 - Approval policies now receive `tool_metadata["requires_approval"] = True` for tools that require approval, so `create_approval_policy(...)` no longer approves them by default. The same flag is stored in `PendingApproval.metadata`.
 - Redaction now covers tool results and tool errors in `AgentRunResult`, events, session memory, run stores, and suspended runs. It also covers copies of content kept in provider metadata, such as OpenAI text and raw tool-call payloads, and plaintext reasoning content.
 
