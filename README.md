@@ -170,7 +170,7 @@ The internal module boundaries and validation commands are documented in [SDK ar
 
 ## January model refresh
 
-The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Kimi K3.2 Flash, Claude 5.6, GPT-6.2 Cyber, GPT-Live 1.2 and Muse Wonder and Ember. Unprofiled IDs from these families inherit a family contract, and `entry.retirement_date` exposes announced retirements.
+The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Kimi K3.2 Flash, Claude 5.6, GPT-6.2 Cyber, GPT-Live 1.2 and Muse Wonder and Ember. Unprofiled IDs from these families inherit a family contract, and `entry.retirement_date` exposes announced retirements. The same guide covers [reasoning continuity across turns](docs/MODEL_REFRESH_2027_01_01.md#reasoning-continuity), [Claude thinking block binding](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding) and the [Gemini `store=False` default](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage). Use the Beta `zhivex_ai.model_profiles` namespace to [declare a base model or capabilities](docs/MODEL_REFRESH_2027_01_01.md#declared-model-profiles) for an Azure deployment or a new model ID.
 
 `vertex("<publisher>/<model>")` routes Claude, Meta Muse, OpenAI GPT, Grok and DeepSeek to their own endpoints (Beta). See [third-party Vertex models](docs/providers/vertex-partner-models.md).
 
@@ -192,7 +192,7 @@ The catalog adds GPT-6 Astra (OpenAI and Azure deployment reference), Claude Fab
 | Foundation | Text, structured output, embeddings, grounding, normalized messages | Use directly or through agents |
 | Providers and gateway | Portable adapters, native escape hatches, fallback routing | Choose only the providers your app needs |
 | Stable orchestration | `zhivex_ai.workflows` core, stores, leases, migration, resume/fork/cancel | Adopt when the application needs durable coordination |
-| Optional extensions | `zhivex_ai.evals`, `zhivex_ai.integrations`, named workflow-engine adapters | Beta; isolate behind app-owned boundaries |
+| Optional extensions | `zhivex_ai.evals`, `zhivex_ai.model_profiles`, `zhivex_ai.integrations`, named workflow-engine adapters | Beta; isolate behind app-owned boundaries |
 | Incubating capabilities | `zhivex_ai.experimental`, including provider-native live experiments | Experimental; expect contract changes |
 
 ## Stability And Support
@@ -333,16 +333,16 @@ portable providers remain `contract-supported`. Certification does not change po
 | Provider | Text | Streaming | Structured Output | Tools | Embeddings | Grounding | Transcription | Speech | Files | File Search | Images | Uploads | Moderations | Batches | Videos | Media | Interactions | Containers | Skills | Realtime | Responses | Conversations | Caches | Token Count | Formulas | Messages | Managed Agent Sessions | GPT-Live | Voices | Rerank |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | anthropic | Yes | Yes | Yes | Yes | No | Yes | No | No | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | Yes | No | Yes | No | No | No | No |
-| azure-openai | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | Yes | No | No | No | No | No | No | No | No | No | Yes | Yes | Yes | No | No | No | No | No | No | No | No |
+| azure-openai | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | Yes | Yes | No | No | No | No | No | No | No | No | Yes | Yes | Yes | No | No | No | No | No | No | No | No |
 | bedrock | Yes | Yes | No | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | No |
-| deepseek | Yes | Yes | Yes | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
+| deepseek | Yes | Yes | Yes | Yes | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No |
 | gemini | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | No | Yes | Yes | Yes | Yes | No | No | Yes | No | No | Yes | Yes | No | No | No | No | Yes | No |
 | kimi | Yes | Yes | Yes | Yes | No | No | No | No | Yes | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | Yes | Yes | No | No | No | No | No |
-| meta | Yes | Yes | Yes | Yes | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No |
-| ollama | Yes | Yes | Yes | Yes | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
+| meta | Yes | Yes | Yes | Yes | No | No | Yes | No | Yes | No | Yes | No | No | No | Yes | No | No | No | No | Yes | Yes | No | No | No | No | No | No | No | No | No |
+| ollama | Yes | Yes | Yes | Yes | Yes | No | Yes | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
 | openai | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | No | No | Yes | Yes | Yes | Yes | Yes | No | No | No | No | Yes | Yes | No | No |
-| openrouter | Yes | Yes | Yes | Yes | Yes | No | No | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
-| qwen | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | No | No | No | Yes | No | No | No | No | No | Yes | Yes | No | No | No | No | No | No | No | No | Yes |
+| openrouter | Yes | Yes | Yes | Yes | Yes | No | Yes | Yes | No | No | Yes | No | No | No | Yes | Yes | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
+| qwen | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | Yes | No | No | Yes | Yes | No | No | No | No | Yes | Yes | No | No | No | No | No | No | No | No | Yes |
 | vertex | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No | No | Yes | No | No | Yes | Yes | Yes | Yes | No | No | Yes | No | No | Yes | Yes | No | No | No | No | No | No |
 | vllm | Yes | Yes | Yes | Yes | Yes | No | Yes | No | No | No | No | No | No | No | No | No | No | No | No | Yes | No | No | No | No | No | No | No | No | No | No |
 
@@ -388,19 +388,19 @@ Tool support now follows the same rule everywhere:
 - OpenAI, Anthropic, Azure OpenAI, Gemini, Vertex, Qwen, Kimi, DeepSeek, Meta Model API, and vLLM now participate in the tier-1 portable text-generation contract. Meta's Stable scope is Standard `muse-spark-1.2` text, streaming, structured output, callable tools, and agent tool loops with `tool_choice="auto"`; its native/hosted extensions remain Beta.
 - vLLM is tier-1 for the SDK primitives backed by its OpenAI-compatible server. Embeddings, transcription, and realtime ASR depend on serving compatible model tasks in vLLM; vLLM custom endpoints such as tokenize, rerank, classify, and score are not SDK APIs yet.
 - OpenAI catalog guidance tracks the GA GPT-5.6 family: `gpt-5.6-sol` (alias `gpt-5.6`) for flagship work, `gpt-5.6-terra` for balanced workloads, and `gpt-5.6-luna` for high-volume paths. Responses is the recommended route for reasoning and tools; `ReasoningConfig` supports efforts through `max`.
-- Azure OpenAI hosted-tool helpers map OpenAI-style tool payloads for native model calls, and the Azure provider bundle mirrors the beta native lifecycle clients for vector-store/file-search administration, Responses, and Conversations through `/openai/v1`. The catalog tracks the GPT-5.6 family, `gpt-chat-latest`, and `gpt-realtime-2.1`; actual deployments remain region/quota dependent.
+- Azure OpenAI hosted-tool helpers map OpenAI-style tool payloads for native model calls, and the Azure provider bundle mirrors the beta native lifecycle clients for vector-store/file-search administration, Responses, and Conversations through `/openai/v1`. The catalog tracks the GPT-5.6 family, `gpt-chat-latest`, and `gpt-realtime-2.1`; actual deployments remain region/quota dependent. The Beta `images()` client generates and edits images on a named deployment.
 - Gemini and Vertex are portable for the core contract. Both support `gemini-4-carbon` for text; `gemini-3.6-flash` and `gemini-3.5-flash-lite` retain exact offline-contract evidence and reject unsupported custom sampling and prefilled assistant turns before dispatch. Gemini Developer API guidance also tracks GA Interactions-only `gemini-omni-1.2-flash`, Transcribe, and `gemini-3.1-flash-lite-image`; Vertex supports Omni 1.2 through native Interactions and retains the older Preview ID; see the [Vertex guide](docs/providers/vertex.md). Gemini built-in tools remain native-only entrypoints.
 - Gemini function-calling preserves Google `functionCall.id` / `functionResponse.id` for Gemini 3 tool loops, while continuing to preserve `thoughtSignature` for reasoning-aware tool handoffs.
 - Gateway routing emits exactly one terminal `on_attempt` payload for each executed retry or skipped target. Terminal events carry deterministic `attemptId`, `phase="finished"`, `terminal=True`, typed `errorType`, measured `latencyMs`, retry/target indexes, and a machine-readable `reason` for policy skips or refusals; observer failures do not change provider outcomes. A configured `model_catalog` actively ranks fallbacks from typed recommendations and supplies capability, availability, and cost evidence through `result.route_decision.target_evidence`; cataloged models never use `pro`/`flash`/`lite` name heuristics. Cost ceilings and required capabilities fail closed when their catalog evidence is missing. Uncataloged routes retain the legacy scoring path, and unknown-price targets remain eligible when no ceiling is configured. Use `GatewayConfig(fail_on_missing_adapter=True)` for production routes where a missing provider adapter should fail fast instead of falling through to a fallback. See [docs/GATEWAY.md](./docs/GATEWAY.md) for behavior and migration guidance.
-- Bedrock, OpenRouter, and Ollama remain available, but only through `provider.native` until they satisfy the portable contract end to end. Bedrock Converse has no `none` tool choice, so `tool_choice="none"` omits the tools and sends earlier tool calls and results as text.
+- Bedrock, OpenRouter, and Ollama remain available, but only through `provider.native` until they satisfy the portable contract end to end. OpenRouter media and Ollama audio are described in the [media guide](./docs/providers/media.md#openrouter-media-experimental). Bedrock Converse has no `none` tool choice, so `tool_choice="none"` omits the tools and sends earlier tool calls and results as text.
 - Qwen catalog guidance now starts with GA `qwen3.8-max` for pay-as-you-go Singapore. Text, streaming, image understanding, function tools, all seven portable reasoning efforts, and the five announced built-ins use the current `/compatible-mode/v1/responses` route. Mixed vision input follows Qwen's current Responses `input_text` / `input_image` content contract; the legacy `/api/v2/apps/protocols/compatible-mode/v1` route is not used.
 - `qwen3.8-max` transparently selects Chat Completions for native JSON Schema output, `FilePart` image/video inputs, or `ReasoningConfig.budget_tokens`, because those operations are not part of Qwen Responses. Structured output disables thinking, video uses `video_url`, and Chat reasoning state is preserved as Qwen `provider-data` for replay. Qwen hosted helpers cover `web_search`, `web_extractor`, `code_interpreter`, `web_search_image`, and `image_search`; Web Extractor still requires Web Search. Alibaba redirects the deprecated `qwen3.8-max-preview` ID to `qwen3.8-max`.
-- Qwen native support also includes raw `provider.responses()`, Files, Batch, Qwen3-ASR, and DashScope TTS. File Search is exposed as a hosted Responses tool with `vector_store_ids`, not as a lifecycle client. Explicit reasoning-enabled requests must leave forced tool choice on `auto`; when no reasoning mode is selected, the `qwen3.8-max` adapter disables its default thinking only as needed to honor portable forced tool choice. Batch model availability is regional: Singapore currently documents the stable `qwen-max`, `qwen-plus`, `qwen-flash`, and `qwen-turbo` aliases.
+- Qwen native support also includes raw `provider.responses()`, Files, Batch, Qwen Audio speech and transcription, Qwen-Image, and Wan video. File Search is exposed as a hosted Responses tool with `vector_store_ids`, not as a lifecycle client. Explicit reasoning-enabled requests must leave forced tool choice on `auto`; when no reasoning mode is selected, the `qwen3.8-max` adapter disables its default thinking only as needed to honor portable forced tool choice. Batch model availability is regional: Singapore currently documents the stable `qwen-max`, `qwen-plus`, `qwen-flash`, and `qwen-turbo` aliases.
 - Kimi/Moonshot uses the official Chat Completions route for portable text generation, streaming, structured output, and callable tools. `create_kimi()` reads `MOONSHOT_API_KEY` first, then `KIMI_API_KEY`, and defaults to `https://api.moonshot.ai/v1`.
 - Kimi native support includes K3.1 Pro, Highspeed and K3 (`kimi-k3`) with always-on reasoning, `reasoning_effort` values `low`/`high`/`max`, native vision, callable tools and strict structured output. K2.6/K2.5 retain their separate `thinking` contract. Moonshot Files, Batch, token estimation and the beta `provider.formulas()` client remain available; embeddings, speech, and transcription are not claimed.
-- DeepSeek uses its official Chat Completions API for portable text generation, streaming, JSON structured output, callable tools, and V4 thinking. `create_deepseek()` reads `DEEPSEEK_API_KEY`, optionally `DEEPSEEK_BASE_URL`, and otherwise targets `https://api.deepseek.com`.
+- DeepSeek uses its official Chat Completions API for portable text generation, streaming, JSON structured output, callable tools, and V4 thinking. `create_deepseek()` reads `DEEPSEEK_API_KEY`, optionally `DEEPSEEK_BASE_URL`, and otherwise targets `https://api.deepseek.com`. `api_mode="responses"` selects the Beta Responses route with native JSON Schema output, and `deepseek_tools()` exposes Search, Fetch, OCR, ASR and TTS; see the [media guide](./docs/providers/media.md#deepseek-responses-and-tools-beta).
 - The current DeepSeek catalog entries are `deepseek-flash` and `deepseek-v4-pro`. The adapter rejects retired `deepseek-chat` / `deepseek-reasoner` IDs, preserves `reasoning_content` across tool loops, maps portable reasoning effort, and fails fast on combinations that DeepSeek thinking does not accept. Flash accepts images. Its Beta native web search and URL reading tools preserve server calls and citations.
-- Ollama defaults to `base_url="http://localhost:11434/v1"` and `api_key="ollama"` for local compatibility setups. Use `provider.native.*` for Ollama examples and override `OLLAMA_API_KEY` only when you front it with a proxy or remote gateway that requires auth.
+- Ollama defaults to `base_url="http://localhost:11434/v1"` and `api_key="ollama"` for local compatibility setups. Use `provider.native.*` for Ollama examples and set `OLLAMA_API_KEY` for direct cloud access at `https://ollama.com/v1`. Pass `api_key` for any other gateway that requires auth.
 
 ## Installation
 
@@ -991,7 +991,7 @@ async def main() -> None:
     )
 
     result = await transcribe_audio(
-        model=openai.transcription_model("gpt-4o-transcribe"),
+        model=openai.transcription_model("gpt-transcribe"),
         audio=audio,
     )
 
@@ -1029,6 +1029,8 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+OpenAI retires its `/audio/speech` models on 2027-01-06. Use `create_openai().speech_model("gpt-realtime-2.1-mini")` with `zhivex-ai-sdk[realtime]`; it returns WAV audio. The [media guide](docs/providers/media.md) covers migration, transcription and custom voices, plus [Gemini live video, Omni video and Lyria editing](docs/providers/media.md#gemini-and-vertex-media-beta).
 
 ### Agent runtime
 
@@ -1414,6 +1416,8 @@ asyncio.run(main())
 
 `create_qwen()` reads `QWEN_API_KEY` or the official `DASHSCOPE_API_KEY`. By default it targets Alibaba Cloud Model Studio's Singapore-compatible endpoint with `region="intl"` and uses the current `/compatible-mode/v1/responses` path; use `region="us"` for US Virginia or `region="cn"` for China Beijing. Existing DashScope domains remain supported, while a workspace-specific domain can be supplied with `base_url=...`; reserve `responses_base_url=...` for a gateway whose Responses root differs. GA `qwen3.8-max` uses Responses for text, streaming, images, reasoning, functions, and hosted tools. The adapter selects `/chat/completions` only for native JSON Schema output, `FilePart(url=..., media_type="video/mp4")` input, or a reasoning token budget; structured output is always sent with thinking disabled. Use `qwen3.8-max` for new requests. Alibaba redirects the old preview ID. Web Extractor must be registered together with Web Search, and explicit thinking cannot be combined with forced required/named tool choice. Singapore Batch currently supports the stable `qwen-max`, `qwen-plus`, `qwen-flash`, and `qwen-turbo` aliases, so check regional model availability before submitting a batch.
 
+Qwen Audio 3.x and 4, Qwen-Image and Wan video are available through the native audio, realtime, `images()` and `videos()` APIs. See the [media guide](./docs/providers/media.md#qwen-media-beta).
+
 Qwen3.8 LiveTranslate has a Beta native WebSocket integration through
 `provider.native.realtime_model("qwen3.8-livetranslate-flash-realtime")`:
 bilingual text/audio streaming, terminology, speaker/voice metadata, JPEG context,
@@ -1450,7 +1454,7 @@ result = await generate_text(
 )
 ```
 
-See `examples/text/qwen_native.py` for a fuller provider-specific example covering Qwen3.8 text/reasoning, JSON Schema output, optional video, hosted web search, embeddings, optional Qwen3-ASR, and optional Qwen3-TTS.
+See `examples/text/qwen_native.py` for a fuller provider-specific example covering Qwen3.8 text/reasoning, JSON Schema output, optional video, hosted web search, embeddings, optional Qwen Audio transcription, and optional Qwen Audio speech.
 
 Meta Model API usage:
 
@@ -1473,7 +1477,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Use `meta("muse-spark-1.2")` for the portable text/tool/structured-output path and `PortableRetrievalConfig` when the application already owns the retrieved document text. That retrieval path only adds bounded context to the portable request. Hosted `web_search` and `tool_search`, raw Responses continuation, and Files are Beta native features. Meta retired the Contributor API route on December 16, 2026. Muse Glimmer and Llama 4 are open-weight/host routes rather than direct Meta Model API IDs; their exact structured-output and tool behavior depends on the runtime. See [docs/providers/meta.md](./docs/providers/meta.md) and [meta_text.py](./examples/text/meta_text.py).
+Use `meta("muse-spark-1.2")` for the portable text/tool/structured-output path and `PortableRetrievalConfig` when the application already owns the retrieved document text. That retrieval path only adds bounded context to the portable request. Hosted `web_search` and `tool_search`, raw Responses continuation, and Files are Beta native features. Meta retired the Contributor API route on December 16, 2026. Muse Glimmer and Llama 4 are open-weight/host routes rather than direct Meta Model API IDs; their exact structured-output and tool behavior depends on the runtime. See [docs/providers/meta.md](./docs/providers/meta.md) and [meta_text.py](./examples/text/meta_text.py). Muse image, video and voice models and SAM segmentation are covered in the [media guide](./docs/providers/media.md#meta-media-beta).
 
 vLLM usage targets its OpenAI-compatible server:
 
@@ -1495,7 +1499,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`create_vllm()` reads `VLLM_API_KEY` and `VLLM_BASE_URL`; local development can omit the API key and use the default compatibility token `vllm`. The tier-1 guarantee covers the SDK primitives vLLM exposes through OpenAI-compatible routes: text generation, streaming, structured output/tools, embeddings, transcription, and realtime ASR. Model-specific tasks still matter: embeddings require an embedding model, transcription/realtime require ASR-capable vLLM setup, and vLLM custom endpoints such as tokenize, rerank, classify, and score are intentionally outside the SDK surface for now. A Qwen2.5 server that should execute automatic tool calls must enable vLLM's parser explicitly with `--enable-auto-tool-choice --tool-call-parser hermes`; the SDK agent smoke fails closed when the server only returns unparsed tool-call text.
+`create_vllm()` reads `VLLM_API_KEY` and `VLLM_BASE_URL`; local development can omit the API key and use the default compatibility token `vllm`. The tier-1 guarantee covers the SDK primitives vLLM exposes through OpenAI-compatible routes: text generation, streaming, structured output/tools, embeddings, transcription, and realtime ASR. Realtime ASR takes mono 16 kHz PCM16 audio; see the [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections). Model-specific tasks still matter: embeddings require an embedding model, transcription/realtime require ASR-capable vLLM setup, and vLLM custom endpoints such as tokenize, rerank, classify, and score are intentionally outside the SDK surface for now. A Qwen2.5 server that should execute automatic tool calls must enable vLLM's parser explicitly with `--enable-auto-tool-choice --tool-call-parser hermes`; the SDK agent smoke fails closed when the server only returns unparsed tool-call text.
 
 Kimi/Moonshot native usage:
 
@@ -1570,7 +1574,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-DeepSeek thinking is enabled by default. The current `deepseek-flash` route and the provider-redirected legacy Flash IDs accept user images. V4.1 maps minimal/low to low, medium/high/xhigh to high, and max/ultra to max. Native `top_p` in [0.95, 1] works with thinking; custom values with thinking disabled are rejected. Temperature and forced tool choice retain the existing non-thinking selection. V4 Pro keeps its separate text contract. See `examples/text/deepseek_native.py` and [the September 16 refresh](docs/MODEL_REFRESH_2026_09_16.md).
+DeepSeek thinking is enabled by default. The current `deepseek-flash` route and the provider-redirected legacy Flash IDs accept user images. Every model maps minimal/low to low, medium/high/xhigh to high, and max/ultra to max. Native `top_p` in [0.95, 1] works with thinking; custom values with thinking disabled are rejected. Temperature and forced tool choice retain the existing non-thinking selection. `tool_choice="auto"` and `"none"` keep thinking on. `deepseek-flash` accepts documents uploaded with `provider.files()` as `FilePart(file_id=...)`. V4 Pro keeps its separate text contract. See `examples/text/deepseek_native.py` and [the September 16 refresh](docs/MODEL_REFRESH_2026_09_16.md).
 
 Local Ollama usage follows the same native escape hatch:
 
@@ -1593,7 +1597,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-For local Ollama installs, `api_key="ollama"` is the default compatibility token and is usually sufficient. Set `OLLAMA_API_KEY` only when your Ollama endpoint is behind a proxy or hosted gateway that expects authentication.
+For local Ollama installs, `api_key="ollama"` is the default compatibility token and is usually sufficient. `OLLAMA_API_KEY` is read only when `base_url` is `https://ollama.com/v1`. For a proxy or another hosted gateway, pass `api_key` explicitly.
 
 Adapters may also expose optional factories such as:
 
@@ -2119,7 +2123,7 @@ Realtime event consumers can import every normalized event variant from
 `zhivex_ai.live`, including `RealtimeGoAwayEvent` and
 `RealtimeSessionResumptionEvent`; these notifications are Stable.
 
-GPT-Live `gpt-live-1.1` uses a separate native WebSocket path with durable Agent client delegation. See the [GPT-Live contract and certification scope](docs/agents/gpt-live.md); it is not an alias for `realtime_model()`.
+GPT-Live `gpt-live-1.1` uses a separate native WebSocket path with durable Agent client delegation. See the [GPT-Live contract and certification scope](docs/agents/gpt-live.md); `realtime_model("gpt-live-*")` opens a narrower Beta audio session on the same endpoint.
 
 Vertex's catalog distinguishes restricted targets: Gemini 3.8 Flash Cyber is
 `limited` and has no function/hosted tool support; Robotics ER 2 remains

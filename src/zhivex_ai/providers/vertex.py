@@ -9,12 +9,14 @@ from urllib.parse import urlsplit
 
 from .._http import Fetcher, default_fetch
 from ..errors import ConfigurationError, ProviderHTTPError, ValidationError, UnsupportedFeatureError, _response_headers
-from ..realtime import CallbackRealtimeSession, RealtimeConnectionFactory, RealtimeSessionCallbacks, open_websocket_connection, unsupported_browser_token
+from ..realtime import RealtimeConnectionFactory, RealtimeSessionCallbacks, open_websocket_connection, unsupported_browser_token
 from ..runtime import _with_response_retry as with_retry
 from ..types import AudioInput, TranscriptionOutput
 from ..types import AgentCapabilities, CountTokensResult, EmbedResult, EmbeddingContent, EmbeddingModel, HostedToolDefinition, ModelCapabilities, ModelGenerateInput, PortableSupport, RealtimeConnectOptions, RealtimeSession, RealtimeSessionConfig, RealtimeTokenResult, RetryOptions, TokenCountDetail
 from ._vertex_platform import VertexAgentPlatformClient, VertexModelGardenClient, VertexRagClient
 from . import _gemini_4 as g4
+from ._gemini_media import GeminiLiveSession
+from ._gemini_media_families import media_profile
 from ._vertex_native import VertexBatchesClient, VertexCachedContentsClient, VertexInteractionsClient, VertexVideosClient, VertexMediaClient
 from ._vertex_native import _request
 from ._vertex_auth import VertexAuth, default_credentials
@@ -268,7 +270,7 @@ class VertexEmbeddingModel(EmbeddingModel):
     async def embed(self, values: list[EmbeddingContent], options: Any = None) -> EmbedResult:
         if not values:
             return EmbedResult(embeddings=[])
-        if self.model_id in {"gemini-embedding-2", "gemini-embedding-2-preview"}:
+        if media_profile(self.model_id, "vertex") == "gemini-embedding-2":
             return await self._embed_content(values, options)
         if self.model_id == "multimodalembedding@001":
             return await self._embed_multimodal_predict(values, options)
@@ -573,7 +575,7 @@ def create_vertex(
             }
             factory = realtime_connection_factory or (lambda u, h, o: open_websocket_connection(u, headers=h, options=o))
             connection = await factory(url, headers, options)
-            session = CallbackRealtimeSession(
+            session = GeminiLiveSession(
                 provider="vertex",
                 model_id=self.model_id,
                 capabilities=self.capabilities,
@@ -597,6 +599,13 @@ def create_vertex(
             options: RealtimeConnectOptions | None = None,
         ) -> RealtimeTokenResult:
             return await unsupported_browser_token(config=config, options=options)
+
+    def videos_client() -> VertexVideosClient:
+        client = VertexVideosClient(
+            provider="vertex", api_key=None, base_url=resolved_base.rstrip("/"), fetch=wrapped_fetch, vertex=True,
+        )
+        client.express = express
+        return client
 
     def google_language_base(model_id: str) -> str:
         if model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
@@ -687,13 +696,7 @@ def create_vertex(
             fetch=wrapped_fetch,
             vertex=True,
         ),
-        videos_client_factory=lambda: VertexVideosClient(
-            provider="vertex",
-            api_key=None,
-            base_url=resolved_base.rstrip("/"),
-            fetch=wrapped_fetch,
-            vertex=True,
-        ),
+        videos_client_factory=videos_client,
         media_client_factory=lambda: VertexMediaClient(
             provider="vertex",
             api_key=None,

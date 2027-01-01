@@ -13,7 +13,8 @@ from ..messages import validate_message_parts
 from ..runtime import with_retry
 from ..types import FilePart, GenerateResult, ModelGenerateInput, StreamEvent
 from ._chat_completions import ChatCompletionsResultMixin, _image_url, chat_messages
-from ._model_families import gpt6_base, gpt6_kind
+from ._gpt6_limits import validate_output_limit
+from ._model_families import Gpt6Kind, gpt6_base, gpt6_kind
 from ._openai_astra63 import ASTRA_63
 from ._payload import drop_none
 from .openai_compat import (
@@ -52,6 +53,8 @@ class _OpenAIChat(ChatCompletionsResultMixin):
             **body, "model": self.model.model_id, "reasoning": {"effort": body.get("reasoning_effort")},
         })
         if input.max_tokens is not None:
+            if gpt6_base(self.model.model_id) and gpt6_kind(self.model.model_id) == "general":
+                validate_output_limit(self.model.model_id, input.max_tokens)
             body["max_completion_tokens"] = input.max_tokens
         structured = _map_structured_output(input)
         if structured is not None:
@@ -79,6 +82,8 @@ class _OpenAIChat(ChatCompletionsResultMixin):
 
 class OpenAIGpt6LanguageModel(OpenAICompatibleLanguageModel):
     _require_terminal_event = True
+    # Set by a dedicated profile or by a caller's capability declaration.
+    _kind_override: Gpt6Kind | None = None
 
     def _prepare(self, input: ModelGenerateInput) -> tuple[str, ModelGenerateInput]:
         validate_message_parts(self, input.messages)
@@ -89,7 +94,7 @@ class OpenAIGpt6LanguageModel(OpenAICompatibleLanguageModel):
         for field in ("model", "stream"):
             if field in options:
                 raise ValidationError(f"OpenAI {field} is selected by the model or operation.")
-        kind = gpt6_kind(self.model_id) if self.provider == "openai" else "general"
+        kind = self._kind_override or (gpt6_kind(self.model_id) if self.provider == "openai" else "general")
         if mode == "chat" and kind != "general":
             raise UnsupportedFeatureError(f'OpenAI model "{self.model_id}" requires the Responses API.')
         if kind == "restricted" and (
@@ -108,6 +113,8 @@ class OpenAIGpt6LanguageModel(OpenAICompatibleLanguageModel):
                     raise UnsupportedFeatureError("OpenAI file inputs use file_id, data or url.")
         if mode == "responses":
             options = _gpt6_responses_options(input, options)
+            if self.provider == "azure-openai" and not {"previous_response_id", "conversation"} & options.keys():
+                options["include"] = list(dict.fromkeys([*options.get("include", []), "reasoning.encrypted_content"]))
             if any(part.type == "image" for message in input.messages for part in message.parts):
                 input = replace(input, messages=[
                     replace(message, parts=[

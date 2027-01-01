@@ -130,6 +130,10 @@ class _MiddlewareStream:
                     parts.append(ToolResultPart(tool_result=event.tool_result))
                 elif isinstance(event, StreamProviderDataEvent):
                     parts.append(ProviderDataPart(provider=event.provider, data=event.data))
+                    if isinstance(event.data, dict) and event.data.get("type") == "responses_layout":
+                        from .providers._responses_replay import restore_layout
+
+                        parts = restore_layout(parts)
                 elif isinstance(event, StreamFinishEvent):
                     finish = event
                     if event.finish_reason == "refusal":

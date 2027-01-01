@@ -727,6 +727,10 @@ def stream_text(
                                 assistant_parts.append(tool_call_part(event.tool_call))
                             elif isinstance(event, StreamProviderDataEvent):
                                 assistant_parts.append(provider_data_part(event.provider, event.data))
+                                if isinstance(event.data, dict) and event.data.get("type") == "responses_layout":
+                                    from .providers._responses_replay import restore_layout
+
+                                    assistant_parts = restore_layout(assistant_parts)
                             elif isinstance(event, StreamErrorEvent):
                                 stream_error = event.error
                             elif isinstance(event, StreamFinishEvent):

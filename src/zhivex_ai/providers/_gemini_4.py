@@ -15,7 +15,7 @@ NEON = "gemini-4-neon"
 HELIUM = "gemini-helium"
 # Helium shares Neon's continuation protocol and serving defaults.
 NEON_FAMILY = (NEON, HELIUM)
-LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon")
+LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon", "gemini-4-hydrogen")
 LIVE = "gemini-4-live"
 LIVE_TRANSLATE = "gemini-4-live-translate"
 TRANSCRIBE = "gemini-transcribe-1"
@@ -29,6 +29,12 @@ THINKING_LEVELS = {
     "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
     NEON: ("low", "medium", "high", "xhigh"),
     HELIUM: ("minimal", "low", "medium", "high", "xhigh"),
+}
+# Vertex cyber variants share their base model's thinking levels. Google does not
+# document their continuation or caching behavior, so only the levels are inherited.
+CYBER_THINKING_LEVELS = {
+    f"{model_id}-cyber-permissive": THINKING_LEVELS[model_id]
+    for model_id in ("gemini-4-argon", "gemini-4-carbon", NEON, HELIUM)
 }
 IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", *NEON_FAMILY}
 MAX_SEGMENT_TOKENS = 65_536

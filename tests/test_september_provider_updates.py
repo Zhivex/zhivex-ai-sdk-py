@@ -189,7 +189,8 @@ class SeptemberProviderUpdatesTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(requests[-1]["response_format"]["type"], "json_schema")
         result = await generate_text(
-            model=model,
+            model=provider.native.language_model("muse-spark-1.3"),
+            provider_options={"api_mode": "chat"},
             prompt="check",
             tools={
                 "check": tool(

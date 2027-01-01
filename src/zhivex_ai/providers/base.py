@@ -391,6 +391,15 @@ class PortableSpeechModel:
             )
         return await self.native_model.generate_speech(input=input, voice=voice, provider_options=None, options=options)
 
+    def _format_options(self, audio_format: str):
+        translate = getattr(self.native_model, "_format_options", None)
+        return translate(audio_format) if callable(translate) else None
+
+    async def _generate_formatted_speech(self, *, input, voice, format_options, options) -> SpeechOutput:
+        return await self.native_model.generate_speech(
+            input=input, voice=voice, provider_options=format_options, options=options
+        )
+
 
 @dataclass(slots=True)
 class PortableProviderNamespace:

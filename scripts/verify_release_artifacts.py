@@ -201,6 +201,7 @@ def _smoke_code(expected_version: str) -> str:
         from zhivex_ai.live import stream_live_agent as stable_stream_live_agent
         from zhivex_ai.integrations.protocols import A2AAgentExecutor, ProtocolLimits, create_a2a_agent_card
         from zhivex_ai.integrations.responses import InMemoryResponsesEventStore, ResponsesAgentHost
+        from zhivex_ai.model_profiles import ModelProfile, with_model_profiles
         from zhivex_ai.providers.base import ProviderAdapter
         from zhivex_ai.workflows import (
             SequentialAgent,
@@ -257,6 +258,7 @@ def _smoke_code(expected_version: str) -> str:
         assert experimental_stream_live_agent is zhivex_ai.stream_live_agent
         assert stable_stream_live_agent is zhivex_ai.stream_live_agent
         assert "stream_live_agent" in STABLE_EXPORTS
+        assert with_model_profiles(create_openai(api_key="smoke"), dict(smoke=ModelProfile(base_model="gpt-6.2-sol")))("smoke").model_id == "smoke"
         assert resources.files("zhivex_ai").joinpath("py.typed").is_file()
         assert resources.files("zhivex_ai").joinpath("__init__.pyi").is_file()
         deepseek = create_deepseek(api_key="artifact-smoke-key")
