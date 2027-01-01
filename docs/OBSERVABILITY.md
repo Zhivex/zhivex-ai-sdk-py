@@ -46,7 +46,7 @@ Do not log raw prompts, tool inputs, provider payloads, or response bodies unles
 
 ### Generation spans
 
-Pass an observer to trace one `generate_text(...)` or `stream_text(...)` call, including all of its tool steps:
+Pass an observer to trace one `generate_text(...)`, `stream_text(...)`, `generate_object(...)` or `stream_object(...)` call, including all of its tool steps:
 
 ```python
 from zhivex_ai import create_otel_agent_observer, generate_text, stream_text
@@ -58,7 +58,7 @@ async with stream_text(model=model, prompt="Hello", observer=observer) as stream
     result = await stream.collect()
 ```
 
-The `zhivex.generate_text` and `zhivex.stream_text` spans record provider, model, duration, status, finish reason and token usage. Failures record only the exception class. The span is current while the provider and tools run, so spans they create become its children. A stream span ends when generation finishes, fails or is cancelled. Observer failures are ignored. Tracing is off unless `observer` is given; agent runs keep their own `zhivex.agent.*` spans. Put request and session IDs on a parent application span.
+The `zhivex.generate_text`, `zhivex.stream_text`, `zhivex.generate_object` and `zhivex.stream_object` spans record provider, model, duration, status, finish reason and token usage. Structured output spans fail when the response is not valid JSON or does not match the schema. Failures record only the exception class. The span is current while the provider and tools run, so spans they create become its children. A stream span ends when generation finishes, fails or is cancelled. Observer failures are ignored. Tracing is off unless `observer` is given; agent runs keep their own `zhivex.agent.*` spans. Put request and session IDs on a parent application span.
 
 ## Retained agent events
 

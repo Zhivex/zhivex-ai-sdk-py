@@ -9,6 +9,7 @@ from typing import Any, Literal, cast
 
 from ._json_schema import _SchemaValidationError
 from ._streaming import Broadcast, DEFAULT_STREAM_BUFFER_SIZE, OwnedStream
+from ._tracing import traced_generate, traced_stream
 from .errors import ParseError, UnsupportedFeatureError, ValidationError
 from .generate_text import generate_text, stream_text
 from .messages import create_text_message
@@ -212,6 +213,7 @@ class _StreamObjectResult(OwnedStream[GenerateObjectOutput]):
         return await self._runner
 
 
+@traced_generate
 async def generate_object(
     *,
     model: Any,
@@ -260,6 +262,7 @@ async def generate_object(
     )
 
 
+@traced_stream
 def stream_object(
     *,
     model: Any,

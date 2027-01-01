@@ -71,10 +71,10 @@ class _GenerationSpan:
 def traced_generate(operation: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
     @wraps(operation)
     async def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
-        observer = kwargs.get("observer")
+        observer = kwargs.pop("observer", None)
         if observer is None:
             return await operation(*args, **kwargs)
-        span = _GenerationSpan(observer, "zhivex.generate_text", kwargs.get("model"))
+        span = _GenerationSpan(observer, f"zhivex.{operation.__name__}", kwargs.get("model"))
         try:
             result = await operation(*args, **kwargs)
         except BaseException as error:
@@ -89,13 +89,13 @@ def traced_generate(operation: Callable[P, Awaitable[T]]) -> Callable[P, Awaitab
 def traced_stream(operation: Callable[P, T]) -> Callable[P, T]:
     @wraps(operation)
     def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
-        observer = kwargs.get("observer")
+        observer = kwargs.pop("observer", None)
         if observer is None:
             return operation(*args, **kwargs)
         # The stream task inherits this context, so the span stays current
         # inside it and is closed in the context that opened it.
         context = copy_context()
-        span = context.run(_GenerationSpan, observer, "zhivex.stream_text", kwargs.get("model"))
+        span = context.run(_GenerationSpan, observer, f"zhivex.{operation.__name__}", kwargs.get("model"))
         try:
             stream: Any = context.run(operation, *args, **kwargs)
         except BaseException as error:
