@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterable
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 from ._json_schema import _SchemaValidationError
@@ -77,6 +78,17 @@ def _parse_object(text: str, schema: Any) -> Any:
         return adapter.validate_python(payload)
     except Exception as error:
         raise _SchemaValidationError(f"Model response does not match the requested schema: {error}") from error
+
+
+def _parse_result_object(result: Any, schema: Any) -> Any:
+    try:
+        return _parse_object(result.text, schema)
+    except (ParseError, ValidationError) as error:
+        # Lets the gateway recognize a declined answer behind the parse failure.
+        cast(Any, error)._zhivex_generation = SimpleNamespace(
+            finish_reason=result.finish_reason, provider_finish_reason=result.provider_finish_reason,
+        )
+        raise
 
 
 def _repair_partial_json(text: str) -> str | None:
@@ -243,7 +255,7 @@ async def generate_object(
         steps=text_result.steps,
         messages=text_result.messages,
         tool_results=text_result.tool_results,
-        object=_parse_object(text_result.text, schema),
+        object=_parse_result_object(text_result, schema),
         object_mode=object_mode,
     )
 
@@ -298,7 +310,7 @@ def stream_object(
     async def runner() -> GenerateObjectOutput:
         try:
             final = await text_result.collect()
-            obj = _parse_object(final.text, schema)
+            obj = _parse_result_object(final, schema)
             await broadcast.publish(StreamObjectCompleteEvent(object=obj))
             return GenerateObjectOutput(
                 text=final.text,

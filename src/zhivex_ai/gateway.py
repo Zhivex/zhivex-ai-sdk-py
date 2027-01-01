@@ -1092,6 +1092,27 @@ def create_gateway(config: GatewayConfig):
                         except Exception as error:
                             normalized = _normalize_error(error)
                             latency_ms = _attempt_latency_ms(attempt_started_ns)
+                            declined = _is_refusal_result(getattr(error, "_zhivex_generation", None))
+                            if declined:
+                                # A declined structured answer has no JSON to parse.
+                                attempts.append(
+                                    GatewayAttempt(
+                                        provider=target.provider,
+                                        model_id=target.model_id,
+                                        ok=False,
+                                        latency_ms=latency_ms,
+                                        error_message="Provider returned refusal stop reason.",
+                                        retryable=False,
+                                        reason="provider_refusal",
+                                        error_type="refusal",
+                                    )
+                                )
+                                await _emit_attempt(config.on_attempt, attempts[-1], retry, target_index)
+                                if budget is not None:
+                                    budget.remaining_seconds()
+                                if stream is not None and stream.committed:
+                                    raise
+                                break
                             timeout_ms = config.attempt_timeouts_ms.get(
                                 target.provider, config.attempt_timeout_ms
                             )
