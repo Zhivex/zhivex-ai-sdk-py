@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from ._agent_context import _text_from_message as _text_from_message
+from ._agent_context import _exceeds_summary_threshold, _recent_window_start
 from ._agent_contracts import AgentCancellationToken as AgentCancellationToken
 from ._agent_contracts import AgentContext as AgentContext
 from ._agent_contracts import AgentEvent as AgentEvent
@@ -24,8 +25,9 @@ from ._agent_skills import _skill_system_message
 from ._agent_tools import ToolRegistry as ToolRegistry
 from .agent_state import AgentRunState, AgentRunStore
 from .errors import ToolExecutionOutcomeUnknown, AgentRunCancelled, ValidationError
+from .generate_text import _extract_tool_calls
 from .generate_object import _parse_object, _resolve_object_mode
-from .messages import create_text_message
+from .messages import create_text_message, tool_result_part
 from .runtime import current_execution_budget
 from .schema import create_schema_adapter
 from .skills import SkillDefinition
@@ -37,6 +39,9 @@ from .types import (
     RealtimeModel,
     StructuredOutputConfig,
     TokenUsage,
+    ToolCallPart,
+    ToolExecutionResult,
+    ToolResultPart,
     ToolSet,
 )
 
@@ -263,11 +268,7 @@ def _int_from_json(value: JsonValue | None, default: int = 0) -> int:
 
 
 def _should_refresh_summary(memory: AgentMemory, session: AgentSession) -> bool:
-    config = memory.summary_config
-    if len(session.messages) > config.max_messages:
-        return True
-    text_length = sum(len(_text_from_message(message)) for message in session.messages)
-    return text_length > config.max_summary_chars * 2
+    return _exceeds_summary_threshold(session.messages, memory.summary_config)
 
 
 def _context_messages(
@@ -278,7 +279,12 @@ def _context_messages(
     preserve = max(0, memory.summary_config.preserve_recent_messages)
     if preserve == 0:
         return []
-    return list(session.messages[-preserve:])
+    messages = session.messages
+    # Until a summary covers older turns, keep them in the context.
+    start = _recent_window_start(messages, preserve) if _should_refresh_summary(memory, session) else 0
+    while start < len(messages) and messages[start].role == "tool":
+        start += 1
+    return list(messages[start:])
 
 
 def _build_run_messages(
@@ -376,6 +382,79 @@ def _response_messages(step: GenerateTextStep) -> list[ModelMessage]:
     if step.response.text:
         return [create_text_message("assistant", step.response.text)]
     return []
+
+
+def _interleave_tool_results(
+    steps: list[GenerateTextStep], tool_results: list[ToolExecutionResult]
+) -> list[ModelMessage]:
+    """Place each step's tool results directly after the response that called them."""
+    # The generation loop returns exactly one result per local call, in call
+    # order. Consuming by count stays correct when providers reuse call IDs.
+    ordered: list[ModelMessage] = []
+    cursor = 0
+    for step in steps:
+        response_messages = _response_messages(step)
+        ordered.extend(response_messages)
+        count = len(_extract_tool_calls(response_messages))
+        ordered.extend(
+            ModelMessage(role="tool", parts=[tool_result_part(result)])
+            for result in tool_results[cursor : cursor + count]
+        )
+        cursor += count
+    ordered.extend(
+        ModelMessage(role="tool", parts=[tool_result_part(result)])
+        for result in tool_results[cursor:]
+    )
+    return ordered
+
+
+def _repair_turn_tool_order(turn: list[ModelMessage]) -> list[ModelMessage]:
+    pending: dict[tuple[str, str], list[int]] = {}
+    moved: dict[int, list[ModelMessage]] = {}
+    kept: list[int] = []
+    last_response = -1
+    changed = False
+    for index, message in enumerate(turn):
+        part = message.parts[0] if message.role == "tool" and len(message.parts) == 1 else None
+        if isinstance(part, ToolResultPart):
+            owners = pending.get((part.tool_result.tool_call_id, part.tool_result.tool_name))
+            if owners:
+                owner = owners.pop(0)
+                moved.setdefault(owner, []).append(message)
+                changed = changed or owner != last_response
+                continue
+        else:
+            last_response = index
+            for item in message.parts:
+                if isinstance(item, ToolCallPart) and not item.tool_call.provider_metadata.get("provider_managed"):
+                    pending.setdefault((item.tool_call.id, item.tool_call.name), []).append(index)
+        kept.append(index)
+    if not changed:
+        return turn
+    repaired: list[ModelMessage] = []
+    for index in kept:
+        repaired.append(turn[index])
+        repaired.extend(moved.get(index, []))
+    return repaired
+
+
+def _repair_tool_result_order(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """Repair transcripts saved before tool results were interleaved with responses."""
+    if not any(message.role == "tool" for message in messages):
+        return messages
+    repaired: list[ModelMessage] = []
+    turn: list[ModelMessage] = []
+    for message in messages:
+        if message.role in {"user", "system"}:
+            repaired.extend(_repair_turn_tool_order(turn))
+            repaired.append(message)
+            turn = []
+        else:
+            turn.append(message)
+    repaired.extend(_repair_turn_tool_order(turn))
+    if all(new is old for new, old in zip(repaired, messages, strict=True)):
+        return messages
+    return repaired
 
 
 def _strip_runtime_system_messages(

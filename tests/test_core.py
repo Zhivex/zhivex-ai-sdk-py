@@ -307,7 +307,7 @@ class CoreTests(IsolatedAsyncioTestCase):
         self.assertIsNotNone(model.last_input)
         self.assertIsNone(model.last_input.structured_output)
         self.assertIn("Return JSON", model.last_input.messages[-1].parts[0].text)
-        self.assertIn("Return only valid JSON matching the requested schema.", model.last_input.messages[-1].parts[0].text)
+        self.assertIn("Return only valid JSON matching this JSON Schema:", model.last_input.messages[-1].parts[0].text)
 
     async def test_generate_object_rejects_native_mode_when_unsupported(self) -> None:
         with self.assertRaises(UnsupportedFeatureError):

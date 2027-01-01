@@ -367,6 +367,8 @@ Tool support now follows the same rule everywhere:
 - `N/A` in the portable table means model construction through `provider(...)` is disabled for that provider; native capability values belong to the separate `Native Extras` table.
 - Provider-specific hosted tools, raw Responses settings, Gemini built-in tools, and similar knobs must go through `provider.native.*`.
 - First-class hosted tool definitions are the preferred native path for OpenAI, Azure OpenAI, Gemini, Vertex, and Anthropic. Legacy raw `provider_options` payloads remain accepted where already supported for backward compatibility.
+- A forced `tool_choice` (`"required"` or `ToolChoiceName(...)`) applies only to the first step of a multi-step run. Later steps and agent handoffs use the provider default. `"auto"` and `"none"` apply to every step. `resume_agent_run(...)` does not inherit `tool_choice`; omit it on resume unless the first resumed step should force a tool again.
+- With `ToolExecutionOptions(parallel=True, stop_on_error=True)`, the first tool failure stops queued tools and cancels running siblings.
 - Hosted tools now fail fast in the shared foundation layer when they target the wrong provider, request an unsupported hosted-tool class, or use hosted-only combinations such as unsupported `tool_choice="none"` / `ToolChoiceName(...)`.
 - The `Agent Capabilities` table above is beta metadata. It documents the current hosted-tool and provider-managed approval story, but it is not a stable promise that every provider will keep identical semantics release to release.
 - Tier-1 support means the provider participates in the stable surface story, production API examples, and contract-level support assertions in this repository.
@@ -488,6 +490,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+`mode="auto"` uses native structured output when the model supports it. Otherwise, or with `mode="prompted"`, the SDK adds the JSON Schema to the prompt. Invalid JSON raises `ParseError`, and JSON that does not match the schema raises `ValidationError`. A response wrapped in a Markdown code fence is accepted.
+
+`schema` also accepts a dict JSON Schema, for structured output and for tool inputs. The SDK checks `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `prefixItems`, length, size and numeric bounds, `allOf`, `anyOf`, `oneOf` (at least one match) and local `$ref` pointers. Other keywords, such as `pattern` and `format`, are not checked, and `null` is accepted for optional properties. Use a Pydantic model when you need stricter validation.
+
 ### Streaming
 
 ```python
@@ -512,6 +518,8 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+`text_stream()` raises the same error as `collect()` when generation fails. A provider stream that closes before its terminal event fails with `ParseError`, and tools requested in that step do not run. `event_stream()` still delivers failures as a `StreamErrorEvent`.
 
 ### Structured output streaming
 
@@ -1708,7 +1716,7 @@ The Python SDK now includes helpers for UI and transport-oriented flows:
 - `to_text_stream_response(...)`
 - `to_ui_message_stream_response(...)`
 
-These are useful when wiring the SDK into web servers, SSE endpoints, or custom chat frontends.
+These are useful when wiring the SDK into web servers, SSE endpoints, or custom chat frontends. `to_text_stream_response(...)` raises stream failures while its body is consumed. `to_sse_stream(...)` encodes error events as `{"type": ..., "message": "Stream failed."}`, plus `status` and `retryable` for provider HTTP errors.
 
 For production-style FastAPI integration patterns, see [PRODUCTION_APIS.md](./PRODUCTION_APIS.md) and the reference apps in [`examples/integrations/`](./examples/integrations/).
 
@@ -1837,9 +1845,9 @@ Built-in stores use optimistic revisions and atomic idempotency/cancellation cla
 
 Tools can suspend a run for human approval by returning `ApprovalDecision.require_human(...)` from `approval_policy`. A tool with `requires_approval=True` fails closed if the agent has no approval policy. Load the pending request with `get_pending_agent_approvals(...)`, then call `resume_agent_run(...)` after the user approves or denies the tool call. Built-in run stores atomically claim the approval before executing it, so concurrent resume attempts cannot invoke the same tool twice.
 
-Approval resume inherits the suspended agent's `tool_execution` defaults. When enabling whole-step retries, read [workflow idempotency](./docs/WORKFLOWS.md#step-retries-and-idempotency) before upgrading or retrying writes.
+Agent memory sends the full history until a summary is due and then the most recent turns; see [context window and summaries](./docs/agents/durable-state.md#context-window-and-summaries). Approval resume continues the original session, keeping its history, summary, and state, and inherits the suspended agent's `tool_execution` defaults. When enabling whole-step retries, read [workflow idempotency](./docs/WORKFLOWS.md#step-retries-and-idempotency) before upgrading or retrying writes.
 
-Safety policies compose approval, redaction, and budget defaults without mutating the original agent. Redacted prompt/messages and retained session history are used for persistence and summaries as well as provider input. Runtime instructions remain separate from the saved transcript. Budget checks run between model/tool operations and accumulate across handoffs; local children share the budget when `include_child_runs=True`. See [budget limits and overshoot](docs/OPERATIONS.md#cost-and-budgets).
+Safety policies compose approval, redaction, and budget defaults without mutating the original agent. An existing `approval_policy` stays in force alongside the safety policy, and `review_sensitive` suspends sensitive calls for human review when the agent has a `run_store` (see [built-in policies](./docs/agents/approvals.md#built-in-policies)). Redacted prompt/messages, tool results, and retained session history are used for persistence and summaries as well as provider input. Runtime instructions remain separate from the saved transcript. Budget checks run between model/tool operations and accumulate across handoffs; local children share the budget when `include_child_runs=True`. See [budget limits and overshoot](docs/OPERATIONS.md#cost-and-budgets).
 
 ```python
 from zhivex_ai import apply_safety_policy_to_agent, create_safety_policy

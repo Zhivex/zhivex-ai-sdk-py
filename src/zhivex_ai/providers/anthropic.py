@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from .._http import Fetcher, default_fetch
-from .._sse import decode_sse_json, parse_sse
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import hosted_tool, is_callable_tool_definition, normalize_finish_reason, serialize_json_value, validate_file_part, validate_message_parts
 from ..runtime import _with_response_retry as with_retry
@@ -1728,6 +1728,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
             usage: TokenUsage | None = None
             finish_reason: str | None = None
             stop_details_emitted = False
+            stopped = False
             async for event in parse_sse(response.iter_lines()):
                 if not event.data:
                     continue
@@ -1842,6 +1843,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                     if isinstance(delta_usage, dict):
                         usage = _parse_token_usage({"usage": delta_usage})
                 elif event.event == "message_stop":
+                    stopped = True
                     if pending_thinking_blocks:
                         yield StreamProviderDataEvent(
                             provider="anthropic",
@@ -1859,6 +1861,8 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                         provider_finish_reason=finish_reason or payload.get("stop_reason"),
                         usage=usage,
                     )
+            if not stopped:
+                raise truncated_stream_error(self.provider)
 
         return generator()
 

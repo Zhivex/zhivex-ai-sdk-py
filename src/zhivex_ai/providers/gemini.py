@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import decode_sse_json
+from .._sse import decode_sse_json, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import hosted_tool, is_callable_tool_definition
 from ..messages import _resolve_finish_reason, validate_file_part, validate_message_parts
@@ -2229,7 +2229,7 @@ class GeminiLanguageModel(LanguageModel):
         async def generator() -> AsyncIterable[StreamEvent]:
             chunks = g4.stream_content(response, send) if self.model_id in g4.LONG_DECODE else json_chunks()
             part_offset = 0
-            has_tool_calls = False
+            finished = has_tool_calls = False
             async with aclosing(chunks) as source:
                 async for payload in source:
                     if "segmentContinuationToken" in payload:
@@ -2263,11 +2263,14 @@ class GeminiLanguageModel(LanguageModel):
                     part_offset += len(parts)
                     finish_reason, provider_finish_reason = _gemini_finish_reason(payload, candidate, has_tool_calls=has_tool_calls)
                     if provider_finish_reason:
+                        finished = True
                         yield StreamFinishEvent(
                             finish_reason=finish_reason,
                             provider_finish_reason=provider_finish_reason,
                             usage=_content_usage(payload.get("usageMetadata")),
                         )
+            if not finished:
+                raise truncated_stream_error(self.provider)
 
         return generator()
 

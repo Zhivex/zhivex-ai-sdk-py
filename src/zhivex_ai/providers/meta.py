@@ -9,7 +9,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import decode_sse_json, parse_sse
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import _chat_finish_reason, _resolve_finish_reason, hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
 from ..runtime import with_retry
@@ -652,6 +652,8 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
         if flushed:
             return
         flushed = True
+        if finish_reason is None:
+            raise truncated_stream_error("meta")
         for value in tool_calls.values():
             yield StreamToolCallEvent(tool_call=_chat_tool_call(value))
         if finish_reason is not None or usage_payload is not None or tool_calls:
@@ -734,9 +736,7 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
 
     async for event in parse_sse(response.iter_lines()):
         if event.data == "[DONE]":
-            async for tool in pending_tools():
-                yield tool
-            return
+            break
         payload = decode_sse_json(event.data)
         event_type = str(payload.get("type") or "")
         if event_type == "response.output_text.delta":
@@ -789,10 +789,10 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
             )
             finished = True
 
+    if not finished:
+        raise truncated_stream_error("meta")
     async for tool in pending_tools():
         yield tool
-    if not finished and emitted:
-        yield StreamFinishEvent(finish_reason="tool-calls", provider_finish_reason="tool_calls")
 
 
 @dataclass(slots=True)
