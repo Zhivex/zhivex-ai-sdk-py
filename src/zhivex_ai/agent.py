@@ -13,9 +13,12 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, cast
 from uuid import uuid4
 
 from ._agent_budget import enter_budget_scope, exit_budget_scope
-from ._agent_guardrail_messages import _GuardrailMessages
+from ._agent_guardrail_messages import _CallerMessages, _GuardrailMessages
 from ._agent_memory import InMemoryAgentMemory as InMemoryAgentMemory, InMemoryAgentCheckpointStore as InMemoryAgentCheckpointStore
 from ._agent_memory import _restore_session_memory
+from ._agent_execution import _interleave_tool_results, _repair_tool_result_order
+from ._agent_run_state import _restore_resume_session
+from ._agent_approvals import _resolve_review_decision
 from .runtime import ExecutionBudget, budgeted, execution_scope
 from ._agent_run_state import (
     _detect_handoff as _detect_handoff,
@@ -438,6 +441,7 @@ async def load_agent_session(agent: Agent, session_id: str, *, metadata: dict[st
     session = AgentSession(id=session_id, metadata=dict(metadata or {}))
     if agent.memory is not None:
         await _restore_session_memory(session, agent.memory)
+        session.messages = _repair_tool_result_order(session.messages)
     return session
 
 
@@ -763,6 +767,7 @@ class AgentRuntime:
         resolved_session = session or create_agent_session()
         if agent.memory is not None and not resolved_session.messages and resolved_session.summary is None:
             await _restore_session_memory(resolved_session, agent.memory)
+        resolved_session.messages = _repair_tool_result_order(resolved_session.messages)
 
         run_id = _new_id("run")
         started_at_ms = _now_ms()
@@ -1055,6 +1060,9 @@ class AgentRuntime:
             pending = cast(PendingApproval, suspended.pending_approval)
             suspended.steps = [*accumulated_steps, *suspended.steps]
             suspended.tool_results = [*accumulated_tool_results, *suspended.tool_results]
+            from .safety import _redact_suspension
+
+            _redact_suspension(current_agent, suspended)
             run_state = _agent_run_state_from_suspension(
                 run_id=run_id,
                 agent_name=current_agent.name,
@@ -1066,6 +1074,8 @@ class AgentRuntime:
                 suspended_at_ms=suspended_at_ms,
                 suspended=suspended,
                 orchestration_path=list(trace.orchestration_path),
+                session=resolved_session,
+                context_indexes=getattr(suspended, "_context_indexes", None),
             )
             suspended_result: AgentRunResult[Any] = AgentRunResult(
                 run_id=run_id,
@@ -1278,6 +1288,8 @@ class AgentRuntime:
                 )
         if tracked is not None and caller_messages is not None:
             caller_messages[:] = tracked.caller_messages()
+            if isinstance(caller_messages, _CallerMessages):
+                caller_messages.context_indexes = tracked.context_indexes()
             request.messages = list(tracked)
         return request
 
@@ -1411,7 +1423,7 @@ class AgentRuntime:
             structured_output_instructions=structured_output_instructions,
         )
         input_count = len(messages) if messages is not None else int(prompt is not None)
-        transcript_input: list[ModelMessage] = []
+        transcript_input = _CallerMessages()
         _persist_active_skills(session, active_skill_activations)
         guarded_input = await self._run_input_guardrails(
             agent=agent,
@@ -1452,6 +1464,7 @@ class AgentRuntime:
             context=context,
             emit=emit,
             hooks=hooks,
+            resumable=output_agent.run_store is not None,
         )
         lifecycle_model = _LifecycleLanguageModel(
             cast(LanguageModel, agent.model),
@@ -1472,6 +1485,9 @@ class AgentRuntime:
                 "gen_ai.request.model": str(getattr(agent.model, "model_id", "")),
             },
         )
+        from .safety import _agent_redaction_policies, _redact_handoff, _redact_tool_messages, _redact_tool_results
+
+        redactions = _agent_redaction_policies(agent)
         buffer_live_text = live_stream and agent.model.capabilities.streaming and bool(agent.output_guardrails)
         buffered_text_deltas: list[str] = []
         accumulated_steps: list[GenerateTextStep] = []
@@ -1555,10 +1571,16 @@ class AgentRuntime:
                                 await emit(AgentTextDeltaEvent(text_delta=event.text_delta))
                         elif isinstance(event, StreamToolCallEvent):
                             emitted_live_tool_events = True
-                            await emit(AgentToolCallEvent(tool_call=event.tool_call))
+                            tool_call = event.tool_call
+                            for policy in redactions:
+                                tool_call = policy._redact_tool_call(tool_call)
+                            await emit(AgentToolCallEvent(tool_call=tool_call))
                         elif isinstance(event, StreamToolResultEvent):
                             emitted_live_tool_events = True
-                            await emit(AgentToolResultEvent(tool_result=event.tool_result))
+                            tool_result = event.tool_result
+                            for policy in redactions:
+                                tool_result = policy._redact_tool_result(tool_result)
+                            await emit(AgentToolResultEvent(tool_result=tool_result))
                         elif isinstance(event, StreamProviderDataEvent):
                             provider_part = provider_data_part(event.provider, event.data)
                             provider_tool_event = _parse_provider_managed_tool_trace_part(provider_part)
@@ -1617,17 +1639,10 @@ class AgentRuntime:
                 if remaining_steps is not None:
                     remaining_steps -= max(1, len(result.steps))
 
-                new_response_messages: list[ModelMessage] = []
-                for step in result.steps:
-                    response_messages = _response_messages(step)
-                    if response_messages:
-                        new_response_messages.extend(response_messages)
-                        conversation_messages.extend(response_messages)
-                        persisted_run_messages.extend(response_messages)
-                for tool_result in result.tool_results:
-                    tool_message = ModelMessage(role="tool", parts=[tool_result_part(tool_result)])
-                    conversation_messages.append(tool_message)
-                    persisted_run_messages.append(tool_message)
+                new_response_messages = [message for step in result.steps for message in _response_messages(step)]
+                ordered_messages = _interleave_tool_results(result.steps, result.tool_results)
+                conversation_messages.extend(ordered_messages)
+                persisted_run_messages.extend(ordered_messages)
 
                 for message in new_response_messages:
                     for part in message.parts:
@@ -1647,6 +1662,10 @@ class AgentRuntime:
                     tool_choice = _follow_up_tool_choice(cast(Any, tool_choice))
                     continue
                 break
+        except ToolExecutionSuspended as suspended:
+            setattr(suspended, "_context_indexes", transcript_input.context_indexes)
+            self._finish_span(span, error=suspended)
+            raise
         except Exception as error:
             self._finish_span(span, error=error)
             raise
@@ -1665,14 +1684,16 @@ class AgentRuntime:
 
         if not emitted_live_tool_events:
             for tool_call in _extract_tool_calls_from_steps(accumulated_steps):
+                for policy in redactions:
+                    tool_call = policy._redact_tool_call(tool_call)
                 await emit(AgentToolCallEvent(tool_call=tool_call))
-            for tool_result in _extract_provider_tool_results_from_steps(accumulated_steps):
+            for tool_result in _redact_tool_results(agent, _extract_provider_tool_results_from_steps(accumulated_steps)):
                 await emit(AgentToolResultEvent(tool_result=tool_result))
         segment_text = _segment_text(result)
         segment_finish_reason = _segment_finish_reason(result)
         segment_provider_finish_reason = _segment_provider_finish_reason(result)
         if not emitted_live_tool_events:
-            for tool_result in accumulated_tool_results:
+            for tool_result in _redact_tool_results(agent, accumulated_tool_results):
                 await emit(AgentToolResultEvent(tool_result=tool_result))
         # Every approval continuation belongs to this segment. Keep the
         # generated responses separate from old history and runtime approval
@@ -1699,6 +1720,13 @@ class AgentRuntime:
             emit=emit,
         )
         segment_text = guarded_output.text
+        handoff = _detect_handoff(accumulated_tool_results)
+        if redactions:
+            accumulated_tool_results = _redact_tool_results(agent, accumulated_tool_results)
+            conversation_messages = _redact_tool_messages(agent, conversation_messages)
+            persisted_run_messages = _redact_tool_messages(agent, persisted_run_messages)
+            if handoff is not None:
+                handoff = _redact_handoff(agent, handoff)
         _apply_guarded_output(segment_generation, text=segment_text, messages=guarded_output.messages)
         conversation_messages = _replace_messages_by_identity(conversation_messages, original_assistants, guarded_output.messages)
         persisted_run_messages = _replace_messages_by_identity(persisted_run_messages, original_assistants, guarded_output.messages)
@@ -1710,7 +1738,6 @@ class AgentRuntime:
                     await emit(AgentTextDeltaEvent(text_delta=text_delta))
             elif segment_text:
                 await emit(AgentTextDeltaEvent(text_delta=segment_text))
-        handoff = _detect_handoff(accumulated_tool_results)
         segment_output = None if handoff is not None else _parse_agent_output(output_agent, segment_text)
         transcript = list(session.messages)
         transcript.extend(transcript_input)
@@ -1806,6 +1833,7 @@ class AgentRuntime:
         context: AgentContext,
         emit: Callable[[AgentEvent], Awaitable[None]],
         hooks: list[AgentHooks],
+        resumable: bool | None = None,
     ) -> ToolSet:
         wrapped: ToolSet = {}
         tool_limit = agent.run_limits.max_tool_calls
@@ -1972,6 +2000,8 @@ class AgentRuntime:
                 approval_required = _definition.requires_approval is True or (
                     _definition.requires_approval is None and _definition.source in {"remote", "mcp"}
                 )
+                if approval_required:
+                    request.tool_metadata["requires_approval"] = True
                 if approval_required or (
                     _definition.requires_approval is None and agent.approval_policy is not None
                 ):
@@ -1982,6 +2012,9 @@ class AgentRuntime:
                     trace.approval_count += 1
                     if agent.approval_policy is not None:
                         decision = _normalize_approval_decision(await _maybe_await(agent.approval_policy(request)))
+                        decision = _resolve_review_decision(
+                            decision, resumable=agent.run_store is not None if resumable is None else resumable,
+                        )
                     await _call_agent_hooks(hooks, "on_approval", context, agent, request, decision)
                     pending_approval = (
                         _pending_approval_from_request(
@@ -2648,6 +2681,15 @@ def resume_agent_run(
             raise ValidationError(f'Pending approval "{selected_pending.id}" was not found on run "{run_id}" after claiming it.')
 
         async def resume_claimed_run() -> AgentRunResult[AgentOutputT]:
+            session, resume_messages = await _restore_resume_session(
+                suspended_state,
+                _resume_messages_from_state(suspended_state),
+                agent=resume_agent_instance,
+                metadata={
+                    "resumed_from_run_id": run_id,
+                    "resolved_approval_id": pending.id,
+                },
+            )
             approval_hooks = [*resolved_runtime._hooks, *list(hooks or []), *resume_agent_instance.hooks]
             approval_result = await _execute_resolved_approval_tool(
                 agent=resume_agent_instance,
@@ -2666,17 +2708,10 @@ def resume_agent_run(
                     f'Tool "{approval_result.tool_name}" failed: '
                     f'{approval_result.error.message if approval_result.error else "Unknown tool error."}'
                 )
-            resume_messages = _resume_messages_from_state(suspended_state)
+            from .safety import _redact_tool_results
+
+            approval_result = _redact_tool_results(resume_agent_instance, [approval_result])[0]
             resume_messages.append(ModelMessage(role="tool", parts=[tool_result_part(approval_result)]))
-            session = create_agent_session(
-                id=suspended_state.session_id,
-                messages=[],
-                summary="",
-                metadata={
-                    "resumed_from_run_id": run_id,
-                    "resolved_approval_id": pending.id,
-                },
-            )
             result = await resolved_runtime.run(
                 agent=resume_agent_instance,
                 session=session,
@@ -2715,6 +2750,7 @@ def resume_agent_run(
                 suspended_state.child_runs.append(agent_child_run_from_state(result.state))
             resolved_metadata = dict(suspended_state.metadata)
             resolved_metadata.pop("resume_claim", None)
+            resolved_metadata.pop("resume_session", None)
             suspended_state.metadata = {
                 **resolved_metadata,
                 "resumed_by_run_id": result.run_id,

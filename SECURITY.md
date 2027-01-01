@@ -12,7 +12,7 @@ Use the repository private advisory flow or the maintainer security channel used
 - Never put secrets in prompts, tool inputs, agent metadata, workflow state/resume values, trace artifacts, approval records, or example fixtures.
 - Pass request-scoped clients and credentials through `deps=` only when necessary. Agent and tool contexts hide dependencies from their repr and the SDK does not serialize them, but application hooks and middleware can still access the live object; never log, trace, or copy `context.deps` into durable state.
 - Use environment variables only as a process boundary, not as an audit store.
-- Apply `create_redaction_policy(...)` before logging prompts, tool payloads, provider payloads, approval records, or trace summaries.
+- Apply `create_redaction_policy(...)` before logging prompts, tool payloads, provider payloads, approval records, or trace summaries. Attached to an agent, it redacts messages and tool results before they are stored. Pending approval arguments stay intact because resume executes them; see [persistence](./docs/AGENTS.md#persistence) for the remaining exclusions.
 - Treat provider response bodies in errors as sensitive unless your app has already redacted and classified them.
 - Agent checkpoint persistence strips configured remote/MCP credentials, sensitive URL credentials/query values, provider options, and raw provider responses. Workflow checkpoints persist application-supplied JSON state, node output, metadata, interrupt payloads, and resume values as provided. Neither path makes prompts, generated text, approvals, or arbitrary business data non-sensitive.
 
@@ -35,7 +35,7 @@ Local tools run inside your application process. A tool can read data, write dat
 - register only named tools needed by the workflow
 - attach permission tags such as `read`, `write`, `filesystem`, `network`, `shell`, `code-execution`, or `external-side-effect`
 - require approval for write, network, filesystem, shell-like, code-execution, deploy, and delete operations
-- use `create_safety_policy(preset="review_sensitive")` or stricter for user-facing agents
+- use `create_safety_policy(preset="review_sensitive")` or stricter for user-facing agents, with a `run_store` so sensitive calls wait for human review
 - keep approval queues, role checks, escalation, and audit records in app-owned storage
 - require human approval for tools that can mutate systems or disclose tenant data
 - make destructive tools idempotent and auditable
