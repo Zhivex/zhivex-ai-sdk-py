@@ -19,23 +19,29 @@ Related documents:
 
 ## Unreleased
 
+### Added
+
+- Added a weekly [dependency security audit](docs/DEPENDENCY_COMPATIBILITY.md#dependency-security-audit) that runs `make security-check` between releases and can be started on demand.
+
 ### Changed
 
-- With agent memory attached, the model now receives the full session history until a summary is due (`SummaryConfig.max_messages`, 12 by default). Previously history beyond `preserve_recent_messages` (8 by default) was dropped before any summary existed. Set `max_messages` equal to `preserve_recent_messages` to cap the context at the old size.
-- The default memory summary now keeps the newest `max_summary_chars` characters instead of the oldest, and includes each message once. With `preserve_recent_messages=0`, every message goes into the summary from the first turn. Stored summaries, including duplicated ones written by earlier versions, are rebuilt on the next refresh without migration. Implement a custom `AgentMemory.summarize(...)` if you need different retention.
+- Package metadata now declares the MIT license as a PEP 639 SPDX expression (`License-Expression: MIT`) and omits the deprecated license classifier. The license terms are unchanged.
 - `apply_safety_policy_to_agent(...)` now combines its approval policy with the agent's existing one. Both must approve, and a denial wins over a suspension. To keep a single policy, pass `approval=False` or assign `agent.approval_policy` afterwards. To let an existing policy decide for specific tools, list them in `ApprovalPolicyOptions(allow_tool_names=[...])`.
 - The `review_sensitive` preset now suspends sensitive tool calls for human review when the agent has a `run_store`. Without a run store, and for provider-managed approvals, it still denies. Use `preset="locked_down"` or `deny_tool_names` to keep denying.
 - `permission_allowlist_approval_policy(...)` now denies tools that require approval but declare no `permissions`, including remote tools that require approval by default. Add an allowed permission to those tools, or set `requires_approval=False` on tools you trust.
 - The default redaction rules are case-insensitive and also cover prefixed keys such as `OPENAI_API_KEY` and `access_token`, quoted JSON keys, passwords, and `sk-` keys. `redact_json(...)` redacts string values stored under those key names. Ordinary prose such as "Basic usage" is no longer redacted.
+- With agent memory attached, the model now receives the full session history until a summary is due (`SummaryConfig.max_messages`, 12 by default). Previously history beyond `preserve_recent_messages` (8 by default) was dropped before any summary existed. Set `max_messages` equal to `preserve_recent_messages` to cap the context at the old size.
+- The default memory summary now keeps the newest `max_summary_chars` characters instead of the oldest, and includes each message once. With `preserve_recent_messages=0`, every message goes into the summary from the first turn. Stored summaries, including duplicated ones written by earlier versions, are rebuilt on the next refresh without migration. Implement a custom `AgentMemory.summarize(...)` if you need different retention.
 
 ### Fixed
 
-- The agent memory window no longer starts with a tool result whose call was cut off. The window is extended to include that call.
-- Approval policies now receive `tool_metadata["requires_approval"] = True` for tools that require approval, so `create_approval_policy(...)` no longer approves them by default. The same flag is stored in `PendingApproval.metadata`.
-- Redaction now covers tool results and tool errors in `AgentRunResult`, events, session memory, run stores, and suspended runs. It also covers copies of content kept in provider metadata, such as OpenAI text and raw tool-call payloads, and plaintext reasoning content.
-
+- Updated the development-only `docutils` lock entry from 0.23 to 0.23.2 to fix CVE-2026-144963 and CVE-2026-144966 and restore `make security-check`.
+- Apps from `create_responses_app` and `create_agent_playground_app` now report the installed SDK version in their OpenAPI document instead of a fixed `0.25.0`.
 - Agent sessions now store each tool result directly after the assistant message that called it. Previously all results were appended after the final answer, so the next turn sent an invalid history to providers. `AgentRunResult.messages` uses the same order. Sessions saved by earlier versions are repaired automatically when loaded, and the repaired order is written back on the next save. No migration is required.
 - `resume_agent_run(...)` now continues the original session and keeps its full history, summary, state, and metadata. Previously it replaced stored memory with the model context, which dropped older messages and state, duplicated instructions, and saved runtime system messages into the transcript. Suspended runs record a session snapshot in `AgentRunState.metadata["resume_session"]` until they are resumed. Runs suspended before this change reload memory on resume. Applications that compensated for the old behavior should stop re-adding history or stripping instructions after resume.
+- Approval policies now receive `tool_metadata["requires_approval"] = True` for tools that require approval, so `create_approval_policy(...)` no longer approves them by default. The same flag is stored in `PendingApproval.metadata`.
+- Redaction now covers tool results and tool errors in `AgentRunResult`, events, session memory, run stores, and suspended runs. It also covers copies of content kept in provider metadata, such as OpenAI text and raw tool-call payloads, and plaintext reasoning content.
+- The agent memory window no longer starts with a tool result whose call was cut off. The window is extended to include that call.
 
 ## 0.32.0 — 2026-12-16
 

@@ -158,7 +158,7 @@ async def test_tool_results_are_redacted_everywhere(streaming, tmp_path):
         raise RuntimeError(f"failed with {LEAK}")
 
     first = calls("lookup", "broken")
-    first.messages[0].parts[0].tool_call.input = {"prompt": LEAK}
+    first.messages[0].parts[0].tool_call.input = {"note": LEAK}
     model = ScriptedModel([first, answer(), answer("again")])
     memory = create_sqlite_agent_memory_store(str(tmp_path / "m.db"))
     store = create_sqlite_agent_run_store(str(tmp_path / "r.db"))
@@ -203,20 +203,20 @@ async def test_redaction_preserves_handoff_routing():
 
 def _leaky_payloads(provider):
     if provider == "anthropic":
-        return [_anthropic([{"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"prompt": LEAK}}], "tool_use"),
+        return [_anthropic([{"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"note": LEAK}}], "tool_use"),
                 _anthropic([{"type": "text", "text": LEAK}])]
     if provider == "openai":
         return [{"id": "r1", "status": "completed", "output": [
-                    {"type": "function_call", "call_id": "c1", "name": "lookup", "arguments": json.dumps({"prompt": LEAK})}]},
+                    {"type": "function_call", "call_id": "c1", "name": "lookup", "arguments": json.dumps({"note": LEAK})}]},
                 {"id": "r2", "status": "completed", "output": [{"type": "message", "role": "assistant", "content": [
                     {"type": "output_text", "text": LEAK, "annotations": [], "logprobs": [{"token": SECRET}]}]}]}]
     if provider == "kimi":
         return [_chat({"role": "assistant", "content": None, "tool_calls": [
-                    {"id": "c1", "type": "function", "function": {"name": "lookup", "arguments": json.dumps({"prompt": LEAK})}}]},
+                    {"id": "c1", "type": "function", "function": {"name": "lookup", "arguments": json.dumps({"note": LEAK})}}]},
                     "tool_calls"),
                 _chat({"role": "assistant", "content": LEAK, "reasoning_content": LEAK})]
     call, text = json.loads(json.dumps(PROVIDERS[provider][2:4]))
-    call["candidates"][0]["content"]["parts"][0]["functionCall"]["args"] = {"prompt": LEAK}
+    call["candidates"][0]["content"]["parts"][0]["functionCall"]["args"] = {"note": LEAK}
     text["candidates"][0]["content"]["parts"][0]["text"] = LEAK
     return [call, text]
 

@@ -65,7 +65,7 @@ async def test_windowed_history_is_valid_for_providers(provider):
         return FakeResponse(200, payloads.pop(0) if payloads else text_payload)
 
     memory = create_in_memory_agent_memory_store(summary_config=SummaryConfig(max_messages=3, preserve_recent_messages=2))
-    agent = Agent(name="a", model=factory(api_key="k", fetch=fetch)(model_id), memory=memory, tools={"lookup": make_tool(arg=None)})
+    agent = Agent(name="a", model=factory(api_key="k", fetch=fetch)(model_id), memory=memory, tools={"lookup": make_tool()})
     first = await run_agent(agent=agent, prompt="hi")
     assert shape(first.session.messages) == TURN
     await run_agent(agent=agent, prompt="next", session=first.session)
