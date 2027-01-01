@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterable, Callable, Mapping
+from collections.abc import AsyncIterable, Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
-from typing import Any
+from typing import Any, cast
 
-from ._http import ResponseLike
+from ._http import ResponseLike, _split_lines
 from ._streaming import OwnedStream
 from .errors import ParseError, ProviderConnectionError, ProviderHTTPError, ProviderResponseError, _response_headers
-from .types import UIMessage, UIMessageChunk
+from .types import MessageRole, UIMessage, UIMessageChunk
 from .ui import (
+    _resolve_allowed_roles,
+    _ui_message_from_payload,
     deserialize_ui_message,
     serialize_ui_message,
     serialize_ui_message_chunk,
@@ -148,8 +150,9 @@ def to_ui_message_stream_response(
     message_id: str | None = None,
     status_code: int = 200,
     headers: Mapping[str, str] | None = None,
+    error_mapper: Callable[[Any], str | Awaitable[str]] | None = None,
 ) -> HTTPResponse:
-    ui_stream = to_ui_message_stream(source, message_id)
+    ui_stream = to_ui_message_stream(source, message_id, error_mapper=error_mapper)
     return to_sse_response(ui_stream, event=lambda chunk: chunk.type, status_code=status_code, headers=headers)
 
 
@@ -224,19 +227,30 @@ async def parse_ui_message_request(
     *,
     max_body_bytes: int = DEFAULT_MAX_UI_MESSAGE_REQUEST_BYTES,
     max_messages: int = DEFAULT_MAX_UI_MESSAGES,
+    allowed_roles: Iterable[MessageRole] | None = None,
 ) -> list[UIMessage]:
-    text, content_type = await _read_request_text(request, max_body_bytes=max_body_bytes)
+    """Parse client UI messages. ``system`` is rejected unless ``allowed_roles`` includes it."""
+    resolved_roles = _resolve_allowed_roles(allowed_roles)
+    try:
+        text, content_type = await _read_request_text(request, max_body_bytes=max_body_bytes)
+    except UnicodeError as error:
+        raise ParseError("UI message request is not valid UTF-8.") from error
     if "application/json" in content_type or isinstance(request, (str, bytes)):
-        payload = json.loads(text) if text.strip() else []
+        try:
+            payload = json.loads(text) if text.strip() else []
+        except (ValueError, RecursionError) as error:
+            raise ParseError("UI message request is not valid JSON.") from error
+        if not isinstance(payload, list):
+            raise ParseError("UI message request must be a JSON array of messages.")
         if len(payload) > max_messages:
             raise ParseError(f"UI message request exceeded maximum message count of {max_messages}.")
-        return [deserialize_ui_message(json.dumps(item)) for item in payload]
+        return [_ui_message_from_payload(item, resolved_roles) for item in payload]
     if not text.strip():
         return []
-    lines = text.strip().splitlines()
+    lines = _split_lines(text.strip())
     if len(lines) > max_messages:
         raise ParseError(f"UI message request exceeded maximum message count of {max_messages}.")
-    return [deserialize_ui_message(line) for line in lines]
+    return [deserialize_ui_message(line, allowed_roles=cast(frozenset[MessageRole], resolved_roles)) for line in lines]
 
 
 def create_ui_message_json_response(messages: list[UIMessage], *, status_code: int = 200, headers: Mapping[str, str] | None = None) -> HTTPResponse:

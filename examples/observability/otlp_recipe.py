@@ -34,12 +34,16 @@ async def exercise(tracer: Any, meter: Any) -> str:
     def count(operation: str, ok: bool) -> None:
         counter.add(1, {"operation": operation, "outcome": "ok" if ok else "error"})
 
+    observer = OTelAgentObserver(tracer)
     with tracer.start_as_current_span(
         "application.request", attributes={"request.id": "synthetic-request"}
     ) as root:
         with tracer.start_as_current_span("zhivex.generation"):
             await generate_text(
-                model=create_mock_language_model(), prompt="synthetic", max_retries=0
+                model=create_mock_language_model(),
+                prompt="synthetic",
+                max_retries=0,
+                observer=observer,
             )
             count("generation", True)
 
@@ -104,7 +108,6 @@ async def exercise(tracer: Any, meter: Any) -> str:
                 ]
             ),
         )
-        observer = OTelAgentObserver(tracer)
         pending = await run_agent(agent=agent, prompt="synthetic", observer=observer)
         await resume_agent_run(
             agent=agent,
