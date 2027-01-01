@@ -134,6 +134,8 @@ Optional `context_window_tokens`, `max_input_tokens` and `max_output_tokens` on 
 
 The local persistence and application-owned catalog cohorts are Stable from `0.24.0`. Existing imports and calls require no migration. Factory signatures and returned memory/checkpoint operations, run-state revision and claim semantics, and readability of previously supported SQLite data follow the Stable deprecation policy. Memory saves replace a session snapshot; callers serialize concurrent session updates. InMemory values are process-local and may share nested mutable objects; they are not durable snapshots.
 
+Corrections after `0.32.0` change what agent memory sends to the model without changing signatures or stored formats. Full history is sent until a summary is due, the recent window keeps tool calls with their results, and the default summary keeps the newest content once. Existing stored sessions need no migration. See [context window and summaries](./docs/agents/durable-state.md#context-window-and-summaries).
+
 Catalog construction and lookup, metadata fields and literal values, identifier collision rejection, defensive copies, and `ModelPricing` units and date-window behavior now follow the Stable compatibility policy. Capability types are Stable schemas; provider discovery helpers and the default catalog content remain Beta. Catalog metadata changes do not certify a model or alter this compatibility contract.
 
 ## September 16 compatibility notes
