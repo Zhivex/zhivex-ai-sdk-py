@@ -11,6 +11,14 @@ from .errors import ValidationError
 from .types import ModelMessage
 
 
+class _CallerMessages(list[ModelMessage]):
+    """Caller-owned messages plus the positions of context in the guarded request."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.context_indexes: list[int] = []
+
+
 class _GuardrailMessages(list[ModelMessage]):
     def __init__(self, messages: list[ModelMessage], caller_count: int) -> None:
         super().__init__(messages)
@@ -43,6 +51,9 @@ class _GuardrailMessages(list[ModelMessage]):
             for message, caller in zip(self, self._caller, strict=True)
             if caller
         ]
+
+    def context_indexes(self) -> list[int]:
+        return [index for index, caller in enumerate(self._caller) if not caller]
 
     def replace_all(self, messages: Iterable[ModelMessage]) -> None:
         values = list(messages)

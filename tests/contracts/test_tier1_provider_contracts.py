@@ -279,7 +279,7 @@ def _fake_fetch(case: ProviderContractCase, requests: list[dict[str, Any]]) -> C
             return _anthropic_response(stream)
         if case.response_family == "gemini":
             return _gemini_response(stream)
-        if case.response_family == "chat":
+        if case.response_family == "chat" and not url.endswith("/responses"):
             return _chat_completions_response(stream)
         return _openai_compatible_response(stream)
 

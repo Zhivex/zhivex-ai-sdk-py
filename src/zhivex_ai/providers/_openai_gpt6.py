@@ -70,7 +70,7 @@ class _OpenAIChat(ChatCompletionsResultMixin):
                 json_body=drop_none(body), timeout_ms=input.timeout_ms, stream=stream,
             )
             if response.status_code >= 400:
-                raise _parse_json_error(self.provider, response.status_code, await response.text())
+                raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
             return response
 
         backoff = input.retry_backoff_ms if input.retry_backoff_ms is not None else 250

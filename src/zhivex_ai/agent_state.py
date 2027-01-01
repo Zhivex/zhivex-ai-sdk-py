@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from ._postgres_store import PostgresStoreBackend
 from ._serde import deserialize_messages
 from .errors import ValidationError
+from ._usage import usage_details
 from .types import FinishReason, JsonValue, ModelMessage, TokenUsage, ToolCall, ToolExecutionResult
 
 AgentRunStatus = Literal["running", "completed", "failed", "cancelled", "suspended"]
@@ -271,6 +272,7 @@ def _usage_from_payload(payload: Any) -> TokenUsage | None:
         input_tokens=payload.get("input_tokens"),
         output_tokens=payload.get("output_tokens"),
         total_tokens=payload.get("total_tokens"),
+        **usage_details(payload),
     )
 
 

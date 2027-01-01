@@ -320,3 +320,19 @@ async def test_gemini_store_overrides_and_scope():
     assert "store" not in fetch.await_args.kwargs["json_body"]
     with pytest.raises(ConfigurationError):
         client("gemini", fetch, store="no")
+
+
+def test_openrouter_chat_reasoning_is_redacted():
+    from zhivex_ai.safety import RedactionPolicy, RedactionRule
+
+    detail = {"type": "reasoning.text", "text": "target", "signature": "target-sig"}
+    sealed = {"type": "reasoning.encrypted", "data": "target-blob"}
+    message = ModelMessage(role="assistant", parts=[
+        ProviderDataPart(provider="openrouter", data={"reasoning_details": [detail, sealed]}),
+        ProviderDataPart(provider="openrouter", data={"reasoning": "target"}),
+    ])
+    first, second = RedactionPolicy([RedactionRule("target")]).redact_messages([message])[0].parts
+    assert first.data["reasoning_details"][0]["text"] != "target"
+    assert first.data["reasoning_details"][0]["signature"] == "target-sig"
+    assert first.data["reasoning_details"][1] == sealed
+    assert second.data["reasoning"] != "target"

@@ -9,11 +9,12 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
-from ..messages import hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
+from ..messages import _chat_finish_reason, _resolve_finish_reason, hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
+from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
     FilePart,
@@ -40,6 +41,7 @@ from ..types import (
     ToolChoiceName,
     ToolResultPart,
 )
+from ._openai_responses_normalization import _has_response_refusal, _parse_response_finish_reason
 from ._payload import drop_none
 from ._responses_replay import (
     ENCRYPTED_REASONING, LAYOUT_TYPE, StreamReplay, message_phase, ordered_items, reasoning_input,
@@ -562,20 +564,25 @@ def _usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("input_tokens", usage.get("prompt_tokens")),
         output_tokens=usage.get("output_tokens", usage.get("completion_tokens")),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
-def _response_finish_reason(status: str | None, *, has_tool_calls: bool = False) -> FinishReason | None:
-    if has_tool_calls and status == "completed":
-        return "tool-calls"
+def _response_finish_reason(
+    status: str | None, *, has_tool_calls: bool = False, payload: dict[str, Any] | None = None, refused: bool = False,
+) -> FinishReason | None:
+    payload = payload or {}
     if status == "completed":
-        return "stop"
+        if refused or _has_response_refusal(payload):
+            return "refusal"
+        return "tool-calls" if has_tool_calls else "stop"
     if status == "failed":
         return "error"
+    if status == "incomplete" and (payload.get("incomplete_details") or {}).get("reason"):
+        return _parse_response_finish_reason({**payload, "status": status})[0]
     return normalize_finish_reason(status)
 
 
@@ -594,7 +601,7 @@ def _chat_result(payload: dict[str, Any]) -> GenerateResult:
     return GenerateResult(
         messages=[message],
         text="".join(part.text for part in parts if isinstance(part, TextPart)),
-        finish_reason=normalize_finish_reason(finish),
+        finish_reason=_chat_finish_reason(finish, raw_message, parts),
         provider_finish_reason=finish,
         usage=_usage(payload),
         raw_response=payload,
@@ -630,7 +637,7 @@ def _responses_result(payload: dict[str, Any]) -> GenerateResult:
         parts.append(TextPart(text=str(payload["output_text"])))
     status = str(payload.get("status") or "") or None
     has_tool_calls = any(isinstance(part, ToolCallPart) for part in parts)
-    finish = _response_finish_reason(status, has_tool_calls=has_tool_calls)
+    finish = _response_finish_reason(status, has_tool_calls=has_tool_calls, payload=payload)
     message = ModelMessage(role="assistant", parts=parts)
     return GenerateResult(
         messages=[message],
@@ -646,7 +653,7 @@ def _responses_result(payload: dict[str, Any]) -> GenerateResult:
 class MetaLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: META_CAPABILITIES)
@@ -692,6 +699,7 @@ class MetaLanguageModel(LanguageModel):
 async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
     tool_calls: dict[int, dict[str, Any]] = {}
     finish_reason: str | None = None
+    refused = False
     usage_payload: dict[str, Any] | None = None
     flushed = False
 
@@ -700,12 +708,14 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
         if flushed:
             return
         flushed = True
+        if finish_reason is None:
+            raise truncated_stream_error("meta")
         for value in tool_calls.values():
             yield StreamToolCallEvent(tool_call=_chat_tool_call(value))
         if finish_reason is not None or usage_payload is not None or tool_calls:
             provider_finish = finish_reason or ("tool_calls" if tool_calls else None)
             yield StreamFinishEvent(
-                finish_reason="tool-calls" if tool_calls else normalize_finish_reason(provider_finish),
+                finish_reason="tool-calls" if tool_calls else _resolve_finish_reason(provider_finish, refused=refused),
                 provider_finish_reason=provider_finish,
                 usage=_usage({"usage": usage_payload or {}}),
             )
@@ -715,11 +725,12 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
             async for item in terminal():
                 yield item
             return
-        payload = json.loads(event.data)
+        payload = decode_sse_json(event.data)
         if isinstance(payload.get("usage"), dict):
             usage_payload = dict(payload["usage"])
         choice = ((payload.get("choices") or [{}])[0] or {})
         delta = choice.get("delta") or {}
+        refused = refused or bool(delta.get("refusal"))
         if delta.get("content"):
             yield StreamTextDeltaEvent(text_delta=str(delta["content"]))
         for item in delta.get("tool_calls") or []:
@@ -743,7 +754,7 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
 async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
     states: dict[str, dict[str, Any]] = {}
     emitted: set[str] = set()
-    finished = False
+    finished = refused = False
     replay = StreamReplay("meta")
 
     def state_for(payload: dict[str, Any], item: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
@@ -782,16 +793,15 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
 
     async for event in parse_sse(response.iter_lines()):
         if event.data == "[DONE]":
-            async for tool in pending_tools():
-                yield tool
-            for replay_event in replay.finish():
-                yield replay_event
-            return
-        payload = json.loads(event.data)
+            break
+        payload = decode_sse_json(event.data)
         replay.observe(payload)
         event_type = str(payload.get("type") or "")
         if event_type == "response.output_text.delta":
             yield StreamTextDeltaEvent(text_delta=str(payload.get("delta") or ""))
+            continue
+        if event_type in {"response.refusal.delta", "response.refusal.done"}:
+            refused = True
             continue
         if event_type == "response.output_item.added":
             item = payload.get("item") or {}
@@ -834,19 +844,16 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
                     yield replay_event
             has_tools = bool(emitted)
             yield StreamFinishEvent(
-                finish_reason=_response_finish_reason(status, has_tool_calls=has_tools),
+                finish_reason=_response_finish_reason(status, has_tool_calls=has_tools, payload=response_payload, refused=refused),
                 provider_finish_reason=status,
                 usage=_usage(response_payload),
             )
             finished = True
 
+    if not finished:
+        raise truncated_stream_error("meta")
     async for tool in pending_tools():
         yield tool
-    if not finished:
-        for replay_event in replay.finish():
-            yield replay_event
-    if not finished and emitted:
-        yield StreamFinishEvent(finish_reason="tool-calls", provider_finish_reason="tool_calls")
 
 
 @dataclass(slots=True)

@@ -44,13 +44,13 @@ For synchronous policies, return an `ApprovalDecision` or bool from `approval_po
 
 Set endpoint-level timeout budgets in the API layer and pass them into `run_agent(...)`, `stream_agent(...)`, or the underlying model calls. Treat provider retries as upstream resilience, not as a substitute for API request budgets.
 
-Retry only transient provider or network failures. `ProviderHTTPError.retryable` is the application-facing signal for upstream retryability, and `ProviderHTTPError.retry_after_ms` should be honored when present. Do not retry `ValidationError`, `UnsupportedFeatureError`, policy denials, malformed prompts, or authentication/configuration failures.
+Retry only transient provider or network failures. `ProviderHTTPError.retryable` is the application-facing signal for upstream retryability, and `ProviderHTTPError.retry_after_ms` should be honored when present. `ProviderConnectionError.retryable` gives the same signal for network failures. Do not retry `ValidationError`, `UnsupportedFeatureError`, policy denials, malformed prompts, or authentication/configuration failures.
 
 Gateway calls expose `max_retries`, `retry_backoff_ms`, retry number, target rank, and retryability through `GatewayConfig(on_attempt=...)`. Pair gateway retries with an application idempotency key when the user action can be submitted more than once.
 
 For production gateway routes, set `GatewayConfig(fail_on_missing_adapter=True)` when every configured provider target is expected to have an adapter at startup. This prevents an accidentally missing primary adapter from being hidden by a successful fallback. Skipped targets now emit `on_attempt` payloads, so missing adapters, capability skips, vision skips, and cost-budget skips can be correlated with request logs.
 
-Gateway routes do not fall back on provider refusals by default. A result with `finish_reason="refusal"` or `provider_finish_reason="refusal"` is recorded as an attempt and returned from the selected target; set `GatewayConfig(fallback_on_refusal=True)` when an application should explicitly retry refusals on fallback targets.
+Gateway routes do not fall back on provider refusals by default. A result with `finish_reason="refusal"` or `"content-filter"` is recorded as an attempt and returned from the selected target; set `GatewayConfig(fallback_on_refusal=True)` when an application should explicitly retry refusals on fallback targets.
 
 Use `create_circuit_breaker_middleware(...)` around provider calls that should fail fast during an outage. Log state changes with request id, provider, model, failure count, and breaker status.
 
@@ -63,6 +63,8 @@ At the API boundary, map SDK errors consistently:
 - `ConfigurationError` -> deployment/configuration failure
 - `ProviderHTTPError(retryable=True)` -> retryable upstream failure
 - `ProviderHTTPError(retryable=False)` -> non-retryable upstream failure
+- `ProviderConnectionError` -> upstream timeout or unavailable upstream
+- `ProviderResponseError` -> invalid upstream response
 
 Never return raw provider response bodies to users. Redact error bodies before support logs or traces.
 
@@ -70,7 +72,17 @@ Never return raw provider response bodies to users. Redact error bodies before s
 
 Persist provider, model, `run_id`, `session_id`, input tokens, output tokens, and total tokens when `TokenUsage` is available. Use those fields for app-owned billing and tenant reporting.
 
-Use `create_budget_guard(...)` and `create_safety_policy(...)` for runtime ceilings on steps, tool calls, tool errors, and token usage. Budget guards are safety tripwires; tenant quotas and billing meters still belong in your application.
+`input_tokens` and `output_tokens` are inclusive totals on every provider. The optional breakdown fields describe parts of those totals, so do not add them again:
+
+| Field | Included in | Meaning |
+| --- | --- | --- |
+| `cached_input_tokens` | `input_tokens` | Input read from a prompt cache |
+| `cache_write_input_tokens` | `input_tokens` | Input written to a prompt cache |
+| `reasoning_tokens` | `output_tokens` | Output spent on reasoning or thinking |
+
+A breakdown field is `None` when the provider does not report it. Across multi-step runs, reported values are summed. `estimate_token_cost(...)` bills cached input at the normal input rate unless `TokenPricing` sets `cached_input_cost_per_1k_tokens` or `cache_write_input_cost_per_1k_tokens`.
+
+Use `create_budget_guard(...)` and `create_safety_policy(...)` for runtime ceilings on steps, tool calls, tool errors, and token usage. Token ceilings count cached input and reasoning tokens. Budget guards are safety tripwires; tenant quotas and billing meters still belong in your application.
 
 ## Concurrency And Cancellation
 
@@ -107,6 +119,8 @@ The token interrupts cancellable provider/event waits and is propagated to `Tool
 For beta fan-out coordination, `run_agent_group(..., max_concurrency=..., timeout_ms=..., fail_fast=True)` bounds active members, applies a per-member timeout, and reports every member in input order. Use a stable group `idempotency_key` plus unique member names or explicit member keys; fail-fast cancellation still cannot prove that an external effect was rolled back.
 
 Tool timeouts are an uncertainty boundary, not proof that an external action was rolled back. The SDK raises `ToolExecutionOutcomeUnknown` and stops the agent loop when a tool exceeds `ToolExecutionOptions.timeout_ms`. Use `ToolExecutionContext.idempotency_key` with the downstream service to reconcile the operation before retrying; Python cannot terminate a synchronous callable that is already running in a worker thread.
+
+With parallel tools and `ToolExecutionOptions(stop_on_error=True)`, the first failure prevents queued tools from starting and cancels siblings still running. The same reconciliation guidance applies to those cancelled tools.
 
 Use run stores when you need cancellation records, idempotency, replay, or auditability. Built-in stores cancel atomically and use state revisions so a late worker completion cannot overwrite `cancelled`. A store record alone does not terminate a thread or external side effect already in flight; workers and tools must still cooperate to stop promptly.
 
