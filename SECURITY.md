@@ -17,6 +17,12 @@ Use the repository private advisory flow or the maintainer security channel used
 - Treat provider response bodies in errors as sensitive unless your app has already redacted and classified them.
 - Agent checkpoint persistence strips configured remote/MCP credentials, sensitive URL credentials/query values, provider options, and raw provider responses. Workflow checkpoints persist application-supplied JSON state, node output, metadata, interrupt payloads, and resume values as provided. Neither path makes prompts, generated text, approvals, or arbitrary business data non-sensitive.
 
+## HTTP Exposure
+
+- `parse_ui_message_request(...)` and the UI message converters reject client-supplied `system` messages. Keep conversation history on the server when clients are untrusted; see [client-supplied UI messages](./PRODUCTION_APIS.md#client-supplied-ui-messages).
+- UI message streams send a generic error message. Return only client-safe text from `error_mapper`.
+- `zhivex serve` binds to loopback by default. Other hosts require a bearer token in `ZHIVEX_SERVE_TOKEN` or the explicit `--allow-unauthenticated` flag.
+
 ## Data Retention
 
 The SDK does not decide how long to retain prompts, tool inputs, generated text, uploaded files, run snapshots, checkpoints, traces, or approval records. Production services should define:

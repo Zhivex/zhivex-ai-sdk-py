@@ -38,6 +38,14 @@ Related documents:
 - [SUPPORT.md](./SUPPORT.md)
 - [CHANGELOG.md](./CHANGELOG.md)
 
+## UI, CLI and middleware hardening
+
+The Stable `to_ui_message_stream_response(...)` no longer forwards exception text or provider response bodies to clients. Error chunks keep their shape and carry a generic message. The additive `error_mapper` option selects a client-safe message; applications that need the original text can pass `error_mapper=str` at their own risk.
+
+The Beta UI message parsers reject `system` messages unless `allowed_roles` includes that role, and report malformed input with `ParseError`. The Beta `zhivex serve` command requires a bearer token or `--allow-unauthenticated` on non-loopback hosts. Beta model middleware now covers streams and keeps circuit breaker state per model. The file cache JSON format is unchanged.
+
+The Stable `generate_text(...)` and `stream_text(...)` add an optional `observer` keyword. Calls that omit it behave as before. `AgentTraceArtifact.tool_errors` is an optional trailing field, and the Beta `AgentTraceCollector` is bounded by default.
+
 ## Policy
 
 - Stable APIs must not change in silently breaking ways.

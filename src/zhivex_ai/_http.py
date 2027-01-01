@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -111,6 +112,46 @@ class Fetcher(Protocol):
     ) -> ResponseLike: ...
 
 
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+
+def _split_lines(text: str) -> list[str]:
+    """Split on CR, LF and CRLF only, as SSE requires.
+
+    ``str.splitlines()`` also splits on characters such as U+2028, which are
+    valid inside JSON strings.
+    """
+    lines = _LINE_BREAK.split(text)
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+async def _iter_text_lines(chunks: AsyncIterable[str]):
+    pending: list[str] = []
+    skip_lf = False
+    async for chunk in chunks:
+        if not chunk:
+            continue
+        if skip_lf and chunk.startswith("\n"):
+            skip_lf = False
+            chunk = chunk[1:]
+            if not chunk:
+                continue
+        # Emit on a trailing CR immediately; drop the LF if it arrives next.
+        skip_lf = chunk.endswith("\r")
+        lines = _LINE_BREAK.split(chunk)
+        if len(lines) == 1:
+            pending.append(chunk)
+            continue
+        yield "".join(pending) + lines[0]
+        for line in lines[1:-1]:
+            yield line
+        pending = [lines[-1]] if lines[-1] else []
+    if pending:
+        yield "".join(pending)
+
+
 @dataclass
 class BufferedResponse:
     status_code: int
@@ -127,7 +168,7 @@ class BufferedResponse:
         return self.body_bytes
 
     async def iter_lines(self) -> AsyncIterable[str]:
-        for line in self.body_bytes.decode("utf-8", errors="replace").splitlines():
+        for line in _split_lines(self.body_bytes.decode("utf-8", errors="replace")):
             yield line
 
 
@@ -178,7 +219,7 @@ class StreamingResponse:
 
     async def iter_lines(self) -> AsyncIterable[str]:
         if self._body_bytes is not None:
-            for line in self._body_bytes.decode("utf-8", errors="replace").splitlines():
+            for line in _split_lines(self._body_bytes.decode("utf-8", errors="replace")):
                 yield line
             return
 
@@ -186,7 +227,14 @@ class StreamingResponse:
         cached_bytes = 0
         cache_enabled = True
         try:
-            async for line in self._response.aiter_lines():
+            # httpx line splitting also breaks on Unicode separators. Other
+            # response objects keep their own aiter_lines().
+            lines = (
+                _iter_text_lines(self._response.aiter_text())
+                if isinstance(self._response, httpx.Response)
+                else self._response.aiter_lines()
+            )
+            async for line in lines:
                 if cache_enabled:
                     cached_bytes += len(line.encode("utf-8")) + 1
                     if cached_bytes <= self._max_cached_bytes:

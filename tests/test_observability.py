@@ -50,6 +50,7 @@ async def test_recipe_correlates_operations_and_bounds_metric_labels():
     assert {
         "application.request",
         "zhivex.generation",
+        "zhivex.generate_text",
         "zhivex.gateway.attempt",
         "zhivex.agent.run",
         "zhivex.agent.model",
