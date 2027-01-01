@@ -1,4 +1,4 @@
-"""Catalog entries for models served through multi-vendor cloud platforms."""
+"""Catalog entries for multi-vendor cloud platforms and decision models."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .providers._vertex_partner import (
     partner_capabilities,
     partner_route,
 )
+from .types import ModelCapabilities
 
 _VERTEX_DOCS = "https://docs.cloud.google.com/gemini/platform/models"
 _GENERAL = ("chat", "reasoning", "tools", "vision")
@@ -52,8 +53,6 @@ def _vertex_entries(entry: Callable[..., Any]) -> Iterable[Any]:
                   availability="preview" if model_id == "xai/grok-4.3" else "stable")
     for model_id in DEEPSEEK_MODELS:
         yield add(model_id, "maas/use-open-models", availability="preview", context_window_tokens=1_000_000)
-
-
 
 
 _BEDROCK_CARDS = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-"
@@ -103,7 +102,37 @@ def _bedrock_entries(entry: Callable[..., Any], pricing: Callable[..., Any]) -> 
                     max_output_tokens=64_000, capabilities=replace(REALTIME_CAPABILITIES, agent_capabilities=None))
 
 
+_DECISION_CAPABILITIES = ModelCapabilities(
+    streaming=False, tools=False, structured_output=False, json_mode=False, tool_choice=False,
+    parallel_tool_calls=False, vision=False, files=False, audio_input=False, audio_output=False,
+    embeddings=False, reasoning=False, web_search=False,
+)
+
+
+def _decision_entries(entry: Callable[..., Any], pricing: Callable[..., Any]) -> Iterable[Any]:
+    add = partial(entry, api_surface="decisions")
+    multimodal = replace(_DECISION_CAPABILITIES, vision=True, audio_input=True, files=True)
+    vision = replace(_DECISION_CAPABILITIES, vision=True)
+    for model_id in ("gemini-decision-2", "gemini-decision-1"):
+        url = f"https://aistudio.google.com/docs/models/{model_id}"
+        yield add("gemini", model_id, capabilities=multimodal, max_input_tokens=262_144,
+                  source_urls=(url, "https://aistudio.google.com/docs/decisions-api"),
+                  pricing=pricing("USD", f"{url}#pricing", 0.10, 0))
+    yield add("vertex", "gemini-decision-2", availability="preview", regions=("global", "us", "eu"),
+              capabilities=multimodal, max_input_tokens=262_144,
+              source_urls=(f"{_VERTEX_DOCS}/gemini/decision", f"{_VERTEX_DOCS}/capabilities/decisions"))
+    url = "https://www.alibabacloud.com/help/en/model-studio/decision-model-stable"
+    yield add("qwen", "decision-model", capabilities=vision, context_window_tokens=268_288,
+              max_input_tokens=268_288,
+              source_urls=(url, "https://www.alibabacloud.com/help/en/model-studio/decision-model-api"),
+              pricing=pricing("USD", url, 0.042, 0))
+    for model_id, capabilities in (("nemotron-3.5-decision", _DECISION_CAPABILITIES), ("clef-2", vision)):
+        yield add("ollama", model_id, capabilities=capabilities,
+                  source_urls=(f"https://ollama.com/library/{model_id}", "https://docs.ollama.com/api/systemone"))
+
+
 def platform_entries(entry: Callable[..., Any], pricing: Callable[..., Any]) -> Iterable[Any]:
     entry = partial(entry, support_evidence="offline-contract", verified_at="2027-01-01")
     yield from _vertex_entries(entry)
     yield from _bedrock_entries(entry, pricing)
+    yield from _decision_entries(entry, pricing)

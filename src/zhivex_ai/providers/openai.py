@@ -36,6 +36,7 @@ from ._model_families import gpt6_base, gpt6_kind
 from ._openai_astra63 import ASTRA_63
 from ._openai_gpt6 import OpenAIGpt6LanguageModel
 from .base import ProviderBundle, create_provider_bundle
+from ._decisions import decision_model_factory
 from .openai_compat import (
     OpenAICompatibleLanguageModel,
     OpenAICompatibleBatchesClient,
@@ -744,6 +745,7 @@ def create_openai(
         headers={"authorization": f"Bearer {resolved_key}", "content-type": "application/json"},
         connection_factory=realtime_connection_factory,
     )
+    native._decision_model_factory = decision_model_factory("openai", base, requester, api_key=resolved_key)
     return create_provider_bundle(
         name="openai",
         native=native,

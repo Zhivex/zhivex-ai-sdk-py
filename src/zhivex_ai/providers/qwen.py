@@ -58,6 +58,7 @@ from ..types import (
 )
 from ._qwen_omni import is_qwen_omni, omni_file_content, prepare_omni_input, validate_omni_input
 from .base import ProviderBundle, create_provider_bundle
+from ._decisions import decision_model_factory, qwen_decision_base
 from ._qwen_realtime import QwenLiveTranslateModel
 from ._qwen_rerank import QwenRerankClient, qwen_rerank_base_url
 from ._qwen4 import check_qwen4_chat_calls, check_qwen4_endpoint, is_qwen4, prepare_qwen4, qwen4_chat_ciphertext, qwen4_part_options, qwen4_video_content
@@ -1108,6 +1109,10 @@ def create_qwen(
             base_url=resolved_base_url,
             fetch=requester,
         ),
+    )
+    native._decision_model_factory = decision_model_factory(
+        "qwen", resolved_base_url, requester, api_key=resolved_key,
+        resolve_base=lambda: qwen_decision_base(resolved_base_url, rerank_workspace_id),
     )
     return create_provider_bundle(
         name="qwen",

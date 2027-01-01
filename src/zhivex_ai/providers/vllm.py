@@ -6,6 +6,7 @@ from .._http import Fetcher
 from ..realtime import RealtimeConnectionFactory
 from ..types import AgentCapabilities, PortableSupport
 from .base import ProviderBundle, create_provider_bundle
+from ._decisions import decision_model_factory
 from .openai_compat import create_openai_compatible_provider
 
 VLLM_DEFAULT_BASE_URL = "http://localhost:8000/v1"
@@ -33,6 +34,7 @@ def create_vllm(
         realtime_url=realtime_url,
         realtime_connection_factory=realtime_connection_factory,
     )
+    native._decision_model_factory = decision_model_factory("vllm", resolved_base_url, fetch, api_key=resolved_key)
     return create_provider_bundle(
         name="vllm",
         native=native,

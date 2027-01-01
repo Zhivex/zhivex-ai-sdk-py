@@ -40,6 +40,8 @@ DeepSeek is tier-1 for current V4 text generation, streaming, JSON structured ou
 
 Direct Anthropic Messages support includes the fixed `claude-opus-5` ID. The Experimental [Bedrock adapter](./providers/bedrock.md) has its own contract; model-specific thinking, tool, and service-tier limits are documented in the tier-1 guide.
 
+OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM share the Beta [decisions contract](./DECISIONS.md).
+
 ## Local Setup
 
 For a single provider, fill only that provider's variables in `.env` and scope smoke:

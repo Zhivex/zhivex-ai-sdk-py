@@ -613,12 +613,6 @@ def _gemini_december_media() -> Iterable[ModelCatalogEntry]:
                     _usd(1.25, 7.50, url, effective_from="2026-12-10"),
         )
     yield _entry(
-        "gemini", "gemini-decision-2", api_surface="decisions", availability="preview",
-        verified_at="2026-12-16", support_evidence="offline-contract",
-        capabilities=_capabilities(vision=True, audio_input=True, files=True),
-        source_urls=("https://aistudio.google.com/docs/decisions-api",),
-    )
-    yield _entry(
         "gemini", "lyria-4", api_surface="media", recommended_for=("audio",),
         verified_at="2026-12-16", support_evidence="offline-contract",
         capabilities=replace(_SPEECH, audio_input=True),

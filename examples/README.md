@@ -97,6 +97,7 @@ Foundation and provider portability:
 .venv/bin/python examples/text/stream_text.py
 .venv/bin/python examples/text/structured_output.py
 .venv/bin/python examples/text/bedrock_reasoning.py
+.venv/bin/python examples/text/shared_decisions.py
 ```
 
 Optional Stable workflow and Beta integration examples:

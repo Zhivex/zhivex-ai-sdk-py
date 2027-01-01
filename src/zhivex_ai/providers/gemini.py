@@ -116,6 +116,7 @@ from . import _gemini_duplex
 from ._gemini_decisions import GeminiDecisionsClient
 from ._gemini_voices import GeminiVoicesClient
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
+from ._decisions import decision_model_factory
 from ._payload import drop_none
 from ._url_security import validate_provider_url
 
@@ -3488,6 +3489,7 @@ def create_gemini(
             fetch=requester,
         ),
     )
+    native._decision_model_factory = decision_model_factory("gemini", base, requester, api_key=resolved_key)
     return create_provider_bundle(
         name="gemini",
         native=native,

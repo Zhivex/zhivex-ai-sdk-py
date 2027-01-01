@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
+
 from .._http import Fetcher
 from ..types import AgentCapabilities, PortableSupport
 from .base import create_provider_bundle
+from ._decisions import decision_model_factory
 from .openai_compat import create_openai_compatible_provider
 
 
@@ -18,6 +21,9 @@ def create_ollama(
         api_key=api_key,
         base_url=base_url,
         fetch=fetch,
+    )
+    native._decision_model_factory = decision_model_factory(
+        "ollama", base_url, fetch, api_key=api_key or os.getenv("OLLAMA_API_KEY")
     )
     return create_provider_bundle(
         name="ollama",

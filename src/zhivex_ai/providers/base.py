@@ -114,6 +114,9 @@ class ProviderAdapter(NativeServiceAccess):
     rerank_client_factory: Callable[[], QwenRerankClient] | None = None
 
     decisions_client_factory: Callable[[], GeminiDecisionsClient] | None = field(default=None, kw_only=True)
+    _decision_model_factory: Callable[[str | None, str | None], object] | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
     extensions: NativeExtensions = field(default_factory=NativeExtensions, kw_only=True, repr=False)
 
     def __call__(self, model_id: str) -> LanguageModel:

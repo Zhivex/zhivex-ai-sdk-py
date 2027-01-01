@@ -25,6 +25,7 @@ from ._vertex_chat import (
 from ._vertex_claude import count_claude_tokens
 from ._vertex_partner import claude_count_model, google_model_id, partner_grounded_model, partner_language_model, partner_route
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
+from ._decisions import decision_model_factory, vertex_decision_base
 from ._payload import drop_none
 from .gemini import (
     GEMINI_CAPABILITIES,
@@ -708,6 +709,10 @@ def create_vertex(
         caches_client_factory=(lambda: VertexCachedContentsClient(api_key="", base_url=resolved_base, fetch=wrapped_fetch)) if not express else None,
         interactions_client_factory=(lambda: VertexInteractionsClient(api_key="", model_location=None if base_url else location, base_url=resolved_base.replace(f"/{api_version}/", "/v1beta1/", 1), fetch=wrapped_fetch)) if not express else None,
         realtime_model_factory=lambda model_id: VertexRealtimeModel(model_id),
+    )
+    native._decision_model_factory = decision_model_factory(
+        "vertex", resolved_base, wrapped_fetch,
+        resolve_base=lambda: vertex_decision_base(resolved_base, None if base_url else location, express),
     )
     return create_provider_bundle(
         name="vertex",

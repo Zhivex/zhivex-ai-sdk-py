@@ -176,6 +176,8 @@ The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Ki
 
 `create_bedrock` applies per-family reasoning, structured output and realtime contracts and can use the OpenAI-compatible APIs (Experimental). See the [Bedrock guide](docs/providers/bedrock.md).
 
+`decide` from `zhivex_ai.experimental.decisions` (Beta) classifies and scores input with one contract across OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM. See the [decisions guide](docs/DECISIONS.md).
+
 ## December model refresh
 
 Use `create_openai()("gpt-6.3-astra")` for GPT-6.3 Astra on OpenAI Responses. The [Python example](./examples/text/openai_text.py) uses low reasoning effort. Astra 6.3 accepts audio input and supports uploaded video with the native `video_read` tool. Existing 6.2 IDs keep their original routes. See [Astra 6.3 examples and compatibility](./docs/MODEL_REFRESH_2026_12_08.md#gpt-63-astra).
