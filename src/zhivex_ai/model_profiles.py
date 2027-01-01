@@ -32,6 +32,7 @@ from .types import (
 from .providers import _gemini_4 as g4
 from .providers._model_families import gpt6_kind, is_later_gemini
 from .providers._openai_gpt6 import OpenAIGpt6LanguageModel
+from .providers._vertex_partner import declared_target
 from .providers.base import ProviderAdapter, ProviderBundle
 from .providers.openai_compat import OpenAICompatibleGroundedLanguageModel
 
@@ -134,7 +135,7 @@ def _rewrite(body: Any, base: str, target: str) -> Any:
     return body
 
 
-def _retarget_fetch(fetch: Fetcher, base: str, target: str, *, raw_predict: bool) -> Fetcher:
+def _retarget_fetch(fetch: Fetcher, base: str, target: str, *, raw_predict: bool, wire: str | None = None) -> Fetcher:
     base_path, target_path = f"/models/{base}:", f"/models/{target}:"
     if raw_predict:
         if "/" not in target:
@@ -144,6 +145,10 @@ def _retarget_fetch(fetch: Fetcher, base: str, target: str, *, raw_predict: bool
         base_path = f"/publishers/{base_publisher}/models/{base_name}:"
         target_path = f"/publishers/{target_publisher}/models/{target_name}:"
         base, target = base_name.split("@", 1)[0], target_name.split("@", 1)[0]
+    elif wire is not None:
+        # Claude and Responses on Vertex send the bare model name.
+        base_path, target_path = f"/models/{wire}:", f"/models/{target.split('/', 1)[-1]}:"
+        base, target = wire, target.split("/", 1)[-1]
 
     async def send(url: str, **kwargs: Any) -> ResponseLike:
         if base_path in url:
@@ -185,10 +190,13 @@ def _rebind(source: Any, target: str | None, enabled: Mapping[str, bool]) -> Any
     clone: Any = copy.copy(model)
     for name in _children(model):
         setattr(clone, name, _rebind(getattr(model, name), target, enabled))
+    if target is not None and model.provider == "vertex":
+        target = declared_target(model.model_id, target)
     if target is not None and target != model.model_id:
         if hasattr(model, "fetch"):
             clone.fetch = _retarget_fetch(
                 model.fetch, model.model_id, target, raw_predict=bool(getattr(model, "raw_predict", False)),
+                wire=getattr(model, "wire_model", None),
             )
         elif hasattr(model, "client"):
             clone.client = _RetargetedClient(model.client, model.model_id, target)

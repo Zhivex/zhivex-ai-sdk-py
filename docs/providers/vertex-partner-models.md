@@ -84,14 +84,25 @@ control for them, so `reasoning` is rejected. The same profiles apply to
 
 Other `-maas` IDs that have no profile are limited to text and streaming. Declare
 verified capabilities through `native.model_garden().language_model(...,
-capabilities=...)`. The earlier MaaS and Mistral profiles are unchanged.
+capabilities=...)` or with a `ModelProfile`. The earlier MaaS and Mistral
+profiles are unchanged.
+
+## Declared profiles
+
+[`with_model_profiles`](../MODEL_REFRESH_2027_01_01.md#declared-model-profiles)
+works on every Vertex route. With a `base_model`, requests go to the declared ID
+in the form that route expects: the bare name for Claude, Muse and GPT, and
+`<publisher>/<model>` for Chat Completions. A bare declared ID inherits the
+publisher of the base model. A declared ID that belongs to another publisher or
+route raises `ConfigurationError`. The base model's location rules apply.
 
 ## Gemini cyber variants
 
 `gemini-4-argon-cyber-permissive`, `gemini-4-carbon-cyber-permissive`,
 `gemini-4-neon-cyber-permissive` and `gemini-helium-cyber-permissive` accept the
 thinking levels of their base model and check their documented locations. They
-require allowlisted access and have no catalog entry.
+do not inherit long decode or caching rules. They require allowlisted access and
+are listed in the catalog.
 
 ## Catalog
 

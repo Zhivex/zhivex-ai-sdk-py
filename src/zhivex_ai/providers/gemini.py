@@ -703,7 +703,6 @@ def _validate_latest_gemini_request(
 def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] | None:
     if input.reasoning is None:
         return None
-    model_id = g4.thinking_profile(model_id)
     if model_id in g4.THINKING_LEVELS:
         if input.reasoning.budget_tokens is not None:
             raise UnsupportedFeatureError(f"{model_id} uses thinking levels instead of token budgets.")

@@ -48,6 +48,8 @@ ROUTES = {
     "qwen4": (keyed(create_qwen), "qwen4-max", False),
     "vllm": (lambda fetch: create_vllm(fetch=fetch), "served", False),
     "ollama": (lambda fetch: create_ollama(fetch=fetch), "served", False),
+    "vertex-muse": (lambda fetch: client("vertex", fetch), "meta/muse-spark-1.3", True),
+    "vertex-gpt": (lambda fetch: client("vertex", fetch), "openai/gpt-6.2-sol", True),
 }
 
 
@@ -130,8 +132,12 @@ async def test_reasoning_replays_in_order(route, streaming):
 async def test_orphan_reasoning_is_dropped(route):
     fetch = AsyncMock(return_value=reply([message("ok")], False))
     model = model_for(route, fetch)
+    data = reasoning(route)
+    if route.startswith("vertex-"):
+        data = {"type": "reasoning", "route": "vertex:" + ("meta" if route == "vertex-muse" else "openai"),
+                "index": 0, "item": data}
     history = [user("q"), ModelMessage(role="assistant", parts=[
-        ProviderDataPart(provider=model.provider, data=reasoning(route))]), user("again")]
+        ProviderDataPart(provider=model.provider, data=data)]), user("again")]
     await generate_text(model=model, messages=history)
     assert "reasoning" not in shape(fetch.await_args.kwargs["json_body"]["input"])
 

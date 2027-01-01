@@ -21,7 +21,8 @@ Related documents:
 
 ### Added
 
-- Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants accept `reasoning.effort`.
+- `base_model` profiles send the declared ID on every Vertex route, including Claude, Muse, GPT, Grok and DeepSeek.
+- Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants check their documented locations.
 - Added a weekly [dependency security audit](docs/DEPENDENCY_COMPATIBILITY.md#dependency-security-audit) that runs `make security-check` between releases and can be started on demand.
 - `ProviderConnectionError` reports network failures and transport timeouts from the built-in HTTP transport, with `retryable` and `timed_out` flags. `ProviderResponseError` reports undecodable response bodies and oversized SSE events. Both are Stable root exports and still match handlers for the original `httpx` exception or `json.JSONDecodeError`.
 - `GatewayConfig.stream_idle_timeout_ms` optionally bounds the gap between stream events after the first one. It defaults to `None`.

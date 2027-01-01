@@ -36,6 +36,12 @@ CYBER_THINKING_LEVELS = {
     f"{model_id}-cyber-permissive": THINKING_LEVELS[model_id]
     for model_id in ("gemini-4-argon", "gemini-4-carbon", NEON, HELIUM)
 }
+CYBER_LOCATIONS = {
+    f"{model_id}-cyber-permissive": locations for model_id, locations in (
+        ("gemini-4-argon", ("global", "us", "eu")), ("gemini-4-carbon", ("global", "us")),
+        (NEON, ("global", "us", "eu")), (HELIUM, ("global", "us")),
+    )
+}
 IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", *NEON_FAMILY}
 MAX_SEGMENT_TOKENS = 65_536
 MAX_CONTEXT_TOKENS = 1_048_576
@@ -54,22 +60,9 @@ SAMPLING_KEYS = {
 }
 
 
-# Allowlisted Vertex cyber variants share the thinking levels of their base model.
-CYBER_MODELS = {
-    f"{base}-cyber-permissive": (base, locations) for base, locations in (
-        ("gemini-4-argon", ("global", "us", "eu")), ("gemini-4-carbon", ("global", "us")),
-        (NEON, ("global", "us", "eu")), (HELIUM, ("global", "us")),
-    )
-}
-
-
-def thinking_profile(model_id: str) -> str:
-    return CYBER_MODELS[model_id][0] if model_id in CYBER_MODELS else model_id
-
-
 def vertex_locations(model_id: str) -> tuple[str, ...]:
-    if model_id in CYBER_MODELS:
-        return CYBER_MODELS[model_id][1]
+    if model_id in CYBER_LOCATIONS:
+        return CYBER_LOCATIONS[model_id]
     return ("global", "us") if model_id == HELIUM else ("global", "us", "eu")
 
 

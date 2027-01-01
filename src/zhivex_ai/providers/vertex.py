@@ -610,7 +610,7 @@ def create_vertex(
     def google_language_base(model_id: str) -> str:
         if model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model_id} has no documented Vertex language route.")
-        if (model_id in g4.THINKING_LEVELS or model_id in g4.CYBER_MODELS) and not base_url and not express and location not in g4.vertex_locations(model_id):
+        if (model_id in g4.THINKING_LEVELS or model_id in g4.CYBER_LOCATIONS) and not base_url and not express and location not in g4.vertex_locations(model_id):
             raise ConfigurationError(g4.vertex_location_error(model_id))
         if model_id in g4.NEON_FAMILY and not explicit_version and not base_url:
             return resolved_base.replace("/v1", "/v1beta1", 1)
