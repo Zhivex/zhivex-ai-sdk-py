@@ -24,7 +24,6 @@ Related documents:
 - Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants accept `reasoning.effort`.
 - Added [20 catalog routes](docs/MODEL_REFRESH_2027_01_01.md), including Gemini Helium, Kimi K3.2 Flash, Claude Opus and Sonnet 5.6, GPT-6.2 Cyber, GPT-6 Astra healthcare and law configurations, GPT-Live 1.2, Qwen4 35B A3B, Muse Wonder and Ember, Vertex Live Translate 4, and direct OpenAI and Gemini embeddings.
 - Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
-
 - Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
@@ -54,8 +53,6 @@ Related documents:
 
 ## 0.32.0 — 2026-12-16
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - [Reviewed 188 older catalog entries](docs/MODEL_REFRESH_2026_12_16.md). Updated retirements and migration targets per host. Added Vertex Live 3.8 and both current Vertex Transcribe IDs. The catalog alias `gemini-flash-latest` selects 3.8.
@@ -84,8 +81,6 @@ See the [upgrade guidance](docs/releases/0.31.0.md#upgrading) and
 
 - Gateway text and object streams accept an optional `stream_buffer_size` on the config or call. Full replay remains the default.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Retrying an agent step with `WorkflowRetryPolicy(max_attempts>1)` now derives tool keys from the step, tool name, canonical JSON input and occurrence instead of the provider call ID. Finish or reconcile in-flight retries before upgrading. See [workflow idempotency](docs/WORKFLOWS.md#step-retries-and-idempotency).
@@ -105,8 +100,6 @@ See the [upgrade guidance](docs/releases/0.31.0.md#upgrading) and
 - Added direct OpenAI `gpt-6.3-astra` support for Responses and explicit Chat Completions. Responses accepts audio and uploaded video references. Native requests validate persistent reasoning, Pro mode and service tiers. GPT-6.2 routes remain available.
 - Added 14 catalog routes for Gemini 4, GPT-6.2 and Qwen4-Max, with per-operation adapters and offline tests. Entries include provider-specific lifecycle, pricing and token limits where documented. See the [model refresh](docs/MODEL_REFRESH_2026_12_08.md).
 - Application-owned catalogs can record optional combined context, input and output token ceilings and cache-write rates per million tokens.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -160,8 +153,6 @@ Recover the failed 0.28.2 publication with corrected OpenAI response normalizati
 ### Fixed
 
 - Preserve ordinary OpenAI Responses final-answer text when `phase` is present without hosted-agent attribution, in generation and streaming. Explicit hosted multi-agent requests still expose only the attributed root final answer.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -219,8 +210,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Gemini/Vertex image normalization excludes intermediate thought images from final results while retaining raw metadata; Vertex Lyria accepts the observed base64 response format.
 - Responses streams propagate errors and close iterators; Vertex rejects incomplete terminal events and normalizes token-limit truncation.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Catalog records retain explicit preview/restricted/deprecated status. Cyber rejects unsupported tools/grounding/batch before dispatch; deprecated MaaS IDs retain routing for existing applications.
@@ -234,8 +223,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Add validated PCM16 audio/context helpers and durable client delegation from GPT-Live to `Agent`, preserving approvals and rejecting duplicate delegation execution.
 - Bound native Live sends and transport cleanup, enforce one reader, preserve startup failures during cleanup, and document finalization versus playback.
 - Add synthetic audio/interruption/delegation fixtures, exact-wheel certification and a protected CI job. The documented WebSocket subset is Stable after a protected 6/6 GPT-Live certification; native WebRTC/resource operations remain Experimental.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -267,8 +254,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Beta native `provider.native.agent_sessions()` for OpenAI managed session creation, retrieval, listing, input/cancel events, SSE events, saved items and deletion; Experimental `provider.native.live()` for GPT-Live WebSocket startup, raw events, bounded finalization, WebRTC creation/fork, hangup and recordings.
 - Beta Anthropic `provider.native.messages().compact(...)` with signed-block preservation and automatic beta headers on normalized replay/streaming. Applications decide when to replace history.
 - Additive `ModelApiSurface="live"` and native support flags for Messages, managed Agent sessions, and GPT-Live.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -317,8 +302,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added HU7 per-target exact-wheel policies and a protected manual workflow for the first Stable cohort: OpenAI, Anthropic, Azure OpenAI, Gemini, and Vertex.
 - Added HU8 per-target exact-wheel policies for Qwen, Kimi/Moonshot, DeepSeek, Meta Standard, and a concrete vLLM deployment. The protected manual workflow now covers the complete ten-provider Tier-1 roster without conflating Meta Contributor with Meta Standard.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Extracted private OpenAI-compatible Responses normalization with characterization fixtures, preserving public exports and response shapes.
@@ -351,8 +334,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Experimental DeepSeek V4 Flash Vision image URL/base64 inputs in user messages; standard V4 models remain text-only.
 - `make catalog-freshness-check` for deterministic upcoming/expired pricing audits.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Prepared package version `0.23.0`; the distribution remains Beta.
@@ -375,8 +356,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added `GatewayAttempt.error_type` and terminal `on_attempt` fields `attemptId`, `phase`, `terminal`, and `errorType` for deterministic correlation and typed metrics without parsing error text.
 - Added typed `ModelCatalogEntry.capabilities` metadata and per-target `GatewayRouteDecision.target_evidence` covering the canonical model, routing source, score, recommendations, capabilities, availability, and resolved cost source.
 - Added focused `zhivex_ai.catalog.ModelPricing` metadata with published input/output rates per million tokens, currency, source URL, effective windows, and conservative gateway conversion.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -411,8 +390,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 
 - Added provider/model gateway rates through `GatewayConfig.model_costs_per_1k_tokens` and machine-readable `GatewayAttempt.reason` / `on_attempt.reason` values for policy skips.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Bumped the package version to `0.21.0`; the distribution remains Beta and the existing Stable gateway surface remains backward compatible.
@@ -436,8 +413,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added explicit, auditable workflow checkpoint schema migration from v1 to v2 through `WorkflowCheckpointMigration`, `migrate_workflow_checkpoint(...)`, `migrate_workflow_checkpoint_payload(...)`, and CAS-backed `migrate_workflow_run_checkpoint(...)`.
 - Added a version-pinned release smoke policy for OpenAI and Meta, exact-wheel SHA256 evidence, and full Meta Contributor smoke coverage for generation, streaming, structured output, portable retrieval, and an agent tool loop. The synthetic release gate uses `gpt-5.6-luna` and `muse-spark-1.2-contributor` to control cost; it does not promote Contributor to Stable or certify Standard.
 - Added a mandatory installed-wheel Postgres workflow smoke to CI and both publication workflows.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -468,8 +443,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added a minimal `examples/agents/quickstart_agent.py` journey for one portable agent with one application-owned typed tool.
 - Promoted Meta Model API to the Tier-1 shared provider contract for Standard `muse-spark-1.2`, covering portable text generation, streaming, structured output, callable tools, real agent tool loops, and application-supplied retrieval through `PortableRetrievalConfig`.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Recentered the README, quickstart, examples index, parity matrix, production guidance, support policy, and versioning guidance on the portable agent runtime. Workflows, evaluations, protocol hosting, packaged skills, the general CLI/playground, provider-native resource clients, and realtime are now presented as focused extensions rather than prerequisites.
@@ -496,8 +469,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 
 - None.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Bumped the package version to `0.18.2` for the PyPI publisher recovery; public API stability and provider-support classifications are unchanged from `0.18.1`.
@@ -520,8 +491,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 ### Added
 
 - None.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -550,8 +519,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added typed `@tool` decorator forms with annotation-derived input/output schemas, per-tool input/output guardrails, and cooperative cancellation through `ToolExecutionContext`.
 - Added beta `AgentCancellationToken` propagation across run, stream, resume, subagent, group, and realtime paths, plus bounded concurrency, per-member timeouts, fail-fast cancellation, shared dependencies, and deterministic idempotency keys for `run_agent_group(...)`.
 - Added finite Wilson 95% confidence bounds for evaluation pass rate and sample latency standard deviation as built-in report and gate metrics.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -586,8 +553,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added pay-as-you-go GA `qwen3.8-max` catalog, tier-1 contract, documentation, example, and offline provider-test coverage for text, streaming, reasoning, image/video understanding, callable tools, and the announced hosted web/code/image-search tools.
 - Added explicit `definition_revision` identities for workflow steps and edges so application-owned configuration and closure changes can invalidate durable resumes without relying on Python source inspection.
 - Added typed beta workflow failures: `WorkflowConflictError`, `WorkflowLeaseLostError`, `WorkflowDefinitionMismatchError`, `WorkflowRunNotFoundError`, and `WorkflowInterruptError`.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -628,8 +593,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added root agent-run, model, tool, and handoff telemetry attributes plus trace duration fields for latency correlation.
 - Added protocol, evaluation, CLI, production-boundary, observability, and `0.16.0` release-plan documentation.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Bumped the package version to `0.16.0` while keeping the package and all newly introduced protocol/evaluation/CLI surfaces in Beta.
@@ -667,8 +630,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added beta callback adapter contracts with versioned `WorkflowStepRequest` and `WorkflowStepOutcome` envelopes, executor registration, and conservative capability metadata for DBOS, Temporal, Prefect, and Restate integration code.
 - Added a runnable offline durable graph example covering SQLite process-style reconstruction, resume, and fork.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Workflow results can expose their canonical workflow checkpoint and fork lineage while preserving the existing `state_snapshot` projection for replay and observability compatibility.
@@ -699,8 +660,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added stable agent run middleware through `AgentMiddleware`, `AgentRunRequest`, and runtime-, call-, or agent-level middleware stacks.
 - Added top-level static typing declarations and a consumer mypy contract so documented `zhivex_ai` imports preserve generic inference.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Promoted `AgentContext` to the stable public surface and exported `AgentObserver` to match the stable runtime signatures that already accepted it.
@@ -728,8 +687,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added stable `create_deepseek()` support for current DeepSeek V4 Chat Completions, including text generation, streaming, JSON structured output, callable tools, reasoning controls, replay-safe `reasoning_content`, provider usage metadata, and retry/error handling.
 - Added DeepSeek tier-1 contracts, gateway routing metadata, model catalog entries, live and installed-wheel smoke coverage, release workflow configuration, and runnable examples.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Promoted DeepSeek to the tier-1 portable provider set while keeping unsupported vision, files, embeddings, audio, moderation, and hosted-tool surfaces explicit.
@@ -753,8 +710,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 
 - Added direct Anthropic Claude Opus 5 catalog guidance and request-contract coverage for `claude-opus-5`.
 - Added Opus 5 coverage for adaptive effort, disabled thinking, forced tool choice, intermediate system sections, refusals, context limits, and installed-wheel live smoke configuration.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -794,8 +749,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added `AgentRunCancelled`, raised when an operator cancellation atomically wins against an active worker.
 - Added `AgentEventDeliveryError`, which identifies the run/event and whether durable terminal state was already committed when an application callback failed.
 - Added `ToolExecutionOutcomeUnknown` and idempotency/deadline fields on `ToolExecutionContext` so timed-out external operations are explicit and reconcilable.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -849,8 +802,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Added current catalog guidance for OpenAI GPT Realtime 2.1, Azure OpenAI `gpt-chat-latest`, Anthropic Claude Sonnet 5, and stable Gemini/Vertex `gemini-3.1-flash-lite`.
 - Added a `0.11.0` release plan focused on production agent apps.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Bumped the package version to `0.11.0` while keeping the package in Beta.
@@ -890,8 +841,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 
 - Added a `0.10.0` release plan focused on GA-candidate groundwork while keeping the package in Beta.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Bumped the package version to `0.10.0` while keeping the package in Beta.
@@ -923,8 +872,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Model catalog support for current Gemini/Vertex Gemini 3.5 Flash, Gemini 3.1 live/image/TTS, Imagen 4, Veo 3.1, and Lyria 3 reference IDs.
 - Gemini realtime support now tracks Gemini 3.5 Live Translate (`gemini-3.5-live-translate-preview`) with typed translation config, audio-only validation, browser-token constraints, and model-catalog guidance.
 - Model catalog support for current Qwen3.7 Max/Plus reference IDs while retaining Qwen3.6 and Qwen3.5 aliases.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -961,8 +908,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Qwen now exposes OpenAI-compatible native Files and Batch clients through `provider.files()` and `provider.batches()` while keeping File Search as a hosted Responses tool with `vector_store_ids`.
 - Tier-1 examples, live smoke configuration, provider support metadata, and shared contract tests now include Qwen and Kimi.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Azure OpenAI credential configuration now fails fast when API key and Entra ID authentication are both configured.
@@ -989,8 +934,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 ### Added
 
 - Azure OpenAI now exposes beta native lifecycle clients for `provider.responses()`, `provider.conversations()`, and `provider.file_search_stores()` through the existing OpenAI-compatible `/openai/v1` route and Azure `api-key` authentication.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
@@ -1054,8 +997,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Production operations and security hardening guidance covering OpenTelemetry, request/session/run/gateway correlation IDs, retries, circuit breakers, provider error normalization, cost reporting, budget guards, concurrency, cancellation, serverless/worker deployment, MCP, hosted tools, file access, shell-like tools, and data retention.
 - Offline `examples/integrations/operations_hardening.py` reference for telemetry, circuit breakers, redaction, budget guards, retryable provider errors, and correlation metadata without live provider credentials.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Expanded the `mypy` gate to cover additional public/core modules including provider base contracts, durable agent run state, serialization helpers, agent runtime, workflow/safety internals, realtime setup, and packaged-skill support.
@@ -1107,8 +1048,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 - Contract coverage for the stable surface, provider support matrix, tier-1 provider assertions, and public package status.
 - Dedicated Ollama provider coverage for native text generation, streaming, structured output, tool calling, embeddings, and local smoke validation.
 
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
-
 ### Changed
 
 - Promoted the package maturity signal from `Alpha` to `Beta`.
@@ -1143,8 +1082,6 @@ Reissue the 0.28.0 release scope with corrected release metadata and smoke tooli
 ### Added
 
 - Initial public release line for the current package version.
-
-- Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 
 ### Changed
 
