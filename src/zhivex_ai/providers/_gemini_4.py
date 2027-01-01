@@ -30,6 +30,12 @@ THINKING_LEVELS = {
     NEON: ("low", "medium", "high", "xhigh"),
     HELIUM: ("minimal", "low", "medium", "high", "xhigh"),
 }
+# Vertex cyber variants share their base model's thinking levels. Google does not
+# document their continuation or caching behavior, so only the levels are inherited.
+CYBER_THINKING_LEVELS = {
+    f"{model_id}-cyber-permissive": THINKING_LEVELS[model_id]
+    for model_id in ("gemini-4-argon", "gemini-4-carbon", NEON, HELIUM)
+}
 IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", *NEON_FAMILY}
 MAX_SEGMENT_TOKENS = 65_536
 MAX_CONTEXT_TOKENS = 1_048_576

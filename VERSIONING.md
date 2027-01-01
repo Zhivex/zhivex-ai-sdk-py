@@ -77,6 +77,7 @@ The stable surface is defined in [STABILITY.md](./STABILITY.md) and enforced by 
 The package root is a compatibility aggregator for the current Beta release line, while focused namespaces expose optional product areas:
 
 - `zhivex_ai.evals`
+- `zhivex_ai.model_profiles`
 - `zhivex_ai.workflows`
 - `zhivex_ai.integrations.protocols`
 - `zhivex_ai.experimental`

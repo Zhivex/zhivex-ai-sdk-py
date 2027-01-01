@@ -14,7 +14,7 @@ This folder contains runnable Python examples for the core agent journey and the
 - `production/`: production-style API and worker boundaries for durable agents, idempotency, gateway attempts, and release-ready operational defaults.
 - `realtime/`: experimental provider realtime sessions plus a live agent example.
 - `dev/`: provider-specific smoke tests used while iterating locally.
-- Tier-1 providers: `text/tier1_providers.py` runs the portable text path for whichever tier-1 provider credentials and `ZHIVEX_EXAMPLE_*_MODEL` values are configured.
+- Tier-1 providers: `text/tier1_providers.py` runs the portable text path for whichever tier-1 provider credentials and `ZHIVEX_EXAMPLE_*_MODEL` values are configured. Set `ZHIVEX_EXAMPLE_AZURE_OPENAI_BASE_MODEL` to map a custom Azure deployment through the Beta `zhivex_ai.model_profiles` API.
 
 Focused extension APIs are imported from `zhivex_ai.workflows`, `zhivex_ai.evals`, `zhivex_ai.integrations`, and `zhivex_ai.experimental`. Top-level imports remain available for compatibility.
 
@@ -260,7 +260,7 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 - OpenAI and Azure OpenAI currently expose the richest Python feature surface for grounded text and realtime session bootstrap, including current GPT Realtime 2 model IDs where available.
 - Speech generation is currently available through OpenAI, Azure OpenAI, Gemini, Vertex, OpenRouter, and Qwen adapters in this repo. Qwen also exposes native Qwen3-ASR transcription through `provider.native.transcription_model("qwen3-asr-flash")`; vLLM exposes transcription and realtime ASR when served with compatible ASR models.
 - `ollama_text.py` shows the recommended local path for Ollama: `create_ollama(...)` plus `provider.native.language_model(...)`.
-- `vllm_text.py` shows the recommended local path for vLLM's OpenAI-compatible server: `create_vllm(...)` plus the portable `provider("model-id")` path.
+- `vllm_text.py` shows the recommended local path for vLLM's OpenAI-compatible server: `create_vllm(...)` plus the portable `provider("model-id")` path, with capabilities declared through the Beta `zhivex_ai.model_profiles` API.
 - `kimi_native.py` shows the native Kimi/Moonshot Chat Completions path plus Files, Batch, token estimation, and image/video input examples. Kimi also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `MOONSHOT_API_KEY` or `KIMI_API_KEY`.
 - `deepseek_native.py` shows current DeepSeek V4 reasoning and JSON structured output through the dedicated Chat Completions adapter. DeepSeek also participates in the portable tier-1 text/tool contract and expects `DEEPSEEK_API_KEY`.
 - `qwen_native.py` shows GA Qwen3.8 Max text/reasoning, JSON Schema output, optional video input, hosted web search, embeddings, optional Qwen3-ASR, and optional Qwen3-TTS. Qwen also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `DASHSCOPE_API_KEY` or `QWEN_API_KEY`.

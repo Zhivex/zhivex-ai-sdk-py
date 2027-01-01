@@ -109,6 +109,12 @@ from ..types import (
     TranscriptionOutput,
     UploadsClient,
 )
+from ._gpt6_limits import (
+    AZURE_EARLY_GPT6,
+    validate_azure_early_gpt6,
+    validate_gpt6_output_limit,
+    with_encrypted_reasoning,
+)
 from ._model_families import GPT6_CYBER, gpt6_base, gpt6_kind, is_gpt6_family
 from ._openai_astra63 import ASTRA_63, astra_media_input, validate_astra_options
 from ._openai_responses_normalization import (
@@ -843,6 +849,7 @@ def _gpt6_responses_options(input: ModelGenerateInput | GroundedModelGenerateInp
 def _validate_azure_gpt6(body: dict[str, Any]) -> None:
     # Only apply to exact model IDs. Custom deployment names are opaque.
     if body.get("model") not in _AZURE_GPT6_PROFILES:
+        validate_azure_early_gpt6(body)
         return
     for message in body.get("input") or []:
         if isinstance(message, dict) and isinstance(message.get("content"), list):
@@ -880,6 +887,7 @@ def _validate_openai_response_body(body: dict[str, Any]) -> None:
             unsupported.add("prompt_cache_retention; use prompt_cache_options.ttl")
         if unsupported:
             raise UnsupportedFeatureError(f'{family} does not support: ' + ", ".join(sorted(unsupported)))
+    validate_gpt6_output_limit(body)
     multi_agent = body.get("multi_agent")
     if multi_agent is None:
         return
@@ -956,6 +964,10 @@ def _responses_body(model_id: str, provider_name: str, input: ModelGenerateInput
         if body.get("model") != model_id:
             raise ValidationError("Azure deployment is selected by the model.")
         _validate_azure_gpt6(body)
+    if provider_name == "azure-openai" and model_id in AZURE_EARLY_GPT6:
+        body = drop_none(body)
+        validate_azure_early_gpt6(body)
+        body = with_encrypted_reasoning(body)
     if provider_name == "azure-openai" and model_id.startswith("gpt-6-astra"):
         unsupported = {key for key in ("temperature", "top_p", "top_logprobs", "prompt_cache_retention") if body.get(key) is not None}
         if "message.output_text.logprobs" in (body.get("include") or []):
@@ -3325,7 +3337,7 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
                 input.messages, lambda messages: _to_responses_input(messages, self.provider, self.model_id),
             )
         if self.provider == "openai" and is_gpt6_family(self.model_id):
-            if gpt6_kind(self.model_id) == "restricted":
+            if gpt6_kind(self.model_id) == "restricted" and not getattr(self, "_declared_web_search", False):
                 raise UnsupportedFeatureError(f'OpenAI model "{self.model_id}" does not declare web search support.')
             if body.get("model") != self.model_id or body.pop("api_mode", "responses") != "responses":
                 raise ValidationError("GPT-6 grounding requires the selected model on the Responses API.")

@@ -23,6 +23,7 @@ class DocsOnboardingTests(TestCase):
             "zhivex_ai.integrations",
             "zhivex_ai.integrations.protocols",
             "zhivex_ai.integrations.responses",
+            "zhivex_ai.model_profiles",
             "zhivex_ai.workflows",
         }
         deep_imports: list[str] = []

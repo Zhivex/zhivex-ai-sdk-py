@@ -36,6 +36,8 @@ Related documents:
 - Qwen4 accepts PDF input. Claude Haiku 5.5 accepts `reasoning.effort="none"`. vLLM maps `reasoning.budget_tokens` to `thinking_token_budget`.
 - `create_anthropic(prefix_mismatch_behavior=...)` sets [Claude thinking block binding](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding) on portable and native models. The SDK adds the required beta header.
 - `create_gemini(store=...)` controls [Gemini request logging](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage).
+- Beta [`zhivex_ai.model_profiles`](docs/MODEL_REFRESH_2027_01_01.md#declared-model-profiles): `with_model_profiles` and `ModelProfile` declare a base model, capabilities and limits per model or Azure deployment ID.
+- [Profiles and catalog entries](docs/MODEL_REFRESH_2027_01_01.md#additional-text-profiles) for `gpt-6-cyber`, Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra`, and Vertex Gemini cyber models.
 
 ### Changed
 
@@ -81,6 +83,8 @@ Related documents:
 - Meta Muse tool loops use stateless Responses (`store=false`) so reasoning carries across turns. Use `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions. Meta Responses requests now ask for encrypted reasoning.
 - Gemini Generate Content requests send `store=false` by default, which overrides project-level logging. Pass `create_gemini(store=None)` to keep the project setting.
 - Profiled Azure GPT-6 deployments request `reasoning.encrypted_content`.
+- Published GPT-6 models reject `max_tokens` above 128,000. `gpt-6-cyber` rejects `api_mode="chat"`.
+- Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra` deployments reject undocumented reasoning efforts and request `reasoning.encrypted_content`.
 
 ### Fixed
 
@@ -126,6 +130,7 @@ Related documents:
 - Responses streams emit `response.reasoning_text.delta` and `.done` as provider data events.
 - OpenAI replays encrypted reasoning before the output it produced and keeps each message `phase`. Azure, OpenRouter, Meta, Qwen, vLLM and Ollama no longer drop reasoning between turns, and streamed turns keep it too.
 - Anthropic `thinking.block_binding` combines with `reasoning=`. Replayed tool blocks keep `server_name` and non-default `caller`.
+- Gemini and Vertex models without a profile no longer drop `provider_options["generationConfig"]`.
 
 ### Deprecated
 

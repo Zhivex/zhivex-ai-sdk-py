@@ -958,6 +958,41 @@ def _january_model_refresh() -> Iterable[ModelCatalogEntry]:
         )
 
 
+def _profiled_text_models() -> Iterable[ModelCatalogEntry]:
+    common: dict[str, Any] = {
+        "verified_at": _JANUARY_VERIFIED_AT, "support_evidence": "offline-contract",
+        "recommended_for": ("chat", "reasoning", "tools", "vision"),
+    }
+    gpt6_limits: dict[str, Any] = {"context_window_tokens": 1_050_000, "max_input_tokens": 922_000, "max_output_tokens": 128_000}
+    yield _entry(
+        "openai", "gpt-6-cyber", availability="limited",
+        source_urls=("https://developers.openai.com/api/docs/models/gpt-6-cyber",),
+        capabilities=replace(_OPENAI_LANGUAGE, web_search=True),
+        pricing=ModelPricing(
+            "USD", _OPENAI_PRICING, 20, 100, 2, effective_from="2026-11-05",
+            long_context_threshold_tokens=272_000, long_context_input_per_1m_tokens=40,
+            long_context_output_per_1m_tokens=150, cache_write_per_1m_tokens=25,
+        ),
+        **common, **gpt6_limits,
+    )
+    for model_id in ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"):
+        yield _entry(
+            "azure-openai", model_id, capabilities=replace(_OPENAI_LANGUAGE, files=False),
+            source_urls=(*_AZURE_MODELS, "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning"),
+            **common, **gpt6_limits,
+        )
+    for page, regions in (
+        ("4-argon", ("global", "us", "eu")), ("4-carbon", ("global", "us")),
+        ("4-neon", ("global", "us", "eu")), ("helium", ("global", "us")),
+    ):
+        yield _entry(
+            "vertex", f"gemini-{page}-cyber-permissive", availability="limited", regions=regions,
+            capabilities=_GEMINI_LANGUAGE,
+            source_urls=(f"https://docs.cloud.google.com/gemini/platform/models/gemini/{page}",),
+            **common,
+        )
+
+
 # Retirement dates as published by each host, in the host's own calendar.
 _RETIREMENT_DATES: dict[str, dict[str, tuple[str, ...]]] = {
     "openai": {
@@ -974,10 +1009,11 @@ _RETIREMENT_DATES: dict[str, dict[str, tuple[str, ...]]] = {
         "2027-03-01": ("gpt-image-1.5", "gpt-image-2"),
         "2027-09-02": ("gpt-5.4",),
         "2027-09-21": ("gpt-5.4-mini", "gpt-5.4-nano"),
-        "2027-10-26": ("gpt-5.5",),
+        "2027-10-26": ("gpt-5.5", "gpt-6.1-terra"),
         "2027-11-04": ("gpt-image-2.6-flare",),
         "2028-01-11": ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-astra"),
         "2028-02-09": ("text-embedding-3-large", "text-embedding-3-small"),
+        "2028-03-11": ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol"),
     },
     "gemini": {
         "2026-05-25": ("gemini-3.1-flash-lite-preview",),
@@ -1056,6 +1092,7 @@ def _with_lifecycle(entries: Iterable[ModelCatalogEntry]) -> Iterable[ModelCatal
 default_model_catalog = create_model_catalog(
     _with_lifecycle([
         *_january_model_refresh(),
+        *_profiled_text_models(),
         *_december_model_refresh(),
         *(
             _entry(

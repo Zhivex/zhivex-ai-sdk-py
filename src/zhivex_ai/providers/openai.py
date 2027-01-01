@@ -32,6 +32,7 @@ from ..types import (
     ToolCall,
 )
 from ._native_sessions import OpenAIAgentSessionsClient, OpenAILiveClient
+from ._gpt6_limits import is_gpt6_cyber_v1
 from ._model_families import gpt6_base, gpt6_kind
 from ._openai_astra63 import ASTRA_63
 from ._openai_gpt6 import OpenAIGpt6LanguageModel
@@ -713,7 +714,8 @@ def create_openai(
         ):
             return replace(model, capabilities=replace(model.capabilities, embeddings=False))
         kind = gpt6_kind(normalized_id)
-        if kind is None:
+        cyber = is_gpt6_cyber_v1(normalized_id)
+        if kind is None and not cyber:
             return model
         if kind == "restricted":
             # GPT-6.2 Cyber documents text input and structured outputs only.
@@ -729,10 +731,13 @@ def create_openai(
                 model.capabilities, embeddings=False, web_search=True,
                 audio_input=kind == "general" and gpt6_base(normalized_id) == ASTRA_63,
             )
-        return OpenAIGpt6LanguageModel(
+        profiled = OpenAIGpt6LanguageModel(
             provider="openai", model_id=model_id, api_key=resolved_key, base_url=base,
             fetch=requester, capabilities=capabilities,
         )
+        if cyber:
+            profiled._kind_override = "domain"  # Responses only, with tools and images.
+        return profiled
 
     native.language_model_factory = language_model
     native.agent_sessions_client_factory = lambda: OpenAIAgentSessionsClient(

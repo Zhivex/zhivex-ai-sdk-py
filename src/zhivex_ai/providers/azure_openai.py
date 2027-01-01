@@ -34,9 +34,11 @@ from ..types import (
     ToolCall,
 )
 from .base import ProviderBundle, create_provider_bundle
+from ._gpt6_limits import AZURE_EARLY_GPT6
 from ._openai_gpt6 import OpenAIGpt6LanguageModel
 from .openai_compat import (
     _AZURE_GPT6_PROFILES,
+    OpenAICompatibleLanguageModel,
     OpenAICompatibleConversationsClient,
     OpenAICompatibleFileSearchStoresClient,
     OpenAICompatibleResponsesClient,
@@ -465,6 +467,8 @@ def create_azure_openai(
 
     def language_model(model_id: str) -> LanguageModel:
         model = default_language_model(model_id)
+        if model_id in AZURE_EARLY_GPT6 and isinstance(model, OpenAICompatibleLanguageModel):
+            return replace(model, capabilities=replace(model.capabilities, embeddings=False))
         if model_id not in _AZURE_GPT6_PROFILES:
             return model
         return OpenAIGpt6LanguageModel(

@@ -46,7 +46,7 @@ Exact profiles take precedence. An ID without a profile inherits the contract of
 | DeepSeek | V4.1 and later, and unversioned aliases such as `deepseek-pro` | The `deepseek-flash` contract with images, files and web tools. The provider validates `top_p` and `max_tokens`. |
 | Qwen | General `qwen4` and later IDs. Omni, media, embedding and other specialized variants are excluded. | The Qwen4 route. The provider validates upper output and budget limits. |
 
-Azure deployments keep exact matching. IDs outside these families behave as before.
+Azure deployments keep exact matching. IDs outside these families behave as before. To override any of these choices, [declare a model profile](#declared-model-profiles).
 
 ## Adapter corrections
 
@@ -65,7 +65,7 @@ Pass `result.messages` back unchanged on the next turn. The SDK replays reasonin
 
 | Provider | Replayed reasoning |
 | --- | --- |
-| OpenAI, Azure OpenAI | Items with `encrypted_content`, plus the message `phase`. OpenAI returns encrypted content by default. Profiled Azure GPT-6 deployments request it. For other Azure deployments, set `provider_options={"store": False, "include": ["reasoning.encrypted_content"]}`. |
+| OpenAI, Azure OpenAI | Items with `encrypted_content`, plus the message `phase`. OpenAI returns encrypted content by default. Profiled Azure GPT-6 deployments request it. For other Azure deployments, declare a base model or set `provider_options={"store": False, "include": ["reasoning.encrypted_content"]}`. |
 | OpenRouter | The unchanged Responses item and `phase`. `openai/gpt-6.2-sol` replays `reasoning_details` on Chat Completions. |
 | Meta | Encrypted items and `phase`. See [Meta](providers/meta.md#reasoning-continuity). |
 | Qwen | The item ID and summary. Qwen4 replays the item unchanged. |
@@ -88,6 +88,55 @@ Paid Gemini projects created on or after October 26, 2026 [store Generate Conten
 
 Use `store=True` to log requests, or `store=None` to omit the field and follow the project setting. `provider_options={"store": ...}` on a native model overrides one request. Batch input files keep their own settings. Interactions and Vertex are unaffected.
 
+## Additional text profiles
+
+- [**GPT-6 Cyber**](https://developers.openai.com/api/docs/models/gpt-6-cyber) (`gpt-6-cyber`) requires Daybreak Red access and runs on Responses only, with tools, image input, structured output and web search. OpenAI publishes no effort levels for it, so the provider validates `reasoning.effort`.
+- **GPT-6 output limit.** Published GPT-6 models and their dated snapshots reject `max_tokens` above 128,000. The limit also covers Azure GPT-6.2 and 6.3 deployments. Multi-agent and experimental reasoning requests, healthcare and law configurations and unprofiled IDs are left to the provider.
+- **Azure GPT-6 and 6.1.** Deployments named `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra` accept the [documented efforts](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) (`none` except on `gpt-6.1-sol`), enforce the same output limit and request encrypted reasoning unless the server keeps the conversation. Sampling parameters are forwarded because Microsoft's documentation is inconsistent about them. For other deployment names, declare a [base model](#declared-model-profiles).
+- **Gemini `generationConfig`.** Every Gemini and Vertex model now forwards `provider_options["generationConfig"]`. Explicit `temperature`, `max_tokens`, `reasoning` and structured output arguments take precedence.
+- **Vertex cyber models.** `gemini-4-argon-cyber-permissive`, `gemini-4-carbon-cyber-permissive`, `gemini-4-neon-cyber-permissive` and `gemini-helium-cyber-permissive` accept the thinking levels of their base model. Google does not document long decode or caching rules for them, so the SDK does not apply the base model's. Declare a base model to inherit the full contract.
+
+## Declared model profiles
+
+**Beta.** `zhivex_ai.model_profiles` lets an application describe a model ID that the SDK does not know or classifies wrongly.
+
+```python
+from zhivex_ai import create_azure_openai, create_openai
+from zhivex_ai.model_profiles import ModelProfile, with_model_profiles
+
+azure = with_model_profiles(create_azure_openai(), {
+    "prod-chat": "gpt-6.2-sol",  # Shorthand for ModelProfile(base_model="gpt-6.2-sol").
+})
+
+openai = with_model_profiles(create_openai(), {
+    "gpt-6.4-astra-pro": ModelProfile(
+        capabilities={"tools": True, "vision": True, "web_search": True},
+        reasoning_efforts=("medium", "high", "xhigh"),
+        max_output_tokens=128_000,
+        supports_temperature=False,
+    ),
+})
+```
+
+`with_model_profiles` returns a new provider and leaves the original unchanged. Profiles apply to language and grounded models on both the portable and native paths. The model keeps the declared ID in results, traces and requests.
+
+| Field | Effect |
+| --- | --- |
+| `base_model` | Uses that model's route, capabilities and validation. Requests still go to the declared ID. Validation messages may name the base model. |
+| `capabilities` | Overrides boolean `ModelCapabilities` fields. `tools=False` also disables `tool_choice` and `parallel_tool_calls` unless you set them. |
+| `agent_capabilities` | Overrides `AgentCapabilities` fields such as `support_tier` and `hosted_web_search`. |
+| `reasoning_efforts` | Enables reasoning and rejects other `reasoning.effort` values. On Gemini or Vertex IDs without an effort mapping, the effort is sent as `thinkingLevel`. |
+| `max_output_tokens` | Rejects a larger `max_tokens`. |
+| `supports_temperature` | `False` rejects `temperature`. |
+
+Pass `unknown=ModelProfile(...)` to apply one profile to every ID that has no profile and is absent from the default catalog.
+
+An unprofiled GPT-6.2 or later ID with a two-word suffix, such as `gpt-6.4-astra-pro`, falls into the conservative profile. Give it a `base_model` to adopt a whole contract, or enable single capabilities. Enabling `tools` there also enables tool choice, parallel tool calls and the agent capabilities of the general GPT-6 profile. Multi-agent mode needs a `base_model`.
+
+Enabling a capability lets the request through the SDK's checks. The adapter must still know how to encode it, and the provider has the final say, so prefer `base_model` when a related model exists. Declared limits check the portable arguments. They do not inspect raw `provider_options`, except that `provider_options["model"]` is rejected when a `base_model` is set.
+
+The gateway uses declared capabilities ahead of catalog entries and the vision heuristic. For an ID outside the catalog, it checks vision against the base model. Cost and lifecycle data still come from the catalog entry of the declared ID. Embeddings, media, realtime and raw clients such as `responses()` ignore profiles.
+
 ## Retirement dates
 
 `ModelCatalogEntry.retirement_date` is an optional ISO `YYYY-MM-DD` date as published by the host, in the host's calendar. It is informational: availability does not change automatically, and some Google entries past that date remain `deprecated` because the host redirects them. "No sooner than" dates are omitted.
@@ -95,6 +144,6 @@ Use `store=True` to log requests, or `store=None` to omit the field and follow t
 Run `python scripts/check_catalog_freshness.py --retirements` to list active entries retiring within `--within-days` or already past their date.
 
 - [Qwen](https://www.alibabacloud.com/help/en/model-studio/model-depreciation) retired `qwen3-coder-plus`, `qwen3-tts-instruct-flash` and its snapshot, and `qwen3-asr-flash-2026-02-10` on October 10, 2026. `qwen3.5-plus` retires on January 19, 2027, and `qwen-plus`, `qwen-flash`, `qwen3-coder-flash`, `qwen3-asr-flash`, `qwen3-asr-flash-realtime` and `qwen3-tts-flash` on March 1, 2027. Replacements outside the catalog are left unset: `qwen-audio-3.1-asr-flash` and `qwen-audio-3.1-tts-flash` for the March audio models, and `fun-asr` and `cosyvoice-v3.5-plus` for the October ones.
-- [Azure](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule) retires `gpt-image-1.5` and `gpt-image-2` on March 1, 2027. Both are deprecated in favor of `gpt-image-2.6-flare`.
+- [Azure](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule) retires `gpt-image-1.5` and `gpt-image-2` on March 1, 2027. Both are deprecated in favor of `gpt-image-2.6-flare`. `gpt-6.1-terra` retires on October 26, 2027, and `gpt-6-sol`, `gpt-6-luna` and `gpt-6.1-sol` on March 11, 2028.
 - `deepseek-chat` now points to `deepseek-flash`.
 - Kimi has not published a fixed retirement date for the K2 series.

@@ -5,7 +5,7 @@ import math
 import re
 import time
 from collections.abc import AsyncIterable, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Literal, TypeVar
 
@@ -279,10 +279,16 @@ def _catalog_capabilities(entry: ModelCatalogEntry) -> dict[str, bool]:
 def _target_supports_vision(
     adapter: Any, target: GatewayModelTarget, config: GatewayConfig
 ) -> bool:
-    capabilities = (
-        resolve_provider_adapter(adapter).language_model(target.model_id).capabilities
-    )
+    model = resolve_provider_adapter(adapter).language_model(target.model_id)
+    capabilities = model.capabilities
     catalog_entry = _find_catalog_entry(config, target)
+    declared = getattr(model, "_declared_profile", None)
+    if declared is not None:
+        if "vision" in declared.capabilities:
+            return capabilities.vision
+        if declared.base_model is not None and catalog_entry is None:
+            target = replace(target, model_id=declared.base_model)
+            catalog_entry = _find_catalog_entry(config, target)
     if catalog_entry is not None:
         return (
             _catalog_capabilities(catalog_entry).get("vision") is True
@@ -533,6 +539,14 @@ def _supports_required_capabilities(
     catalog_capabilities = (
         _catalog_capabilities(catalog_entry) if catalog_entry is not None else None
     )
+    if catalog_capabilities is not None:
+        model = resolve_provider_adapter(adapter).language_model(target.model_id)
+        declared = getattr(model, "_declared_profile", None)
+        if declared is not None:
+            names = set(declared.capabilities)
+            if "tools" in names:
+                names.update(("tool_choice", "parallel_tool_calls"))
+            catalog_capabilities.update({name: getattr(model.capabilities, name) for name in names})
     required_names = [
         _CAPABILITY_ALIASES.get(key, key)
         for key, value in required.items()

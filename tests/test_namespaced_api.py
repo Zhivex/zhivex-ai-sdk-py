@@ -127,3 +127,11 @@ def test_all_normalized_realtime_event_variants_have_public_imports():
 
     for event_type in get_args(live.RealtimeEvent):
         assert getattr(live, event_type.__name__) is event_type
+
+
+def test_model_profiles_stay_in_their_beta_namespace():
+    from zhivex_ai import model_profiles
+
+    assert set(model_profiles.__all__) == {"ModelProfile", "with_model_profiles"}
+    assert set(model_profiles.__all__).isdisjoint(zhivex_ai.__all__)
+    assert "Beta" in model_profiles.__doc__

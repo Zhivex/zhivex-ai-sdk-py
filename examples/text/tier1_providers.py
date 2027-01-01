@@ -24,6 +24,16 @@ from zhivex_ai import (  # noqa: E402
     create_vllm,
     generate_text,
 )
+from zhivex_ai.model_profiles import with_model_profiles  # noqa: E402
+
+
+def _azure() -> Any:
+    provider = create_azure_openai(api_key=os.environ["AZURE_OPENAI_API_KEY"], endpoint=os.environ["AZURE_OPENAI_ENDPOINT"])
+    base_model = os.getenv("ZHIVEX_EXAMPLE_AZURE_OPENAI_BASE_MODEL")
+    if not base_model:
+        return provider
+    # Beta: tell the SDK which model sits behind a custom deployment name.
+    return with_model_profiles(provider, {os.environ["ZHIVEX_EXAMPLE_AZURE_OPENAI_MODEL"]: base_model})
 
 
 def _configured_runs() -> list[tuple[str, Callable[[], Any], str]]:
@@ -36,7 +46,7 @@ def _configured_runs() -> list[tuple[str, Callable[[], Any], str]]:
         runs.append(
             (
                 "azure-openai",
-                lambda: create_azure_openai(api_key=os.environ["AZURE_OPENAI_API_KEY"], endpoint=os.environ["AZURE_OPENAI_ENDPOINT"]),
+                _azure,
                 os.environ["ZHIVEX_EXAMPLE_AZURE_OPENAI_MODEL"],
             )
         )

@@ -709,6 +709,15 @@ def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] |
             return None
         g4.validate_settings(model_id, {"thinkingLevel": effort})
         return {"thinkingLevel": effort.upper() if model_id in g4.NEON_FAMILY else effort}
+    if model_id in g4.CYBER_THINKING_LEVELS:
+        if input.reasoning.budget_tokens is not None:
+            raise UnsupportedFeatureError(f"{model_id} uses thinking levels instead of token budgets.")
+        effort = input.reasoning.effort
+        if effort is None:
+            return None
+        if effort not in g4.CYBER_THINKING_LEVELS[model_id]:
+            raise UnsupportedFeatureError(f"{model_id} does not support thinking level {effort!r}.")
+        return {"thinkingLevel": effort.upper()}
     if _is_gemini_3_model(model_id):
         if input.reasoning.budget_tokens is not None:
             raise UnsupportedFeatureError(
@@ -738,10 +747,11 @@ def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] |
 
 
 def _generation_config(model_id: str, input: ModelGenerateInput) -> dict[str, Any]:
-    config: dict[str, Any] = {}
-    if model_id in g4.THINKING_LEVELS:
-        options = input.provider_options or {}
-        config.update(deepcopy(options.get("generationConfig") or options.get("generation_config") or {}))
+    options = input.provider_options or {}
+    raw = options.get("generationConfig") or options.get("generation_config") or {}
+    if not isinstance(raw, dict):
+        raise ValidationError("generationConfig must be an object.")
+    config: dict[str, Any] = deepcopy(raw)
     config.update(drop_none({"temperature": input.temperature, "maxOutputTokens": input.max_tokens}))
     if input.reasoning is not None:
         config["thinkingConfig"] = _map_reasoning(model_id, input)
@@ -2218,8 +2228,7 @@ class GeminiLanguageModel(LanguageModel):
         validate_message_parts(self, input.messages)
         _validate_latest_gemini_request(self.provider, self.model_id, input)
         options = _provider_options_without_mapped_tools(input.provider_options) or {}
-        if self.model_id in g4.THINKING_LEVELS:
-            options.pop("generation_config", None)
+        options.pop("generation_config", None)
         return drop_none({
             "contents": _map_messages(input.messages, self.model_id),
             "systemInstruction": _system_instruction(input.messages),
@@ -2510,8 +2519,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
             max_tokens=input.max_tokens, provider_options=options,
         )
         remaining = _provider_options_without_mapped_tools(options) or {}
-        if self.model_id in g4.THINKING_LEVELS:
-            remaining.pop("generation_config", None)
+        remaining.pop("generation_config", None)
         body = drop_none({
             "contents": _map_messages(input.messages, self.model_id),
             "systemInstruction": _system_instruction(input.messages),

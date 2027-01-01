@@ -49,6 +49,7 @@ The recommended public import paths are:
 
 - `zhivex_ai` for the Stable portable foundation, agent runtime, provider factories, gateway, and backend transport contracts
 - `zhivex_ai.evals` for Beta evaluation APIs
+- `zhivex_ai.model_profiles` for Beta per-model capability and base model declarations
 - `zhivex_ai.workflows` for the Stable declarative and durable workflow core plus clearly identified Beta named-engine factories
 - `zhivex_ai.integrations.protocols` for Beta A2A, AG-UI, and Responses-compatible hosting
 - `zhivex_ai.live` for Stable normalized realtime sessions and live-agent orchestration
@@ -113,6 +114,7 @@ execution or installation features.
 
 These APIs are supported and documented, but they may still change between minor releases as the SDK matures:
 
+- `zhivex_ai.model_profiles`: `ModelProfile` and `with_model_profiles`. Models obtained through a profiled provider keep the stability of their underlying API.
 - Meta Model API native extensions: `meta_hosted_tool`, `meta_web_search_tool`, `meta_tool_search_tool`, Files, raw Responses, hosted tools, and multimodal/native extras. These remain Beta even though `create_meta` and the Standard `muse-spark-1.2` portable text/tool/application-supplied retrieval contract are Stable.
 - Middleware helpers. `create_file_generate_cache(...)` preserves its JSON format but now publishes complete entries with same-directory atomic replacement. Corrupt, truncated, symlinked, non-regular, or incompatible entries raise `ValidationError`; they are not cache misses. This Beta guarantee is limited to application-owned local filesystems with atomic `os.replace(...)` semantics.
 - The Stable catalog types accept optional combined context, input and output token limits and cache-write pricing. The December entries carry offline contract evidence for the operations in the [model refresh](docs/MODEL_REFRESH_2026_12_08.md).
