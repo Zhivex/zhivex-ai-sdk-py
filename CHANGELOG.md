@@ -21,11 +21,13 @@ Related documents:
 
 ### Added
 
+- `TokenUsage` gains optional `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` fields. They break down the inclusive `input_tokens` and `output_tokens` totals, are summed across steps, and survive agent state, gateway and UI serialization. `TokenPricing` gains optional `cached_input_cost_per_1k_tokens` and `cache_write_input_cost_per_1k_tokens` rates for `estimate_token_cost`.
 - `ProviderConnectionError` reports network failures and transport timeouts from the built-in HTTP transport, with `retryable` and `timed_out` flags. `ProviderResponseError` reports undecodable response bodies and oversized SSE events. Both are Stable root exports and still match handlers for the original `httpx` exception or `json.JSONDecodeError`.
 - `GatewayConfig.stream_idle_timeout_ms` optionally bounds the gap between stream events after the first one. It defaults to `None`.
 
 ### Changed
 
+- `input_tokens` and `output_tokens` now include every billed token on all providers. Gemini and Vertex `output_tokens` include thinking tokens and `input_tokens` include tool-use prompt tokens. Anthropic and Bedrock `input_tokens` include cache reads and writes, and their `total_tokens` grows accordingly. Anthropic streams now keep the input counts sent in `message_start`. Budgets and cost estimates for these providers can rise; review `BudgetGuard` limits and set cache rates on `TokenPricing`. Subtract the new breakdown fields to recover the previous values.
 - `finish_reason` now means the same thing across providers; `provider_finish_reason` keeps the raw value. A successful turn that calls a tool reports `"tool-calls"` on OpenAI Responses, Gemini, Vertex and chat-completions adapters, where it could previously be `"stop"`. OpenAI and chat-completions refusals report `"refusal"`. Gemini safety and recitation stops, Gemini blocked prompts and Bedrock guardrail stops report `"content-filter"`. Anthropic `stop_sequence` reports `"stop"` and `pause_turn` reports `"length"`. Malformed Gemini and Bedrock output reports `"error"`, so affected agent runs now end as failed. OpenAI grounded generation reports `"stop"` for completed responses. Update checks that expect the previous values, or read `provider_finish_reason`.
 - The gateway treats `finish_reason="content-filter"` like `"refusal"`: the attempt is recorded with `reason="provider_refusal"`, and `fallback_on_refusal=True` moves to the next target.
 - Automatic retry waits are capped at 60 seconds. When `Retry-After` asks for longer, adapters raise the error immediately and the gateway moves to the next target. `ProviderHTTPError.retry_after_ms` still holds the full requested value.

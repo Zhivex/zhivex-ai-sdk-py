@@ -31,6 +31,7 @@ from .runtime import (
     retry_delay_ms,
     retry_sleep,
 )
+from ._usage import usage_details
 from .types import (
     FinishReason,
     ModelMessage,
@@ -592,6 +593,7 @@ def _normalize_usage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
+        **usage_details(usage),
     ), (
         usage is None
         or usage.input_tokens is None

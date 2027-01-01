@@ -72,7 +72,17 @@ Never return raw provider response bodies to users. Redact error bodies before s
 
 Persist provider, model, `run_id`, `session_id`, input tokens, output tokens, and total tokens when `TokenUsage` is available. Use those fields for app-owned billing and tenant reporting.
 
-Use `create_budget_guard(...)` and `create_safety_policy(...)` for runtime ceilings on steps, tool calls, tool errors, and token usage. Budget guards are safety tripwires; tenant quotas and billing meters still belong in your application.
+`input_tokens` and `output_tokens` are inclusive totals on every provider. The optional breakdown fields describe parts of those totals, so do not add them again:
+
+| Field | Included in | Meaning |
+| --- | --- | --- |
+| `cached_input_tokens` | `input_tokens` | Input read from a prompt cache |
+| `cache_write_input_tokens` | `input_tokens` | Input written to a prompt cache |
+| `reasoning_tokens` | `output_tokens` | Output spent on reasoning or thinking |
+
+A breakdown field is `None` when the provider does not report it. Across multi-step runs, reported values are summed. `estimate_token_cost(...)` bills cached input at the normal input rate unless `TokenPricing` sets `cached_input_cost_per_1k_tokens` or `cache_write_input_cost_per_1k_tokens`.
+
+Use `create_budget_guard(...)` and `create_safety_policy(...)` for runtime ceilings on steps, tool calls, tool errors, and token usage. Token ceilings count cached input and reasoning tokens. Budget guards are safety tripwires; tenant quotas and billing meters still belong in your application.
 
 ## Concurrency And Cancellation
 

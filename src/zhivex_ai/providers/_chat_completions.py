@@ -15,6 +15,7 @@ from .._http import ResponseLike
 from .._sse import decode_sse_json, parse_sse
 from ..errors import ValidationError
 from ..messages import _resolve_finish_reason, normalize_finish_reason
+from .._usage import with_openai_usage_details
 from ..types import (
     FilePart,
     GenerateResult,
@@ -120,11 +121,11 @@ def _usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage")
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("prompt_tokens"),
         output_tokens=usage.get("completion_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
 def _call(item: dict[str, Any], provider: str) -> ToolCall:

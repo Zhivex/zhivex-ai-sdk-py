@@ -173,3 +173,9 @@ The latest-model refresh adds catalog entries, optional native support flags, op
 The `FinishReason` values are unchanged, but several provider outcomes now map to a more accurate value. Tool-calling turns on OpenAI Responses and Gemini report `"tool-calls"` where they reported `"stop"`, OpenAI refusals report `"refusal"`, and outcomes that were `"unknown"` or `None` may now be `"stop"`, `"length"`, `"content-filter"` or `"error"`. Applications and evaluation expectations that compare exact values should accept the new mapping or compare `provider_finish_reason`, which is unchanged. Agent runs ending in a newly mapped `"error"` are recorded as failed.
 
 The gateway records `"content-filter"` results as refusals. `GatewayConfig.stream_idle_timeout_ms` is an additive trailing field that defaults to `None`. Opt-in `max_retries` now takes effect on adapters that ignored it, and waits requested by `Retry-After` above 60 seconds end retrying early.
+
+## Token usage breakdown
+
+`TokenUsage` adds `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` as trailing optional fields that default to `None`. Existing constructors and persisted payloads keep working, and older readers ignore the extra keys. `dataclasses.asdict(usage)` now returns six keys. `TokenPricing` adds two trailing optional cache rates.
+
+`input_tokens` and `output_tokens` are inclusive on every provider. For Gemini and Vertex, `output_tokens` now includes thinking tokens. For Anthropic and Bedrock, `input_tokens` and `total_tokens` now include cached input. To recover the earlier exclusive counts, subtract `reasoning_tokens` from Gemini `output_tokens`, or subtract `cached_input_tokens` and `cache_write_input_tokens` from Anthropic and Bedrock `input_tokens`. Usage stored before this change keeps its original counts.

@@ -13,6 +13,7 @@ from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureEr
 from ..messages import hosted_tool, is_callable_tool_definition, normalize_finish_reason, serialize_json_value, validate_file_part, validate_message_parts
 from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
+from .._usage import add_tokens, token_count
 from ..types import (
     AgentCapabilities,
     CodeExecutionResultPart,
@@ -1112,7 +1113,10 @@ def _parse_token_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    input_tokens = usage.get("input_tokens")
+    # Anthropic reports cached input separately from "input_tokens".
+    cached = token_count(usage.get("cache_read_input_tokens"))
+    written = token_count(usage.get("cache_creation_input_tokens"))
+    input_tokens = add_tokens(usage.get("input_tokens"), cached, written)
     output_tokens = usage.get("output_tokens")
     total_tokens = usage.get("total_tokens")
     if total_tokens is None and input_tokens is not None and output_tokens is not None:
@@ -1121,6 +1125,8 @@ def _parse_token_usage(payload: dict[str, Any]) -> TokenUsage | None:
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
+        cached_input_tokens=cached,
+        cache_write_input_tokens=written,
     )
 
 
@@ -1726,6 +1732,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
             thinking_buffers: dict[int, dict[str, Any]] = {}
             pending_thinking_blocks: list[dict[str, Any]] = []
             usage: TokenUsage | None = None
+            stream_usage: dict[str, Any] = {}
             finish_reason: str | None = None
             stop_details_emitted = False
             async for event in parse_sse(response.iter_lines()):
@@ -1740,6 +1747,10 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                         provider="anthropic",
                         data={"type": "input_transformations", "input_transformations": deepcopy(transformations)},
                     )
+                if event.event == "message_start" and isinstance(payload.get("message"), dict):
+                    start_usage = payload["message"].get("usage")
+                    if isinstance(start_usage, dict):
+                        stream_usage.update(start_usage)
                 if event.event == "content_block_delta" and payload.get("delta", {}).get("type") == "text_delta":
                     if pending_thinking_blocks:
                         yield StreamProviderDataEvent(
@@ -1840,7 +1851,9 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                         )
                     delta_usage = payload.get("usage")
                     if isinstance(delta_usage, dict):
-                        usage = _parse_token_usage({"usage": delta_usage})
+                        # Delta counts are cumulative and may omit the input counts sent at the start.
+                        stream_usage.update({key: value for key, value in delta_usage.items() if value is not None})
+                        usage = _parse_token_usage({"usage": stream_usage})
                 elif event.event == "message_stop":
                     if pending_thinking_blocks:
                         yield StreamProviderDataEvent(
@@ -1853,7 +1866,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                             provider="anthropic",
                             data={"type": "stop_details", "stop_details": deepcopy(payload["stop_details"])},
                         )
-                    usage = usage or _parse_token_usage(payload)
+                    usage = usage or _parse_token_usage(payload) or _parse_token_usage({"usage": stream_usage})
                     yield StreamFinishEvent(
                         finish_reason=normalize_finish_reason(finish_reason or payload.get("stop_reason")),
                         provider_finish_reason=finish_reason or payload.get("stop_reason"),

@@ -226,9 +226,9 @@ def _usage(usage: TokenUsage | None) -> dict[str, JsonValue]:
     )
     return {
         "input_tokens": input_tokens,
-        "input_tokens_details": {"cached_tokens": 0},
+        "input_tokens_details": {"cached_tokens": (usage.cached_input_tokens if usage else 0) or 0},
         "output_tokens": output_tokens,
-        "output_tokens_details": {"reasoning_tokens": 0},
+        "output_tokens_details": {"reasoning_tokens": (usage.reasoning_tokens if usage else 0) or 0},
         "total_tokens": total_tokens,
     }
 

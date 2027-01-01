@@ -35,6 +35,7 @@ from .messages import (
 )
 from .runtime import budgeted, execution_scope, validate_execution_options
 from .schema import create_schema_adapter
+from ._usage import merge_usage_details
 from .types import (
     GenerateResult,
     GenerateTextOutput,
@@ -476,7 +477,7 @@ def _merge_usage(usages: list[TokenUsage | None]) -> TokenUsage | None:
         if all(usage.total_tokens is not None for usage in present)
         else None
     )
-    return TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens, total_tokens=total_tokens)
+    return TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens, total_tokens=total_tokens, **merge_usage_details(present))
 
 
 def _extract_tool_calls(messages: list[ModelMessage]) -> list[ToolCall]:

@@ -148,6 +148,7 @@ def _usage(total: dict[str, int], segment: dict[str, Any]) -> None:
         ("totalTokenCount", "total_token_count"),
         ("thoughtsTokenCount", "thoughts_token_count"),
         ("cachedContentTokenCount", "cached_content_token_count"),
+        ("toolUsePromptTokenCount", "tool_use_prompt_token_count"),
     ):
         value = segment.get(field, segment.get(alias))
         if isinstance(value, int):

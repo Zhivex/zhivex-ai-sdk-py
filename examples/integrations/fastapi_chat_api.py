@@ -88,6 +88,8 @@ async def chat(request: ChatRequest) -> ChatResponse:
             "input_tokens": result.usage.input_tokens,
             "output_tokens": result.usage.output_tokens,
             "total_tokens": result.usage.total_tokens,
+            "cached_input_tokens": result.usage.cached_input_tokens,
+            "reasoning_tokens": result.usage.reasoning_tokens,
         }
 
     return ChatResponse(

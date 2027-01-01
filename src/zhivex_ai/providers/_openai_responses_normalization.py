@@ -9,6 +9,7 @@ import json
 from copy import deepcopy
 from typing import Any
 
+from .._usage import with_openai_usage_details
 from ..messages import (
     normalize_finish_reason,
 )
@@ -222,11 +223,11 @@ def _parse_responses_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("input_tokens"),
         output_tokens=usage.get("output_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 def _has_response_refusal(payload: dict[str, Any]) -> bool:
     for item in payload.get("output") or []:

@@ -243,6 +243,13 @@ COMPATIBILITY_ROOT_EXPORTS_SHA256 = "a16ae7562d5804ec42e9022534992caa5ce78df5790
 
 
 class PublicContractTests(TestCase):
+    def test_token_usage_breakdown_fields_are_additive(self) -> None:
+        usage = zhivex_ai.TokenUsage(1, 2, 3)
+        self.assertEqual((usage.input_tokens, usage.output_tokens, usage.total_tokens), (1, 2, 3))
+        self.assertIsNone(usage.cached_input_tokens)
+        self.assertIsNone(usage.cache_write_input_tokens)
+        self.assertIsNone(usage.reasoning_tokens)
+
     def test_catalog_token_limits_and_cache_write_rate_are_optional(self) -> None:
         from dataclasses import fields
 

@@ -29,6 +29,7 @@ from ..realtime import (
 )
 from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
+from .._usage import add_tokens, token_count
 from ..types import (
     AgentCapabilities,
     AudioFrame,
@@ -2155,8 +2156,23 @@ def _gemini_finish_reason(
 def _content_usage(usage: dict[str, Any] | None) -> TokenUsage | None:
     if not usage:
         return None
-    return TokenUsage(input_tokens=usage.get("promptTokenCount"), output_tokens=usage.get("candidatesTokenCount"),
-                      total_tokens=usage.get("totalTokenCount", (usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)))
+    # Gemini counts thinking and tool-use prompt tokens only in the total.
+    reasoning = token_count(usage.get("thoughtsTokenCount"))
+    input_tokens = add_tokens(usage.get("promptTokenCount"), token_count(usage.get("toolUsePromptTokenCount")))
+    output_tokens = add_tokens(usage.get("candidatesTokenCount"), reasoning)
+    return TokenUsage(
+        input_tokens=input_tokens, output_tokens=output_tokens,
+        total_tokens=usage.get("totalTokenCount", (input_tokens or 0) + (output_tokens or 0)),
+        cached_input_tokens=token_count(usage.get("cachedContentTokenCount")),
+        reasoning_tokens=reasoning,
+    )
+
+
+def _result_usage(usage: dict[str, Any]) -> TokenUsage | None:
+    result = _content_usage(usage)
+    if result is not None and not result.total_tokens:
+        result.total_tokens = (result.input_tokens or 0) + (result.output_tokens or 0)
+    return result
 
 
 @dataclass(slots=True)
@@ -2206,14 +2222,7 @@ class GeminiLanguageModel(LanguageModel):
             text="".join(part.text for part in assistant_message.parts if part.type == "text"),
             finish_reason=finish_reason,
             provider_finish_reason=provider_finish_reason,
-            usage=TokenUsage(
-                input_tokens=usage.get("promptTokenCount"),
-                output_tokens=usage.get("candidatesTokenCount"),
-                total_tokens=usage.get("totalTokenCount")
-                or ((usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)),
-            )
-            if usage
-            else None,
+            usage=_result_usage(usage),
             raw_response=payload,
         )
 
@@ -2502,14 +2511,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
             text="".join(part.text for part in assistant_message.parts if part.type == "text"),
             finish_reason=finish_reason,
             provider_finish_reason=provider_finish_reason,
-            usage=TokenUsage(
-                input_tokens=usage.get("promptTokenCount"),
-                output_tokens=usage.get("candidatesTokenCount"),
-                total_tokens=usage.get("totalTokenCount")
-                or ((usage.get("promptTokenCount") or 0) + (usage.get("candidatesTokenCount") or 0)),
-            )
-            if usage
-            else None,
+            usage=_result_usage(usage),
             raw_response=payload,
             sources=grounding.sources,
             queries=grounding.queries,

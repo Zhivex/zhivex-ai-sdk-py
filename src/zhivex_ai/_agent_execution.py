@@ -29,6 +29,7 @@ from .messages import create_text_message
 from .runtime import current_execution_budget
 from .schema import create_schema_adapter
 from .skills import SkillDefinition
+from ._usage import merge_usage_details
 from .types import (
     GenerateTextStep,
     JsonValue,
@@ -365,6 +366,7 @@ def _merge_usage(usages: list[TokenUsage | None]) -> TokenUsage | None:
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
+        **merge_usage_details(present),
     )
 
 

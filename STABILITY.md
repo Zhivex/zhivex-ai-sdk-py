@@ -238,3 +238,7 @@ Gemini Voices types use the documented focused Beta namespace `zhivex_ai.experim
 ## Transport errors and gateway stream limits
 
 `ProviderConnectionError` and `ProviderResponseError` join the Stable core errors. `GatewayConfig.stream_idle_timeout_ms` is an optional additive field on the Stable gateway configuration. `FinishReason` keeps its existing values; see [VERSIONING.md](./VERSIONING.md) for the corrected mappings.
+
+## Token usage breakdown
+
+The Stable `TokenUsage` type adds optional `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` fields. `TokenPricing` adds matching optional cache rates under its existing classification.

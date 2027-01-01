@@ -14,6 +14,7 @@ from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
 from .._sse import decode_sse_json, parse_sse
+from .._usage import with_openai_usage_details
 from ..errors import (
     ConfigurationError,
     ProviderHTTPError,
@@ -3286,11 +3287,11 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
             sources=_extract_sources(payload),
             finish_reason=finish_reason,
             provider_finish_reason=provider_finish_reason,
-            usage=TokenUsage(
+            usage=with_openai_usage_details(TokenUsage(
                 input_tokens=usage.get("input_tokens"),
                 output_tokens=usage.get("output_tokens"),
                 total_tokens=usage.get("total_tokens"),
-            ),
+            ), usage),
             raw_response=payload,
         )
 

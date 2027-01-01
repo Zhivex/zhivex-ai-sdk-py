@@ -24,6 +24,7 @@ from ..messages import (
 from ..runtime import _with_response_retry as with_retry
 from ..realtime import RealtimeConnectionFactory
 from ..schema import create_schema_adapter
+from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
     AudioInput,
@@ -501,11 +502,11 @@ def _qwen_chat_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("prompt_tokens") or usage.get("input_tokens"),
         output_tokens=usage.get("completion_tokens") or usage.get("output_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
 def _qwen_chat_tool_call(value: dict[str, Any]) -> ToolCall:

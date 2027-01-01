@@ -15,6 +15,7 @@ from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureEr
 from ..messages import _chat_finish_reason, _resolve_finish_reason, is_hosted_tool_definition, validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
+from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
     GenerateResult,
@@ -524,11 +525,11 @@ def _parse_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("prompt_tokens"),
         output_tokens=usage.get("completion_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
 def _parse_tool_arguments(value: Any) -> Any:
