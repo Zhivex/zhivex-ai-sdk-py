@@ -22,6 +22,15 @@ class NativeExtensions:
     """
 
     _clients: dict[str, object] = field(default_factory=dict, init=False, repr=False)
+    _factories: dict[str, Callable[[], object]] = field(default_factory=dict, init=False, repr=False)
+
+    def register(self, resource: str, factory: Callable[[], object]) -> None:
+        """Declare a provider-owned resource resolved by a focused namespace."""
+        self._factories[resource] = factory
+
+    def registered(self, resource: str) -> object | None:
+        factory = self._factories.get(resource)
+        return None if factory is None else self.resolve(resource, factory)
 
     def resolve(self, resource: str, factory: Callable[[], _ClientT]) -> _ClientT:
         if resource not in self._clients:

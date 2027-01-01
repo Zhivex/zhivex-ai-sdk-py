@@ -306,7 +306,6 @@ class VllmProviderTests(IsolatedAsyncioTestCase):
                 [
                     {"type": "transcription.delta", "delta": "hola"},
                     {"type": "transcription.done", "text": "hola mundo"},
-                    {"type": "response.done"},
                 ]
             )
             connections.append(connection)
@@ -328,8 +327,11 @@ class VllmProviderTests(IsolatedAsyncioTestCase):
 
         self.assertIn("/v1/realtime?model=openai%2Fwhisper-large-v3-turbo", connection_meta[0]["url"])
         self.assertEqual(connection_meta[0]["headers"]["authorization"], "Bearer vllm")
-        self.assertEqual(connections[0].sent[0]["type"], "session.update")
-        self.assertEqual(connections[0].sent[1]["type"], "input_audio_buffer.append")
-        self.assertEqual(connections[0].sent[2]["type"], "input_audio_buffer.commit")
+        self.assertEqual(connections[0].sent, [
+            {"type": "session.update", "model": "openai/whisper-large-v3-turbo"},
+            {"type": "input_audio_buffer.commit", "final": False},
+            {"type": "input_audio_buffer.append", "audio": "AAE="},
+            {"type": "input_audio_buffer.commit", "final": True},
+        ])
         self.assertTrue(any(isinstance(event, RealtimeTranscriptEvent) and event.text == "hola" and not event.is_final for event in events))
         self.assertTrue(any(isinstance(event, RealtimeTranscriptEvent) and event.text == "hola mundo" and event.is_final for event in events))

@@ -114,6 +114,9 @@ class ProviderAdapter(NativeServiceAccess):
     rerank_client_factory: Callable[[], QwenRerankClient] | None = None
 
     decisions_client_factory: Callable[[], GeminiDecisionsClient] | None = field(default=None, kw_only=True)
+    _decision_model_factory: Callable[[str | None, str | None], object] | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
     extensions: NativeExtensions = field(default_factory=NativeExtensions, kw_only=True, repr=False)
 
     def __call__(self, model_id: str) -> LanguageModel:
@@ -390,6 +393,15 @@ class PortableSpeechModel:
                 "Use provider.native.speech_model(...) when you need provider-specific configuration."
             )
         return await self.native_model.generate_speech(input=input, voice=voice, provider_options=None, options=options)
+
+    def _format_options(self, audio_format: str):
+        translate = getattr(self.native_model, "_format_options", None)
+        return translate(audio_format) if callable(translate) else None
+
+    async def _generate_formatted_speech(self, *, input, voice, format_options, options) -> SpeechOutput:
+        return await self.native_model.generate_speech(
+            input=input, voice=voice, provider_options=format_options, options=options
+        )
 
 
 @dataclass(slots=True)

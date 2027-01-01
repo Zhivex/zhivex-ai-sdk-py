@@ -15,7 +15,6 @@ from zhivex_ai import (
     ModelCatalogEntry,
     ModelPricing,
     ReasoningConfig,
-    create_azure_openai,
     create_gateway,
     create_model_catalog,
     create_openai,
@@ -87,6 +86,7 @@ def test_every_update_targets_an_existing_entry():
     ("deepseek", "deepseek-v4-pro", (1.32, 3.96, 0.044, None)),
     ("gemini", "gemini-nano-banana-3", (1.5, 30, None, None)),
     ("openrouter", "z-ai/glm-5.4", (1.4, 4.4, 0.26, None)),
+    ("openrouter", "google/gemini-nano-banana-3", (1.5, 30, None, None)),
     ("ollama", "ergo:cloud", (1.1, 3.3, 0.033, None)),
 ])
 def test_token_rates(provider, model_id, expected):
@@ -97,6 +97,11 @@ def test_unit_and_scheduled_rates():
     assert find("openai", "gpt-live-1.2").pricing.per_minute == 0.05
     assert find("openai", "gpt-transcribe").pricing.per_minute == 0.0045
     assert find("gemini", "lyria-4").pricing.per_request == 0.10
+    assert find("openai", "gpt-live-transcribe").pricing.per_minute == 0.017
+    assert find("openrouter", "google/lyria-4").pricing.per_request == 0.10
+    assert find("meta", "muse-image-2.0").pricing.per_image == 0.01
+    assert find("meta", "muse-video-2.0").pricing.per_minute == pytest.approx(0.08 * 60)
+    assert find("meta", "muse-voice-transcribe-1.0").pricing.per_minute == pytest.approx(0.18 / 60)
     duplex = find("gemini", "gemini-live-duplex-1").pricing
     assert (duplex.per_minute, duplex.output_per_1m_tokens) == (0.09, 7.5)
     for model_id in ("gemini-helium", "gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen", "gemini-4-neon"):
@@ -128,13 +133,12 @@ def test_limits_and_lifecycle():
     assert find("vertex", "gemini-embedding-2").regions == ("global", "us", "eu")
 
 
-@pytest.mark.parametrize("entry", [e for e in ADDED if e.api_surface == "language" and e.provider != "vertex"],
+@pytest.mark.parametrize("entry", [e for e in ADDED if e.api_surface == "language" ],
                          ids=lambda e: f"{e.provider}:{e.model_id}")
 async def test_added_language_routes(entry):
     fetch = AsyncMock(side_effect=lambda url, **_: chat() if url.endswith("/chat/completions") else responses())
     provider = {
         "openai": lambda: create_openai(api_key="test", fetch=fetch),
-        "azure-openai": lambda: create_azure_openai(api_key="test", endpoint="https://example.test", fetch=fetch),
         "qwen": lambda: create_qwen(api_key="test", fetch=fetch),
         "openrouter": lambda: create_openrouter(api_key="test", fetch=fetch),
         "ollama": lambda: create_ollama(fetch=fetch),
@@ -143,26 +147,30 @@ async def test_added_language_routes(entry):
     result = await generate_text(model=provider.native.language_model(entry.model_id), prompt="q", reasoning=reasoning)
     assert result.text == "ok"
     assert fetch.await_args.kwargs["json_body"]["model"] == entry.model_id
-    if entry.provider in ("qwen", "azure-openai") or entry.model_id == "gpt-6-cyber":
+    if entry.provider == "qwen":
         assert fetch.await_args.args[0].endswith("/responses")
 
 
-@pytest.mark.parametrize("entry", [e for e in ADDED if e.model_id.endswith(g4.CYBER_SUFFIX)], ids=lambda e: e.model_id)
-async def test_vertex_cyber_variants_use_the_base_contract(entry):
-    base = entry.model_id.removesuffix(g4.CYBER_SUFFIX)
-    assert entry.capabilities == find("vertex", base).capabilities
-    assert entry.regions == g4.vertex_locations(entry.model_id)
-    long_decode = base in g4.LONG_DECODE
-    replies = [json_response(segment("a", "CONTINUATION", "next"))] if long_decode else []
-    fetch = AsyncMock(side_effect=[*replies, json_response(segment("b", "STOP"))])
-    model = client("vertex", fetch)(entry.model_id)
-    result = await generate_text(model=model, prompt="q", max_tokens=100_000 if long_decode else 100,
-                                 reasoning=ReasoningConfig(effort="high"))
-    assert result.text == ("ab" if long_decode else "b")
-    config = fetch.await_args_list[0].kwargs["json_body"]["generationConfig"]
-    assert config["thinkingConfig"]["thinkingLevel"].lower() == "high"
+@pytest.mark.parametrize("model_id", sorted(g4.CYBER_THINKING_LEVELS))
+async def test_vertex_cyber_variants_keep_the_conservative_scope(model_id):
+    entry = find("vertex", model_id)
+    assert entry.regions == g4.vertex_locations(model_id)
+    assert (entry.context_window_tokens, entry.max_output_tokens) == (1_048_576, None)
+    assert model_id not in g4.LONG_DECODE and model_id not in g4.IMPLICIT_CACHE_ONLY
+    fetch = AsyncMock(return_value=json_response(segment("b", "STOP")))
+    await generate_text(model=client("vertex", fetch)(model_id), prompt="q", reasoning=ReasoningConfig(effort="high"))
+    config = fetch.await_args.kwargs["json_body"]["generationConfig"]
+    assert config["thinkingConfig"]["thinkingLevel"] == "HIGH"
     with pytest.raises(ConfigurationError):
-        client("vertex", fetch, location="us-central1")(entry.model_id)
+        client("vertex", fetch, location="us-central1")(model_id)
+
+
+def test_profiled_entries_keep_their_evidence():
+    for provider, model_id in (("openai", "gpt-6-cyber"), ("openai", "gpt-transcribe"),
+                               ("azure-openai", "gpt-6-sol"), ("vertex", "gemini-helium-cyber-permissive")):
+        assert find(provider, model_id).support_evidence == "offline-contract"
+    assert find("openai", "chat-latest") is not None and find("openai", "gpt-6-rosalind") is not None
+    assert find("gemini", "gemini-4-hydrogen").max_output_tokens == 1_048_576
 
 
 async def test_added_media_routes():

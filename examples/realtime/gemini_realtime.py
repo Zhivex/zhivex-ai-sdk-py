@@ -16,6 +16,7 @@ from _bootstrap import load_dotenv_if_available
 load_dotenv_if_available()
 
 from zhivex_ai import create_gemini
+from zhivex_ai.experimental.media import GeminiLiveSession
 from zhivex_ai.live import (
     RealtimeAudioOutputEvent,
     RealtimeResponseCompletedEvent,
@@ -59,8 +60,13 @@ async def main() -> None:
     except RuntimeError as error:
         raise SystemExit(str(error)) from error
     try:
+        frame = os.getenv("GEMINI_LIVE_FRAME")
+        if frame and isinstance(session, GeminiLiveSession):
+            await session.send_image(Path(frame).read_bytes())  # Beta: one JPEG frame per second at most.
         if not duplex:
-            await session.send_text("Explain what low latency means for voice assistants.")
+            await session.send_text(
+                "Describe what you see." if frame else "Explain what low latency means for voice assistants."
+            )
         async with asyncio.timeout(15):
             await save_first_turn(session, duplex)
     except TimeoutError:

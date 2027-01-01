@@ -18,6 +18,8 @@ from ..types import (
 )
 from ..runtime import with_retry
 from . import _gemini_4 as g4
+from . import _gemini_media as gm
+from ._media import MediaHTTP, decode_base64
 from .gemini import (
     GeminiBatchesClient,
     GeminiCachedContentsClient,
@@ -296,6 +298,14 @@ class VertexBatchesClient(GeminiBatchesClient):
 
 
 class VertexVideosClient(GeminiVideosClient):
+    express = False
+
+    def _interactions(self) -> MediaHTTP:
+        if self.express:
+            raise UnsupportedFeatureError("Gemini Omni on Vertex requires a standard project/location configuration.")
+        version = urlsplit(self.base_url).path.strip("/").split("/")[0]
+        return MediaHTTP("vertex", self.base_url.replace(f"/{version}/", "/v1beta1/", 1), {}, self.fetch)
+
     def _normalize_operation(self, payload: dict[str, Any]) -> VideoOperation:
         normalized = deepcopy(payload)
         response = normalized.get("response")
@@ -306,6 +316,13 @@ class VertexVideosClient(GeminiVideosClient):
         return operation
 
     async def download(self, uri: str, options: RetryOptions | None = None) -> bytes:
+        if uri.startswith(gm.OPERATION_PREFIX):
+            media = (await gm.get_video(self._interactions(), uri, options)).raw_response["generated_media"]
+            if not media:
+                raise ValidationError(f'"{uri}" has no video to download.')
+            if media[0].b64_data:
+                return decode_base64(media[0].b64_data, "Vertex video")
+            uri = media[0].url
         if uri.startswith("gs://"):
             parsed = urlsplit(uri)
             if (
@@ -321,6 +338,8 @@ class VertexVideosClient(GeminiVideosClient):
     async def get_operation(
         self, name: str, options: RetryOptions | None = None
     ) -> VideoOperation:
+        if name.startswith(gm.OPERATION_PREFIX):
+            return await gm.get_video(self._interactions(), name, options)
         if "/operations/" not in name:
             raise ValidationError("Expected a full Vertex Veo operation name.")
         model_name = name.rsplit("/operations/", 1)[0]

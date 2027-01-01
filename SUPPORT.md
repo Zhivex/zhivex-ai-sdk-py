@@ -1,8 +1,14 @@
 # Support Policy
 
-The [catalog completion](docs/MODEL_REFRESH_2027_01_01.md#catalog-completion) adds 39 entries, including offline coverage for Vertex cyber-permissive variants, and retires Kimi K2, K2.5 and `moonshot-v1-*`. Provider tiers are unchanged.
+The [catalog completion](docs/MODEL_REFRESH_2027_01_01.md#catalog-completion) adds 30 entries and retires Kimi K2, K2.5 and `moonshot-v1-*`. Provider tiers are unchanged.
 
-The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds offline coverage for late-December models and records announced Qwen and Azure retirements. Provider tiers are unchanged and no new live certification is claimed.
+The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds offline coverage for late-December models and records announced Qwen and Azure retirements. It also covers `gpt-6-cyber`, Azure GPT-6 and 6.1 deployments and Vertex Gemini cyber models. Provider tiers are unchanged and no new live certification is claimed.
+
+The Beta routes for [third-party Vertex models](docs/providers/vertex-partner-models.md) have offline coverage only.
+
+The Experimental [model-aware Bedrock routes](docs/providers/bedrock.md) have offline coverage only.
+
+The Beta [shared decisions contract](docs/DECISIONS.md) covers OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM with offline coverage only.
 
 The [0.32.0 candidate](docs/releases/0.32.0.md) adds model-specific offline coverage. Regional access, model permissions and live certification remain separate. Use Gemini Developer API TTS 3.8 ahead of the December 18 shutdown. Vertex has an independent lifecycle. The [December review](docs/MODEL_REFRESH_2026_12_16.md) records retirements and region-specific pricing. The new protected checks require Meta Standard `muse-spark-1.2`. Contributor was removed from the API on December 16.
 
@@ -106,7 +112,7 @@ Meta Standard and Meta Contributor are independent targets; Contributor cannot c
 - Beta Kimi/Moonshot native support covers Chat Completions, Files, Batch, token estimation, and official Formulas tools according to the current Kimi Open Platform docs. Portable Kimi is tier-1 for text, streaming, structured output, and callable tools.
 - DeepSeek is tier-1 for text generation, streaming, JSON structured output, callable tools, and reasoning through its official Chat Completions API. Provider-specific strict-tool/prefix beta routing is supported, while vision, files, embeddings, audio, moderation, and hosted tools are outside the current contract.
 - vLLM is supported as a tier-1 provider for SDK primitives exposed by its OpenAI-compatible server. Embeddings, transcription, and realtime ASR support depends on the model/task served by vLLM; vLLM custom endpoints such as tokenize, rerank, classify, and score are outside the SDK support contract.
-- Meta Model API is tier-1 for the Stable `create_meta()` factory and Standard `muse-spark-1.2` portable text, streaming, JSON Schema structured output, callable tools, agent tool loops, and application-supplied retrieval through `PortableRetrievalConfig`. That retrieval capability injects bounded `PortableDocument` text; it is not Meta Files, hosted search, or raw Responses. `tool_choice` is limited to `auto`. Responses continuation, hosted web/tool search, Files, raw Responses, hosted tools, and multimodal/native extras remain Beta. Embeddings, speech output, transcription, grounding, Realtime, image generation, and video generation are not claimed. Worktree or locally built wheel smokes are integration evidence only until a clean release candidate records the exact artifact and source revision.
+- Meta Model API is tier-1 for the Stable `create_meta()` factory and Standard `muse-spark-1.2` portable text, streaming, JSON Schema structured output, callable tools, agent tool loops, and application-supplied retrieval through `PortableRetrievalConfig`. That retrieval capability injects bounded `PortableDocument` text; it is not Meta Files, hosted search, or raw Responses. `tool_choice` is limited to `auto`. Responses continuation, hosted web/tool search, Files, raw Responses, hosted tools, and multimodal/native extras remain Beta. Embeddings, speech output and grounding are not claimed; transcription, Realtime, image and video generation are Beta native features. Worktree or locally built wheel smokes are integration evidence only until a clean release candidate records the exact artifact and source revision.
 - Tier-1 provider claims are contract-supported through generated support metadata, shared offline contract tests, provider-specific tests, and optional live smoke documentation in [docs/providers/tier-1.md](./docs/providers/tier-1.md). Tier-1 does not by itself assert current release certification across the complete set; live evidence is provider-, model-, operation-, artifact-, and SHA-specific.
 - The README support matrix is generated from runtime metadata and reflects the current provider capability story, but its `Agent Capabilities` section should still be read as beta guidance rather than a stable behavioral guarantee.
 - Experimental APIs are available for evaluation and feedback, but they do not carry support or compatibility guarantees.
@@ -151,7 +157,7 @@ Qwen is tier-1 for portable text generation, streaming, structured output, calla
 
 Kimi/Moonshot is tier-1 for portable text generation, streaming, structured output, and callable tools through the official Chat Completions API. `kimi-k3` is the current catalog reference: it is multimodal, always reasons, accepts `reasoning_effort` values `low`, `high`, or `max`, and rejects incompatible K2 thinking/sampling choices. K2.6/K2.5 keep their legacy `thinking` contract. Files, Batch, token estimation, and Formulas remain beta native clients; portable embeddings, speech, and transcription are not claimed.
 
-DeepSeek is tier-1 for portable text generation, streaming, JSON structured output, callable tools, and reasoning through Chat Completions. The catalog tracks current `deepseek-flash` (V4.1) and `deepseek-v4-pro`; retired `deepseek-chat` and `deepseek-reasoner` IDs fail before dispatch. The adapter preserves `reasoning_content` for tool replay, maps portable reasoning effort, retains provider-specific usage metadata, and routes strict tools or prefix completion to DeepSeek's beta base URL when requested. User-image vision is available on Flash V4.1 as a Beta SDK extension; files, embeddings, audio, moderation, and hosted tools are not claimed.
+DeepSeek is tier-1 for portable text generation, streaming, JSON structured output, callable tools, and reasoning through Chat Completions. The catalog tracks current `deepseek-flash` (V4.1) and `deepseek-v4-pro`; retired `deepseek-chat` and `deepseek-reasoner` IDs fail before dispatch. The adapter preserves `reasoning_content` for tool replay, maps portable reasoning effort, retains provider-specific usage metadata, and routes strict tools or prefix completion to DeepSeek's beta base URL when requested. User-image vision is available on Flash V4.1 as a Beta SDK extension; files, embeddings, audio, moderation, and hosted tools are outside the Stable contract.
 
 vLLM is tier-1 for portable text, streaming, structured output/tools, embeddings, and transcription through the vLLM OpenAI-compatible server. Realtime ASR is exposed through `provider.native.realtime_model(...)` and remains a provider-native Experimental integration; the normalized runtime is Beta.
 
@@ -268,3 +274,13 @@ OpenAI `gpt-6.3-astra` has an independent catalog entry with `offline-contract` 
 ## December 8 model support
 
 Gemini 4, GPT-6.2 and Qwen4-Max have offline tests by host and operation. The 14 catalog entries carry `offline-contract` evidence. OpenRouter remains Experimental. The [operation table](docs/MODEL_REFRESH_2026_12_08.md) lists endpoint restrictions, realtime support and retired IDs.
+
+## Media clients
+
+OpenAI Realtime speech, `gpt-transcribe`, custom voices and normalized GPT-Live access have offline contract coverage only. See the [media guide](docs/providers/media.md).
+
+Qwen Audio 3.x and 4, Qwen-Image, HappyWan and Wan 3.0 have offline contract coverage only. Availability depends on the region and workspace.
+
+Meta media models and the DeepSeek Responses and tools APIs have offline contract coverage only.
+
+Gemini live video, Omni video, Lyria editing and the Azure, OpenRouter and Ollama media clients have offline contract coverage only.

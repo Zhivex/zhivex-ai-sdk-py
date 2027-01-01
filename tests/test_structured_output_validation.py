@@ -123,19 +123,20 @@ async def test_providers_receive_prompted_schema_and_validate(case: ProviderCont
             await generate_object(model=model, schema={**SCHEMA, "required": ["wind"]}, prompt="weather", mode=mode)
 
 
-async def test_openrouter_auto_mode_sends_schema():
+@pytest.mark.parametrize(("mode", "expected"), [("auto", "native"), ("prompted", "prompted")])
+async def test_openrouter_auto_mode_sends_schema(mode, expected):
     requests: list[dict[str, Any]] = []
     payload = {"choices": [{"message": {"role": "assistant", "content": VALID}, "finish_reason": "stop"}]}
     model = create_openrouter(api_key="test", fetch=_fetch(FakeResponse(200, payload=payload), requests=requests))
-    result = await generate_object(model=model.native.language_model("openai/gpt-6.2-sol"), schema=SCHEMA, prompt="weather")
-    assert result.object_mode == "prompted"
+    result = await generate_object(model=model.native.language_model("openai/gpt-6.2-sol"), schema=SCHEMA, prompt="weather", mode=mode)
+    assert result.object_mode == expected
     assert "additionalProperties" in json.dumps(requests[0])
 
 
 @pytest.mark.parametrize("case", _contract_cases(), ids=lambda case: case.provider_name)
 async def test_providers_reject_invalid_tool_arguments(case: ProviderContractCase):
     executed: list[Any] = []
-    model = case.create_provider(_fetch(FakeResponse(200, payload=_tool_call_payload(case.response_family))))(case.model_id)
+    model = case.create_provider(_fetch(FakeResponse(200, payload=_tool_call_payload("openai" if case.provider_name == "meta" else case.response_family))))(case.model_id)
     tools = {"lookup": tool(name="lookup", schema=SCHEMA, execute=executed.append)}
     with pytest.raises(ValidationError, match='Invalid input for tool "lookup"'):
         await generate_text(model=model, prompt="weather", tools=tools)

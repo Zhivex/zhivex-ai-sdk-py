@@ -371,7 +371,8 @@ class MetaProviderTests(IsolatedAsyncioTestCase):
         )
         provider = create_meta(api_key="test", fetch=as_fetcher(fetch))
         result = await generate_text(
-            model=provider("muse-spark-1.2"),
+            model=provider.native.language_model("muse-spark-1.2"),
+            provider_options={"api_mode": "chat"},
             prompt="weather?",
             tools={"weather": weather},
             tool_choice="auto",
@@ -473,7 +474,10 @@ class MetaProviderTests(IsolatedAsyncioTestCase):
         weather = tool(name="weather", schema=WeatherInput, execute=lambda value: value.city)
         model = create_meta(api_key="test", fetch=as_fetcher(fetch)).native.language_model("muse-spark-1.2")
         stream = await model.stream(
-            ModelGenerateInput(messages=[user("weather?")], tools={"weather": weather}, tool_choice="auto")
+            ModelGenerateInput(
+                messages=[user("weather?")], tools={"weather": weather}, tool_choice="auto",
+                provider_options={"api_mode": "chat"},
+            )
         )
         events = [event async for event in stream]
 
