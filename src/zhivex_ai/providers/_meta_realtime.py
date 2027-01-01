@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -114,6 +115,7 @@ class _Step:
     calls: list[ToolCall] = field(default_factory=list)
     results: dict[str, ToolExecutionResult] = field(default_factory=dict)
     sent: int = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class MetaVoiceSession(_MetaSession):
@@ -147,8 +149,9 @@ class MetaVoiceSession(_MetaSession):
             await self.create_response()
 
     async def send_audio(self, frame: AudioFrame) -> None:
-        audio = base64.b64encode(pcm_frame(frame, 24000)).decode()
-        await self._send("input_audio_buffer.append", audio=audio)
+        if frame.data or not (frame.is_final and self._manual):
+            audio = base64.b64encode(pcm_frame(frame, 24000)).decode()
+            await self._send("input_audio_buffer.append", audio=audio)
         if frame.is_final and self._manual:
             await self._send("input_audio_buffer.commit")
 
@@ -176,16 +179,17 @@ class MetaVoiceSession(_MetaSession):
         step.results[result.tool_call_id] = result
         await self._tool_result_sent(result)
         # Meta requires outputs in call order, then one continuation per step.
-        while step.sent < len(step.calls) and step.calls[step.sent].id in step.results:
-            call_id = step.calls[step.sent].id
-            step.sent += 1
-            del self._steps[call_id]
-            await self._send("delegation.item.create", item={
-                "type": "function_call_output", "call_id": call_id,
-                "output": {"type": "text", "value": tool_output(step.results[call_id])},
-            })
-            if step.sent == len(step.calls):
-                await self._send("delegation.response.create")
+        async with step.lock:
+            while step.sent < len(step.calls) and step.calls[step.sent].id in step.results:
+                call_id = step.calls[step.sent].id
+                step.sent += 1
+                del self._steps[call_id]
+                await self._send("delegation.item.create", item={
+                    "type": "function_call_output", "call_id": call_id,
+                    "output": {"type": "text", "value": tool_output(step.results[call_id])},
+                })
+                if step.sent == len(step.calls):
+                    await self._send("delegation.response.create")
 
     async def _parse(self, payload: dict[str, Any]) -> list[RealtimeEvent]:
         kind, message = payload.get("type"), obj(payload.get("message"))
