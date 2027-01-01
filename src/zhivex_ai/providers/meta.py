@@ -591,7 +591,7 @@ def _responses_result(payload: dict[str, Any]) -> GenerateResult:
 class MetaLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: META_CAPABILITIES)

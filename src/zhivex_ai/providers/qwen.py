@@ -550,7 +550,7 @@ def _qwen_chat_message(payload: dict[str, Any], model_id: str) -> ModelMessage:
 class QwenChatLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities
@@ -820,7 +820,7 @@ def _qwen_asr_audio_data(audio: AudioInput) -> str:
 class QwenTranscriptionModel(TranscriptionModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: OPENAI_COMPAT_TRANSCRIPTION_CAPABILITIES)
@@ -888,7 +888,7 @@ class QwenTranscriptionModel(TranscriptionModel):
 class QwenSpeechModel(SpeechModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: OPENAI_COMPAT_SPEECH_CAPABILITIES)

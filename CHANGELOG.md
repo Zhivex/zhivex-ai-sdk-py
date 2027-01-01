@@ -19,6 +19,11 @@ Related documents:
 
 ## Unreleased
 
+### Fixed
+
+- Provider models and native clients no longer include API keys or tokens in `repr()`. The `api_key` attribute remains readable.
+- Gemini now sends its API key in the `x-goog-api-key` header on HTTP and Live WebSocket requests, so the key stays out of URLs and `httpx` logs. Custom `fetch` implementations, proxies and `realtime_connection_factory` hooks that read the `key` query parameter must read that header instead.
+
 ## 0.32.0 — 2026-12-16
 
 ### Changed

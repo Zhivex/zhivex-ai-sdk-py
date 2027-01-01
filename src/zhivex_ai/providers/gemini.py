@@ -974,18 +974,34 @@ def _gemini_upload_allowed_suffixes(base_url: str) -> tuple[str, ...]:
     return tuple(suffixes)
 
 
+def _gemini_auth_headers(client: Any) -> dict[str, str]:
+    """Send the API key in a header so it stays out of URLs and access logs."""
+    if not client.api_key or getattr(client, "provider", None) == "vertex" or getattr(client, "vertex", False):
+        return {}
+    return {"x-goog-api-key": client.api_key}
+
+
+def _gemini_json_headers(client: Any) -> dict[str, str]:
+    return {"content-type": "application/json", **_gemini_auth_headers(client)}
+
+
+def _gemini_url_with_query(url: str, params: dict[str, Any] | None) -> str:
+    query = urlencode(dict(params or {}))
+    return f"{url}?{query}" if query else url
+
+
 @dataclass(slots=True)
 class GeminiFilesClient(FilesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _json_url(self, path: str) -> str:
-        return f"{self.base_url}{path}?key={self.api_key}"
+        return f"{self.base_url}{path}"
 
     def _upload_url(self) -> str:
-        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/files?key={self.api_key}"
+        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/files"
 
     def _file_url(self, file_id: str) -> str:
         name = file_id.strip("/")
@@ -1009,7 +1025,7 @@ class GeminiFilesClient(FilesClient):
         start = await self.fetch(
             self._upload_url(),
             headers={
-                "content-type": "application/json",
+                **_gemini_json_headers(self),
                 "x-goog-upload-protocol": "resumable",
                 "x-goog-upload-command": "start",
                 "x-goog-upload-header-content-length": str(len(raw)),
@@ -1057,7 +1073,7 @@ class GeminiFilesClient(FilesClient):
         response = await self.fetch(
             self._json_url("/files"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1074,7 +1090,7 @@ class GeminiFilesClient(FilesClient):
         response = await self.fetch(
             self._file_url(file_id),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1095,7 +1111,7 @@ class GeminiFilesClient(FilesClient):
         response = await self.fetch(
             self._file_url(file_id),
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1111,12 +1127,12 @@ class GeminiFilesClient(FilesClient):
 @dataclass(slots=True)
 class GeminiCountTokensClient(CountTokensClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, model_id: str) -> str:
-        return f"{self.base_url}/models/{model_id}:countTokens?key={self.api_key}"
+        return f"{self.base_url}/models/{model_id}:countTokens"
 
     async def count(
         self,
@@ -1143,7 +1159,7 @@ class GeminiCountTokensClient(CountTokensClient):
             lambda: self.fetch(
                 self._url(model_id),
                 method="POST",
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body={"generateContentRequest": request},
                 timeout_ms=options.timeout_ms if options else None,
             ),
@@ -1177,15 +1193,15 @@ class GeminiCountTokensClient(CountTokensClient):
 
 @dataclass(slots=True)
 class GeminiFileSearchStoresClient(FileSearchStoresClient):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _json_url(self, path: str) -> str:
-        return f"{self.base_url}{path}?key={self.api_key}"
+        return f"{self.base_url}{path}"
 
     def _upload_url(self, store_name: str) -> str:
-        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/{store_name}:uploadToFileSearchStore?key={self.api_key}"
+        return f"{self.base_url.replace('/v1beta', '')}/upload/v1beta/{store_name}:uploadToFileSearchStore"
 
     async def create(
         self,
@@ -1199,7 +1215,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url("/fileSearchStores"),
             method="POST",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=body or {},
             timeout_ms=None,
         )
@@ -1224,11 +1240,11 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         if page_token is not None:
             params.append(f"pageToken={page_token}")
         if params:
-            url = f"{url}&{'&'.join(params)}"
+            url = f"{url}?{'&'.join(params)}"
         response = await self.fetch(
             url,
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1249,7 +1265,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1275,11 +1291,11 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
     async def delete(self, name: str, *, force: bool = False) -> bool:
         url = self._json_url(f"/{name}")
         if force:
-            url = f"{url}&force=true"
+            url = f"{url}?force=true"
         response = await self.fetch(
             url,
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1315,7 +1331,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
             self._upload_url(file_search_store_name),
             method="POST",
             headers={
-                "content-type": "application/json",
+                **_gemini_json_headers(self),
                 "x-goog-upload-protocol": "resumable",
                 "x-goog-upload-command": "start",
                 "x-goog-upload-header-content-length": str(len(raw)),
@@ -1370,7 +1386,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{file_search_store_name}:importFile"),
             method="POST",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=drop_none(
                 {
                     "fileName": file_name,
@@ -1402,11 +1418,11 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         if page_token is not None:
             params.append(f"pageToken={page_token}")
         if params:
-            url = f"{url}&{'&'.join(params)}"
+            url = f"{url}?{'&'.join(params)}"
         response = await self.fetch(
             url,
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1427,7 +1443,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1447,7 +1463,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1526,7 +1542,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
         response = await self.fetch(
             self._json_url(f"/{name}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=None,
         )
@@ -1555,7 +1571,7 @@ class GeminiFileSearchStoresClient(FileSearchStoresClient):
             await asyncio.sleep(max(poll_interval_ms, 1) / 1000)
 
 
-def _gemini_realtime_url(base_url: str, api_key: str, provider_options: dict[str, Any] | None = None) -> str:
+def _gemini_realtime_url(base_url: str, provider_options: dict[str, Any] | None = None) -> str:
     override = (provider_options or {}).get("realtime_url")
     if isinstance(override, str) and override:
         return override
@@ -1565,13 +1581,22 @@ def _gemini_realtime_url(base_url: str, api_key: str, provider_options: dict[str
     access_token = (provider_options or {}).get("access_token") or (provider_options or {}).get("accessToken")
     if access_token:
         query.setdefault("access_token", str(access_token))
-    else:
-        query.setdefault("key", api_key)
     return urlunparse((scheme, parsed.netloc, "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", "", urlencode(query), ""))
 
 
-def _gemini_realtime_headers(provider_options: dict[str, Any] | None = None) -> dict[str, str]:
-    return dict((provider_options or {}).get("headers") or {})
+def _gemini_realtime_headers(provider_options: dict[str, Any] | None = None, api_key: str | None = None) -> dict[str, str]:
+    options = provider_options or {}
+    headers = dict(options.get("headers") or {})
+    override = options.get("realtime_url")
+    if (
+        api_key
+        and not (isinstance(override, str) and override)
+        and not (options.get("access_token") or options.get("accessToken"))
+        and "key" not in (options.get("realtime_query") or {})
+        and not any(name.lower() == "x-goog-api-key" for name in headers)
+    ):
+        headers["x-goog-api-key"] = api_key
+    return headers
 
 
 def _gemini_realtime_tools(config: RealtimeSessionConfig) -> list[dict[str, Any]] | None:
@@ -2080,7 +2105,7 @@ def _content_sender(self: Any, input: ModelGenerateInput | GroundedModelGenerate
                 raise ConfigurationError("Vertex Gemini 4 Neon long decodes require API version v1beta1.")
         response = await with_retry(
             lambda: self.fetch(
-                url, headers={"content-type": "application/json"},
+                url, headers=_gemini_json_headers(self),
                 json_body={**body, "continuationToken": continuation} if continuation else body,
                 timeout_ms=input.timeout_ms, stream=stream,
             ),
@@ -2106,14 +2131,13 @@ def _content_usage(usage: dict[str, Any] | None) -> TokenUsage | None:
 class GeminiLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     def __post_init__(self) -> None:
         if self.model_id in g4.REALTIME_ONLY:
@@ -2214,7 +2238,7 @@ class GeminiLanguageModel(LanguageModel):
 class GeminiSpeechModel(SpeechModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_SPEECH_CAPABILITIES)
@@ -2224,8 +2248,7 @@ class GeminiSpeechModel(SpeechModel):
             raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     async def generate_speech(
         self,
@@ -2244,7 +2267,7 @@ class GeminiSpeechModel(SpeechModel):
         response = await with_retry(
             lambda: self.fetch(
                 self._url("generateContent"),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body=drop_none({
                     "contents": [{"role": "user", "parts": [{"text": input}]}],
                     "generationConfig": generation_config,
@@ -2314,7 +2337,7 @@ def _live_transcripts(payload: dict[str, Any], events: list[Any]) -> list[Any]:
 class GeminiTranscriptionModel(TranscriptionModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_TRANSCRIPTION_CAPABILITIES)
@@ -2324,8 +2347,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
             raise UnsupportedFeatureError(f"{self.model_id} has no dedicated speech or transcription route.")
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     async def transcribe(
         self,
@@ -2366,7 +2388,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
         response = await with_retry(
             lambda: self.fetch(
                 self._url("generateContent"),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body=body,
                 timeout_ms=options.timeout_ms if options else None,
             ),
@@ -2392,7 +2414,7 @@ class GeminiTranscriptionModel(TranscriptionModel):
 class GeminiGroundedLanguageModel(GroundedLanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_GROUNDED_CAPABILITIES)
@@ -2402,8 +2424,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
             raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
 
     def _url(self, action: str) -> str:
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{self.model_id}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{self.model_id}:{action}"
 
     def _grounding_options(self, options: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
         return options, True
@@ -2458,7 +2479,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
 class GeminiEmbeddingModel(EmbeddingModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
@@ -2478,8 +2499,8 @@ class GeminiEmbeddingModel(EmbeddingModel):
         if len(values) == 1:
             response = await with_retry(
                 lambda: self.fetch(
-                    f"{self.base_url}/models/{self.model_id}:embedContent?key={self.api_key}",
-                    headers={"content-type": "application/json"},
+                    f"{self.base_url}/models/{self.model_id}:embedContent",
+                    headers=_gemini_json_headers(self),
                     json_body=drop_none(
                         {
                             "content": {"parts": _embedding_content_parts(values[0])},
@@ -2513,8 +2534,8 @@ class GeminiEmbeddingModel(EmbeddingModel):
             )
         response = await with_retry(
             lambda: self.fetch(
-                f"{self.base_url}/models/{self.model_id}:batchEmbedContents?key={self.api_key}",
-                headers={"content-type": "application/json"},
+                f"{self.base_url}/models/{self.model_id}:batchEmbedContents",
+                headers=_gemini_json_headers(self),
                 json_body={"requests": requests},
                 timeout_ms=_provider_option_value(options, "timeout_ms", "timeoutMs"),
             ),
@@ -2530,7 +2551,7 @@ class GeminiEmbeddingModel(EmbeddingModel):
 @dataclass(slots=True)
 class GeminiImagesClient(ImagesClient):
     provider: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     base_url: str
     fetch: Fetcher
     vertex: bool = False
@@ -2538,8 +2559,7 @@ class GeminiImagesClient(ImagesClient):
     def _url(self, model: str, action: str) -> str:
         if self.vertex:
             return f"{self.base_url}/publishers/google/models/{model}:{action}"
-        separator = "&" if "?" in action else "?"
-        return f"{self.base_url}/models/{model}:{action}{separator}key={self.api_key}"
+        return f"{self.base_url}/models/{model}:{action}"
 
     async def generate(
         self,
@@ -2562,7 +2582,7 @@ class GeminiImagesClient(ImagesClient):
                 parameters.setdefault("imageSize", size)
             response = await self.fetch(
                 self._url(model_id, "predict"),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body={
                     "instances": [{"prompt": prompt, **dict((extra_body or {}).get("instance") or {})}],
                     "parameters": parameters,
@@ -2578,7 +2598,7 @@ class GeminiImagesClient(ImagesClient):
                 generation_config.setdefault("imageConfig", {})["imageSize"] = size
             response = await self.fetch(
                 self._url(model_id, "generateContent"),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body=drop_none(
                     {
                         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -2650,7 +2670,7 @@ class GeminiImagesClient(ImagesClient):
             generation_config.setdefault("imageConfig", {})["imageSize"] = size
         response = await self.fetch(
             self._url(model_id, "generateContent"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=drop_none(
                 {
                     "contents": [{"role": "user", "parts": parts}],
@@ -2728,7 +2748,7 @@ class GeminiImagesClient(ImagesClient):
 @dataclass(slots=True)
 class GeminiVideosClient(VideosClient):
     provider: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     base_url: str
     fetch: Fetcher
     vertex: bool = False
@@ -2736,14 +2756,12 @@ class GeminiVideosClient(VideosClient):
     def _url(self, model: str, action: str) -> str:
         if self.vertex:
             return f"{self.base_url}/publishers/google/models/{model}:{action}"
-        return f"{self.base_url}/models/{model}:{action}?key={self.api_key}"
+        return f"{self.base_url}/models/{model}:{action}"
 
     def _operation_url(self, name: str) -> str:
         if name.startswith("http://") or name.startswith("https://"):
             return name
-        if self.vertex:
-            return f"{self.base_url}/{name}"
-        return f"{self.base_url}/{name}?key={self.api_key}"
+        return f"{self.base_url}/{name}"
 
     async def generate(
         self,
@@ -2756,7 +2774,7 @@ class GeminiVideosClient(VideosClient):
     ) -> VideoOperation:
         response = await self.fetch(
             self._url(model, "predictLongRunning"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body={
                 "instances": [{"prompt": prompt, **dict((extra_body or {}).get("instance") or {})}],
                 "parameters": dict(config or {}),
@@ -2772,7 +2790,7 @@ class GeminiVideosClient(VideosClient):
         response = await self.fetch(
             self._operation_url(name),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json"} if name.startswith(("http://", "https://")) else _gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -2800,7 +2818,7 @@ class GeminiVideosClient(VideosClient):
         response = await self.fetch(
             uri if uri.startswith("http") else self._operation_url(uri),
             method="GET",
-            headers={"content-type": "application/octet-stream"},
+            headers={"content-type": "application/octet-stream", **({} if uri.startswith("http") else _gemini_auth_headers(self))},
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -2825,7 +2843,7 @@ class GeminiVideosClient(VideosClient):
 @dataclass(slots=True)
 class GeminiMediaClient(MediaClient):
     provider: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     base_url: str
     fetch: Fetcher
     vertex: bool = False
@@ -2833,7 +2851,7 @@ class GeminiMediaClient(MediaClient):
     def _url(self, model: str) -> str:
         if self.vertex:
             return f"{self.base_url}/publishers/google/models/{model}:generateContent"
-        return f"{self.base_url}/models/{model}:generateContent?key={self.api_key}"
+        return f"{self.base_url}/models/{model}:generateContent"
 
     async def generate_music(
         self,
@@ -2847,7 +2865,7 @@ class GeminiMediaClient(MediaClient):
         request_parts = [{"text": prompt}, *[_map_part(part) for part in (parts or [])]]
         response = await self.fetch(
             self._url(model),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=drop_none(
                 {
                     "contents": [{"role": "user", "parts": request_parts}],
@@ -2874,20 +2892,19 @@ class GeminiMediaClient(MediaClient):
 @dataclass(slots=True)
 class GeminiBatchesClient(BatchesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, path: str) -> str:
-        separator = "&" if "?" in path else "?"
-        return f"{self.base_url}/{path.lstrip('/')}{separator}key={self.api_key}"
+        return f"{self.base_url}/{path.lstrip('/')}"
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
         model = str(body.get("model") or body.get("model_id") or "gemini-2.5-flash")
         payload = {key: value for key, value in body.items() if key not in {"model", "model_id"}}
         response = await self.fetch(
             self._url(f"models/{model}:batchGenerateContent"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=payload,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -2900,7 +2917,7 @@ class GeminiBatchesClient(BatchesClient):
         payload = {key: value for key, value in body.items() if key not in {"model", "model_id"}}
         response = await self.fetch(
             self._url(f"models/{model}:batchEmbedContents"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=payload,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -2912,7 +2929,7 @@ class GeminiBatchesClient(BatchesClient):
         response = await self.fetch(
             self._url(batch_id),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -2931,7 +2948,7 @@ class GeminiBatchesClient(BatchesClient):
         response = await self.fetch(
             self._url(f"batches{('?' + query) if query else ''}"),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -2942,7 +2959,7 @@ class GeminiBatchesClient(BatchesClient):
     async def cancel(self, batch_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
         response = await self.fetch(
             self._url(f"{batch_id}:cancel"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body={},
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -2970,13 +2987,12 @@ class GeminiBatchesClient(BatchesClient):
 
 @dataclass(slots=True)
 class GeminiInteractionsClient(InteractionsClient):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
-        query = {"key": self.api_key, **dict(params or {})}
-        return f"{self.base_url}/{path.lstrip('/')}?{urlencode(query)}"
+        return _gemini_url_with_query(f"{self.base_url}/{path.lstrip('/')}", params)
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
         payload = deepcopy(body)
@@ -3005,7 +3021,7 @@ class GeminiInteractionsClient(InteractionsClient):
         async def send(body: dict[str, Any]) -> ResponseLike:
             response = await self.fetch(
                 self._url("interactions", {"alt": "sse"} if body.get("stream") else None),
-                headers={"content-type": "application/json"},
+                headers=_gemini_json_headers(self),
                 json_body=body,
                 timeout_ms=options.timeout_ms if options else None,
                 stream=bool(body.get("stream")),
@@ -3031,7 +3047,7 @@ class GeminiInteractionsClient(InteractionsClient):
                 drop_none({"stream": stream, "last_event_id": last_event_id, "alt": "sse" if stream else None}),
             ),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
             stream=bool(stream),
@@ -3083,13 +3099,12 @@ def _normalize_cached_content(payload: dict[str, Any]) -> CachedContent:
 
 @dataclass(slots=True)
 class GeminiCachedContentsClient:
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
     def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
-        query = urlencode({"key": self.api_key, **drop_none(dict(params or {}))})
-        return f"{self.base_url}/{path.lstrip('/')}?{query}"
+        return _gemini_url_with_query(f"{self.base_url}/{path.lstrip('/')}", drop_none(dict(params or {})))
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> CachedContent:
         model_id = str(body.get("model") or "").rsplit("/", 1)[-1]
@@ -3097,7 +3112,7 @@ class GeminiCachedContentsClient:
             raise UnsupportedFeatureError(f"{model_id} supports implicit caching only.")
         response = await self.fetch(
             self._url("cachedContents"),
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=deepcopy(body),
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3113,7 +3128,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url(name),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3135,7 +3150,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url("cachedContents", {"pageSize": page_size, "pageToken": page_token}),
             method="GET",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3161,7 +3176,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url(name),
             method="PATCH",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=deepcopy(body),
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3177,7 +3192,7 @@ class GeminiCachedContentsClient:
         response = await self.fetch(
             self._url(name),
             method="DELETE",
-            headers={"content-type": "application/json"},
+            headers=_gemini_json_headers(self),
             json_body=None,
             timeout_ms=options.timeout_ms if options else None,
         )
@@ -3194,7 +3209,7 @@ class GeminiCachedContentsClient:
 class GeminiRealtimeModel(RealtimeModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     realtime_url: str | None = None
@@ -3235,8 +3250,8 @@ class GeminiRealtimeModel(RealtimeModel):
             events = _gemini_realtime_parse_event(payload, background=background)
             return _live_transcripts(payload, events) if self.model_id == g4.LIVE_TRANSCRIBE else events
 
-        url = self.realtime_url or _gemini_realtime_url(self.base_url, self.api_key, resolved_config.provider_options)
-        headers = _gemini_realtime_headers(resolved_config.provider_options)
+        url = self.realtime_url or _gemini_realtime_url(self.base_url, resolved_config.provider_options)
+        headers = _gemini_realtime_headers(resolved_config.provider_options, None if self.realtime_url else self.api_key)
         factory = self.connection_factory or (lambda u, h, o: open_websocket_connection(u, headers=h, options=o))
         connection = await factory(url, headers, options)
 
@@ -3271,7 +3286,7 @@ class GeminiRealtimeModel(RealtimeModel):
         resolved_config = config or RealtimeSessionConfig()
         if self.model_id == g4.DUPLEX:
             raise UnsupportedFeatureError("Duplex requires Live Interactions authentication.")
-        url = self.auth_token_url or f"{self.base_url.replace('/v1beta', '')}/v1alpha/authTokens?key={self.api_key}"
+        url = self.auth_token_url or f"{self.base_url.replace('/v1beta', '')}/v1alpha/authTokens"
         provider_options = resolved_config.provider_options or {}
         live_connect_constraints = _gemini_realtime_live_connect_constraints(resolved_config, self.model_id)
         payload = drop_none(
@@ -3291,7 +3306,7 @@ class GeminiRealtimeModel(RealtimeModel):
             lambda: self.fetch(
                 url,
                 method="POST",
-                headers={"content-type": "application/json"},
+                headers={"content-type": "application/json"} if self.auth_token_url else _gemini_json_headers(self),
                 json_body=payload,
                 timeout_ms=options.timeout_ms if options else None,
             ),

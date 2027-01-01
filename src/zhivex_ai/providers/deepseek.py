@@ -616,7 +616,7 @@ async def _checked_fetch(
 class DeepSeekChatLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: DEEPSEEK_CHAT_CAPABILITIES)

@@ -1139,7 +1139,7 @@ def _normalize_openai_vector_store_batch(payload: dict[str, Any], *, store_id: s
 @dataclass(slots=True)
 class OpenAICompatibleFilesClient(FilesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1229,7 +1229,7 @@ class OpenAICompatibleFilesClient(FilesClient):
 @dataclass(slots=True)
 class OpenAICompatibleImagesClient(ImagesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1434,7 +1434,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
 @dataclass(slots=True)
 class OpenAICompatibleUploadsClient(UploadsClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1572,7 +1572,7 @@ class OpenAICompatibleUploadsClient(UploadsClient):
 @dataclass(slots=True)
 class OpenAICompatibleModerationsClient(ModerationsClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1601,7 +1601,7 @@ class OpenAICompatibleModerationsClient(ModerationsClient):
 @dataclass(slots=True)
 class OpenAICompatibleBatchesClient(BatchesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1683,7 +1683,7 @@ class OpenAICompatibleBatchesClient(BatchesClient):
 @dataclass(slots=True)
 class OpenAICompatibleContainersClient(ContainersClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1879,7 +1879,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
 @dataclass(slots=True)
 class OpenAICompatibleSkillsClient(SkillsClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -2097,7 +2097,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
 @dataclass(slots=True)
 class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -2800,7 +2800,7 @@ def _openai_realtime_parse_event(payload: dict[str, Any]) -> list[Any]:
 class _BaseOpenAICompatible:
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"

@@ -137,7 +137,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         async def fetch(
             url: str, *, headers: dict[str, str], json_body: dict[str, Any], timeout_ms: int | None, stream: bool = False
         ):
-            requests.append(url)
+            requests.append(headers["x-goog-api-key"])
             return FakeResponse(
                 status_code=200,
                 payload={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]},
@@ -147,7 +147,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
             provider = create_gemini(fetch=fetch)
             await generate_text(model=provider("gemini-test"), prompt="hi")
 
-        self.assertIn("key=google-key", requests[0])
+        self.assertEqual("google-key", requests[0])
 
     async def test_gemini_image_generation_client_uses_generate_content(self) -> None:
         requests: list[dict[str, Any]] = []
@@ -177,7 +177,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(result.images[0].b64_json, "iVBORw0KGgo=")
         self.assertEqual(result.images[0].media_type, "image/png")
-        self.assertIn("/models/gemini-3.1-flash-image:generateContent?key=test", requests[0]["url"])
+        self.assertIn("/models/gemini-3.1-flash-image:generateContent", requests[0]["url"])
         self.assertEqual(requests[0]["json"]["generationConfig"]["responseModalities"], ["IMAGE"])
 
     async def test_gemini_imagen_generation_client_uses_predict(self) -> None:
@@ -206,7 +206,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(result.images[0].b64_json, "img-b64")
         self.assertEqual(result.images[0].revised_prompt, "better prompt")
-        self.assertIn("/models/imagen-4.0-generate-001:predict?key=test", requests[0]["url"])
+        self.assertIn("/models/imagen-4.0-generate-001:predict", requests[0]["url"])
         self.assertEqual(requests[0]["json"]["parameters"]["sampleCount"], 2)
         self.assertEqual(requests[0]["json"]["parameters"]["aspectRatio"], "16:9")
         self.assertEqual(requests[0]["json"]["parameters"]["imageSize"], "2K")
@@ -235,7 +235,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         self.assertEqual(parts[0]["text"], "Find similar visual docs")
         self.assertEqual(parts[1]["inlineData"]["mimeType"], "application/pdf")
         self.assertEqual(parts[2]["inlineData"]["mimeType"], "image/png")
-        self.assertIn("/models/gemini-embedding-2:embedContent?key=test", requests[0]["url"])
+        self.assertIn("/models/gemini-embedding-2:embedContent", requests[0]["url"])
 
     async def test_gemini_video_client_creates_and_polls_operation(self) -> None:
         requests: list[dict[str, Any]] = []
@@ -276,7 +276,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(operation.name, "operations/video-1")
         self.assertTrue(waited.done)
-        self.assertIn(":predictLongRunning?key=test", requests[0]["url"])
+        self.assertIn(":predictLongRunning", requests[0]["url"])
         self.assertEqual(requests[0]["json"]["parameters"]["aspectRatio"], "16:9")
         self.assertEqual(waited.raw_response["generated_media"][0].url, "https://download.example.com/video.mp4")
 
@@ -309,11 +309,11 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         self.assertEqual(result.text, "lyrics")
         self.assertEqual(result.media[0].b64_data, "mp3-b64")
         self.assertEqual(result.media[0].media_type, "audio/mpeg")
-        self.assertIn("/models/lyria-3-clip-preview:generateContent?key=test", requests[0]["url"])
+        self.assertIn("/models/lyria-3-clip-preview:generateContent", requests[0]["url"])
 
         pro = await provider.media().generate_music(prompt="Create a short orchestral cue.", model="lyria-3-pro-preview")
         self.assertEqual(pro.media[0].b64_data, "mp3-b64")
-        self.assertIn("/models/lyria-3-pro-preview:generateContent?key=test", requests[1]["url"])
+        self.assertIn("/models/lyria-3-pro-preview:generateContent", requests[1]["url"])
 
     async def test_gemini_batches_and_interactions_clients(self) -> None:
         requests: list[dict[str, Any]] = []
@@ -331,7 +331,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
             requests.append({"url": url, "method": method, "json": json_body, "stream": stream})
             if "batchEmbedContents" in url:
                 return FakeResponse(status_code=200, payload={"name": "batches/embed-1", "done": False})
-            if "/interactions?" in url and method == "POST":
+            if url.endswith("/interactions") and method == "POST":
                 return FakeResponse(
                     status_code=200,
                     payload={
@@ -340,7 +340,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
                         "steps": [{"type": "model_output", "content": [{"type": "text", "text": "working"}]}],
                     },
                 )
-            if "/interactions/int-1?" in url:
+            if url.endswith("/interactions/int-1"):
                 return FakeResponse(
                     status_code=200,
                     payload={
@@ -428,7 +428,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         ):
             del headers, timeout_ms, stream, body
             requests.append({"url": url, "method": method, "json": json_body})
-            if method == "GET" and url.endswith("/cachedContents?key=test&pageSize=20"):
+            if method == "GET" and url.endswith("/cachedContents?pageSize=20"):
                 return FakeResponse(
                     status_code=200,
                     payload={"cachedContents": [{"name": "cachedContents/a", "model": "models/gemini-2.5-flash"}]},
@@ -459,8 +459,8 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         self.assertEqual(listed.cached_contents[0].name, "cachedContents/a")
         self.assertEqual(updated.expire_time, "2026-05-19T00:00:00Z")
         self.assertTrue(deleted)
-        self.assertIn("/cachedContents?key=test", requests[0]["url"])
-        self.assertIn("/cachedContents/a?key=test", requests[1]["url"])
+        self.assertIn("/cachedContents", requests[0]["url"])
+        self.assertIn("/cachedContents/a", requests[1]["url"])
         self.assertEqual(requests[3]["method"], "PATCH")
 
     async def test_gemini_maps_cached_content_provider_option(self) -> None:
@@ -590,7 +590,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         self.assertEqual(token.value, "ephemeral-token")
         self.assertIsNotNone(token.expires_at_ms)
         self.assertEqual(requests[0]["method"], "POST")
-        self.assertIn("/v1alpha/authTokens?key=test", requests[0]["url"])
+        self.assertIn("/v1alpha/authTokens", requests[0]["url"])
 
     async def test_vertex_realtime_disables_browser_token_capability(self) -> None:
         provider = create_vertex(access_token="token", project_id="proj", fetch=lambda **_: None)  # type: ignore[arg-type]
@@ -1271,7 +1271,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         self.assertEqual(result.total_billable_characters, 128)
         self.assertEqual(result.details[0].modality, "TEXT")
         self.assertEqual(requests[0]["method"], "POST")
-        self.assertIn(":countTokens?key=test", requests[0]["url"])
+        self.assertIn(":countTokens", requests[0]["url"])
         self.assertEqual(
             requests[0]["json"]["generateContentRequest"]["tools"],
             [{"googleSearch": {}}],
@@ -1332,9 +1332,9 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
             body: Any = None,
         ):
             requests.append({"url": url, "method": method, "headers": headers, "json": json_body, "body": body})
-            if method == "POST" and "/fileSearchStores?key=" in url:
+            if method == "POST" and url.endswith("/fileSearchStores"):
                 return FakeResponse(status_code=200, payload={"name": "fileSearchStores/alpha", "displayName": "Alpha"})
-            if method == "GET" and "/fileSearchStores?key=" in url and "pageSize=10" in url:
+            if method == "GET" and "/fileSearchStores?" in url and "pageSize=10" in url:
                 return FakeResponse(
                     status_code=200,
                     payload={
@@ -1342,17 +1342,17 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
                         "nextPageToken": "next-store",
                     },
                 )
-            if method == "GET" and "/fileSearchStores/alpha?key=" in url:
+            if method == "GET" and url.endswith("/fileSearchStores/alpha"):
                 return FakeResponse(status_code=200, payload={"name": "fileSearchStores/alpha", "displayName": "Alpha"})
-            if method == "DELETE" and "/fileSearchStores/alpha?key=" in url:
+            if method == "DELETE" and url.endswith("/fileSearchStores/alpha"):
                 return FakeResponse(status_code=200, payload={})
             if "upload/v1beta/fileSearchStores/alpha:uploadToFileSearchStore" in url:
                 return FakeResponse(status_code=200, payload={}, headers={"x-goog-upload-url": "https://upload.googleapis.com/store"})
             if url == "https://upload.googleapis.com/store":
                 return FakeResponse(status_code=200, payload={"name": "operations/upload-1", "done": False})
-            if method == "POST" and "/fileSearchStores/alpha:importFile?key=" in url:
+            if method == "POST" and url.endswith("/fileSearchStores/alpha:importFile"):
                 return FakeResponse(status_code=200, payload={"name": "operations/import-1", "done": False})
-            if method == "GET" and "/fileSearchStores/alpha/documents?key=" in url:
+            if method == "GET" and url.endswith("/fileSearchStores/alpha/documents"):
                 return FakeResponse(
                     status_code=200,
                     payload={
@@ -1367,7 +1367,7 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
                         "nextPageToken": "next-doc",
                     },
                 )
-            if method == "GET" and "/fileSearchStores/alpha/documents/doc-1?key=" in url:
+            if method == "GET" and url.endswith("/fileSearchStores/alpha/documents/doc-1"):
                 return FakeResponse(
                     status_code=200,
                     payload={
@@ -1377,10 +1377,10 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
                         "state": "ACTIVE",
                     },
                 )
-            if method == "DELETE" and "/fileSearchStores/alpha/documents/doc-1?key=" in url:
+            if method == "DELETE" and url.endswith("/fileSearchStores/alpha/documents/doc-1"):
                 return FakeResponse(status_code=200, payload={})
-            if method == "GET" and "/operations/upload-1?key=" in url:
-                poll_count = sum(1 for request in requests if request["method"] == "GET" and "/operations/upload-1?key=" in request["url"])
+            if method == "GET" and url.endswith("/operations/upload-1"):
+                poll_count = sum(1 for request in requests if request["method"] == "GET" and request["url"].endswith("/operations/upload-1"))
                 return FakeResponse(
                     status_code=200,
                     payload={"name": "operations/upload-1", "done": poll_count >= 2, "response": {"done": True}},
@@ -1469,11 +1469,11 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
                 return FakeResponse(status_code=200, payload={}, headers={"x-goog-upload-url": "https://upload.googleapis.com/resumable"})
             if url == "https://upload.googleapis.com/resumable":
                 return FakeResponse(status_code=200, payload={"file": {"name": "files/123", "displayName": "stub.pdf", "mimeType": "application/pdf", "sizeBytes": 12, "state": "ACTIVE", "uri": "gs://files/123"}})
-            if method == "GET" and "/files?" in url:
+            if method == "GET" and url.endswith("/files"):
                 return FakeResponse(status_code=200, payload={"files": [{"name": "files/123", "displayName": "stub.pdf", "mimeType": "application/pdf", "sizeBytes": 12, "state": "ACTIVE", "uri": "gs://files/123"}]})
-            if method == "GET" and "/v1beta/files/123?" in url:
+            if method == "GET" and url.endswith("/v1beta/files/123"):
                 return FakeResponse(status_code=200, payload={"name": "files/123", "displayName": "stub.pdf", "mimeType": "application/pdf", "sizeBytes": 12, "state": "ACTIVE", "uri": "gs://files/123"})
-            if method == "DELETE" and "/v1beta/files/123?" in url:
+            if method == "DELETE" and url.endswith("/v1beta/files/123"):
                 return FakeResponse(status_code=200, payload={})
             raise AssertionError(f"Unexpected request: {method} {url}")
 
@@ -1490,8 +1490,8 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         self.assertEqual(fetched.media_type, "application/pdf")
         self.assertTrue(deleted)
         self.assertEqual(requests[0]["headers"]["x-goog-upload-header-content-type"], "application/pdf")
-        self.assertIn("/v1beta/files/123?", requests[3]["url"])
-        self.assertIn("/v1beta/files/123?", requests[4]["url"])
+        self.assertIn("/v1beta/files/123", requests[3]["url"])
+        self.assertIn("/v1beta/files/123", requests[4]["url"])
         self.assertNotIn("/v1beta/files/files/123", requests[3]["url"])
         self.assertNotIn("/v1beta/files/files/123", requests[4]["url"])
 

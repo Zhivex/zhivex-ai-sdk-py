@@ -412,6 +412,7 @@ class RealtimeProviderTests(IsolatedAsyncioTestCase):
 
         self.assertIn("access_token=authTokens%2Fephemeral", seen[0]["url"])
         self.assertNotIn("key=server-key", seen[0]["url"])
+        self.assertNotIn("x-goog-api-key", seen[0]["headers"])
 
     async def test_gemini_live_translate_setup_and_events_are_supported(self) -> None:
         connections: list[FakeRealtimeConnection] = []

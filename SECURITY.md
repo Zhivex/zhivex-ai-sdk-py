@@ -9,6 +9,7 @@ Use the repository private advisory flow or the maintainer security channel used
 ## Secrets
 
 - Store provider API keys, cloud credentials, MCP bearer tokens, database DSNs, and webhook secrets in your secret manager.
+- Provider adapters send credentials in request headers, including Gemini's `x-goog-api-key`, and omit them from `repr()`. The credential attributes remain readable and `dataclasses.asdict()` still copies them, so do not serialize model or client objects. Forward the `x-goog-api-key` header through any proxy or custom `fetch` in front of Gemini.
 - Never put secrets in prompts, tool inputs, agent metadata, workflow state/resume values, trace artifacts, approval records, or example fixtures.
 - Pass request-scoped clients and credentials through `deps=` only when necessary. Agent and tool contexts hide dependencies from their repr and the SDK does not serialize them, but application hooks and middleware can still access the live object; never log, trace, or copy `context.deps` into durable state.
 - Use environment variables only as a process boundary, not as an audit store.

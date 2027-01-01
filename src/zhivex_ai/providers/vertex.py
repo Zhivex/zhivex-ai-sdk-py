@@ -165,7 +165,7 @@ class VertexEmbeddingModel(EmbeddingModel):
     provider: str
     model_id: str
     base_url: str
-    access_token: str
+    access_token: str = field(repr=False)
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
 

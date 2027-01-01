@@ -443,7 +443,7 @@ def _parse_generate_payload(payload: dict[str, Any]) -> GenerateResult:
 class KimiChatLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: KIMI_CHAT_CAPABILITIES)
@@ -555,7 +555,7 @@ class KimiFilesClient(OpenAICompatibleFilesClient):
 @dataclass(slots=True)
 class KimiCountTokensClient:
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
@@ -611,7 +611,7 @@ class KimiCountTokensClient:
 
 @dataclass(slots=True)
 class KimiFormulaClient:
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     provider: str = "kimi"

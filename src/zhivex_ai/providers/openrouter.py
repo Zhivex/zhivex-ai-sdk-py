@@ -54,7 +54,7 @@ def _sol_capabilities() -> ModelCapabilities:
 
 @dataclass
 class _OpenRouterSol(ChatCompletionsResultMixin):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     model_id: str = _SOL_ROUTE

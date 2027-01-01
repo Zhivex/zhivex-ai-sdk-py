@@ -1322,7 +1322,7 @@ def _build_web_search_tool(provider_options: dict[str, Any]) -> tuple[dict[str, 
 
 @dataclass(slots=True)
 class AnthropicFilesClient(FilesClient):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     anthropic_version: str
     fetch: Fetcher
@@ -1439,7 +1439,7 @@ class AnthropicFilesClient(FilesClient):
 class _AnthropicBase:
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     anthropic_version: str
     fetch: Fetcher
