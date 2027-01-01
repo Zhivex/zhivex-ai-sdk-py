@@ -97,7 +97,7 @@ class NamespacedApiTests(unittest.TestCase):
 
     def test_namespaces_do_not_expand_the_legacy_root_wildcard_contract(self) -> None:
         self.assertTrue(
-            {"evals", "experimental", "integrations", "live", "workflows"}.isdisjoint(
+            {"decisions", "evals", "experimental", "integrations", "live", "workflows"}.isdisjoint(
                 zhivex_ai.__all__
             )
         )
@@ -127,3 +127,16 @@ def test_all_normalized_realtime_event_variants_have_public_imports():
 
     for event_type in get_args(live.RealtimeEvent):
         assert getattr(live, event_type.__name__) is event_type
+
+
+def test_decisions_stay_in_their_beta_namespace():
+    from zhivex_ai import decisions
+
+    assert set(decisions.__all__) == {
+        "ChoiceAnswer", "ChoiceQuestion", "DecisionAnswer", "DecisionInput", "DecisionJSON", "DecisionModel",
+        "DecisionPart", "DecisionQuestion", "DecisionRequest", "DecisionResult", "PredicateAnswer",
+        "PredicateQuestion", "RefusalAnswer", "ScoreAnswer", "ScoreQuestion", "create_decision_model", "decide",
+    }
+    assert all(hasattr(decisions, name) for name in decisions.__all__)
+    assert set(decisions.__all__).isdisjoint(zhivex_ai.__all__)
+    assert "Beta" in decisions.__doc__

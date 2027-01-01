@@ -4,7 +4,7 @@ import asyncio
 import os
 
 from zhivex_ai import create_gemini, create_openai, create_qwen, create_vertex, create_vllm
-from zhivex_ai.experimental.decisions import ChoiceQuestion, PredicateQuestion, ScoreQuestion, create_decision_model, decide
+from zhivex_ai.decisions import ChoiceQuestion, PredicateQuestion, ScoreQuestion, create_decision_model, decide
 from zhivex_ai.experimental.providers import create_ollama
 
 PROVIDERS = {

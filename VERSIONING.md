@@ -8,7 +8,7 @@ Vertex `<publisher>/<model>` IDs that used to reach the Gemini endpoint now foll
 
 `create_bedrock` gains optional keyword arguments. Recognized model families change some request behavior, listed under [Bedrock behavior changes](docs/providers/bedrock.md#behavior-changes).
 
-The [shared decisions contract](docs/DECISIONS.md) is additive and Beta. The raw Gemini decisions client keeps its behavior.
+The [shared decisions contract](docs/DECISIONS.md) is additive and Beta, and ships only in the new `zhivex_ai.decisions` namespace. The raw Gemini decisions client keeps its behavior.
 
 The [0.32.0 candidate](docs/releases/0.32.0.md) adds model profiles and the Beta catalog surface `decisions`. Consumers matching `ModelApiSurface` exhaustively should handle this value. Exact IDs can now trigger model-specific validation. Legacy model IDs remain distinct catalog records. The SDK catalog alias `gemini-flash-latest` now resolves to 3.8 on both hosts.
 
@@ -83,6 +83,7 @@ The stable surface is defined in [STABILITY.md](./STABILITY.md) and enforced by 
 The package root is a compatibility aggregator for the current Beta release line, while focused namespaces expose optional product areas:
 
 - `zhivex_ai.evals`
+- `zhivex_ai.decisions`
 - `zhivex_ai.workflows`
 - `zhivex_ai.integrations.protocols`
 - `zhivex_ai.experimental`

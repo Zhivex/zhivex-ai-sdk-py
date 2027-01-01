@@ -1,4 +1,9 @@
-"""Shared Beta contract for single-pass decision models."""
+"""Beta cross-provider contract for single-pass decision models.
+
+Bind a model with ``create_decision_model`` and answer typed questions with
+``decide``. These symbols live only in this namespace and follow the Beta
+compatibility policy.
+"""
 
 from __future__ import annotations
 
@@ -242,3 +247,24 @@ async def decide(
         options=RetryOptions(timeout_ms=timeout_ms, max_retries=max_retries, retry_backoff_ms=retry_backoff_ms),
     )
     return await model.decide(request)
+
+
+__all__ = [
+    "ChoiceAnswer",
+    "ChoiceQuestion",
+    "DecisionAnswer",
+    "DecisionInput",
+    "DecisionJSON",
+    "DecisionModel",
+    "DecisionPart",
+    "DecisionQuestion",
+    "DecisionRequest",
+    "DecisionResult",
+    "PredicateAnswer",
+    "PredicateQuestion",
+    "RefusalAnswer",
+    "ScoreAnswer",
+    "ScoreQuestion",
+    "create_decision_model",
+    "decide",
+]

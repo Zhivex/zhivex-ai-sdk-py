@@ -176,7 +176,7 @@ The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Ki
 
 `create_bedrock` applies per-family reasoning, structured output and realtime contracts and can use the OpenAI-compatible APIs (Experimental). See the [Bedrock guide](docs/providers/bedrock.md).
 
-`decide` from `zhivex_ai.experimental.decisions` (Beta) classifies and scores input with one contract across OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM. See the [decisions guide](docs/DECISIONS.md).
+`decide` from `zhivex_ai.decisions` (Beta) classifies and scores input with one contract across OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM. See the [decisions guide](docs/DECISIONS.md).
 
 ## December model refresh
 
@@ -196,7 +196,7 @@ The catalog adds GPT-6 Astra (OpenAI and Azure deployment reference), Claude Fab
 | Foundation | Text, structured output, embeddings, grounding, normalized messages | Use directly or through agents |
 | Providers and gateway | Portable adapters, native escape hatches, fallback routing | Choose only the providers your app needs |
 | Stable orchestration | `zhivex_ai.workflows` core, stores, leases, migration, resume/fork/cancel | Adopt when the application needs durable coordination |
-| Optional extensions | `zhivex_ai.evals`, `zhivex_ai.integrations`, named workflow-engine adapters | Beta; isolate behind app-owned boundaries |
+| Optional extensions | `zhivex_ai.evals`, `zhivex_ai.decisions`, `zhivex_ai.integrations`, named workflow-engine adapters | Beta; isolate behind app-owned boundaries |
 | Incubating capabilities | `zhivex_ai.experimental`, including provider-native live experiments | Experimental; expect contract changes |
 
 ## Stability And Support

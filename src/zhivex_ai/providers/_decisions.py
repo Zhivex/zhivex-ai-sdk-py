@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 from urllib.parse import urlparse, urlunparse
 
-from .._decisions import (
+from ..decisions import (
     ChoiceAnswer,
     ChoiceQuestion,
     DecisionAnswer,

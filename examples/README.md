@@ -281,6 +281,7 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 - `observability.py` is the recommended starting point for request IDs, telemetry middleware, and gateway attempt logging.
 - Realtime examples need the runtime dependencies installed in the environment you use to run them. If you see a missing `websockets` error, run `make dev` or `pip install -e .` first.
 - The Bedrock realtime example needs Python 3.12+, `pip install "aws-sdk-bedrock-runtime[awscrt]~=0.16.0"` and AWS credentials. See the [Bedrock guide](../docs/providers/bedrock.md).
+- `shared_decisions.py` uses the Beta `zhivex_ai.decisions` API. Choose a provider with `DECISION_PROVIDER` and set `DECISION_MODEL` for Ollama and vLLM.
 - `resume_agent.py` and `mcp_tools.py` require optional extras if you want to run them against real backends.
 - `mcp_tools.py` shows the recommended high-level MCP flow with `mcp_stdio_server(...)` plus `create_mcp_tool_registry(...)`.
 - Some providers do not support every capability. The examples follow the actual adapter capabilities in this repo.

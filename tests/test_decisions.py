@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import zhivex_ai
 from zhivex_ai import (
     ConfigurationError,
     FilePart,
@@ -22,8 +21,7 @@ from zhivex_ai import (
 from zhivex_ai._http import BufferedResponse
 from zhivex_ai.catalog import default_model_catalog
 from zhivex_ai.errors import ParseError, ProviderHTTPError, ValidationError
-from zhivex_ai.experimental import decisions
-from zhivex_ai.experimental.decisions import (
+from zhivex_ai.decisions import (
     ChoiceAnswer,
     ChoiceQuestion,
     DecisionJSON,
@@ -368,8 +366,7 @@ async def test_chained_decisions_across_providers_and_custom_models():
     assert body(fetch)["state"] == {"team": "a"} and second.answers["ok"].probability == 0.7
 
 
-def test_namespace_and_catalog():
-    assert set(decisions.__all__).isdisjoint(zhivex_ai.__all__)
+def test_catalog():
     for provider, model_id in [("gemini", "gemini-decision-1"), ("gemini", "gemini-decision-2"),
                                ("vertex", "gemini-decision-2"), ("qwen", "decision-model"),
                                ("ollama", "nemotron-3.5-decision"), ("ollama", "clef-2")]:

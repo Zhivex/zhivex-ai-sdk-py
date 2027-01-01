@@ -6,7 +6,7 @@ The routes for [third-party Vertex models](docs/providers/vertex-partner-models.
 
 The [model-aware Bedrock routes](docs/providers/bedrock.md) stay Experimental with the Bedrock factory and add no exports.
 
-The [shared decisions contract](docs/DECISIONS.md) is Beta and lives in `zhivex_ai.experimental.decisions`.
+The [shared decisions contract](docs/DECISIONS.md) is Beta and lives in `zhivex_ai.decisions`.
 
 The [0.32.0 candidate](docs/releases/0.32.0.md) preserves Stable exports. The catalog gains a `decisions` surface. Gemini Decisions, Duplex WebSocket integration and provider-hosted web tools are Beta. The existing realtime contract retains its stability level. Stable `ModelPricing` adds optional `next_pricing` and `for_date()`. Bundled rates remain Beta.
 
@@ -55,7 +55,7 @@ The recommended public import paths are:
 
 - `zhivex_ai` for the Stable portable foundation, agent runtime, provider factories, gateway, and backend transport contracts
 - `zhivex_ai.evals` for Beta evaluation APIs
-- `zhivex_ai.experimental.decisions` for the Beta cross-provider decisions contract
+- `zhivex_ai.decisions` for the Beta cross-provider decisions contract
 - `zhivex_ai.workflows` for the Stable declarative and durable workflow core plus clearly identified Beta named-engine factories
 - `zhivex_ai.integrations.protocols` for Beta A2A, AG-UI, and Responses-compatible hosting
 - `zhivex_ai.live` for Stable normalized realtime sessions and live-agent orchestration
@@ -122,7 +122,7 @@ These APIs are supported and documented, but they may still change between minor
 
 - Meta Model API native extensions: `meta_hosted_tool`, `meta_web_search_tool`, `meta_tool_search_tool`, Files, raw Responses, hosted tools, and multimodal/native extras. These remain Beta even though `create_meta` and the Standard `muse-spark-1.2` portable text/tool/application-supplied retrieval contract are Stable.
 - Middleware helpers. `create_file_generate_cache(...)` preserves its JSON format but now publishes complete entries with same-directory atomic replacement. Corrupt, truncated, symlinked, non-regular, or incompatible entries raise `ValidationError`; they are not cache misses. This Beta guarantee is limited to application-owned local filesystems with atomic `os.replace(...)` semantics.
-- Shared decisions: `create_decision_model`, `decide` and their question and answer types in `zhivex_ai.experimental.decisions`. See the [decisions guide](docs/DECISIONS.md).
+- Shared decisions: `create_decision_model`, `decide` and their question and answer types in `zhivex_ai.decisions`. See the [decisions guide](docs/DECISIONS.md).
 - The Stable catalog types accept optional combined context, input and output token limits and cache-write pricing. The December entries carry offline contract evidence for the operations in the [model refresh](docs/MODEL_REFRESH_2026_12_08.md).
 - Maintained catalog snapshot: `default_model_catalog` remains Beta; its entries, recommendations, lifecycle, sources, capabilities, and prices may change. Construction rejects identifier collisions, catalog reads are defensive, recommendations do not imply capabilities, and the default snapshot does not constitute live certification or automatic provider discovery.
 - Provider agent capability metadata: `get_agent_capabilities`, `get_agent_support_tier`; the returned capability types are Stable, while provider discovery metadata remains Beta

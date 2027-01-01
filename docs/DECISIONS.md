@@ -1,10 +1,10 @@
 # Decisions (Beta)
 
-Decision models answer typed questions about one shared input in a single pass and return probabilities instead of generated text. `zhivex_ai.experimental.decisions` gives OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM one contract. It is Beta and may change between minor releases.
+Decision models answer typed questions about one shared input in a single pass and return probabilities instead of generated text. `zhivex_ai.decisions` gives OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM one contract. It is Beta and may change between minor releases.
 
 ```python
 from zhivex_ai import create_openai
-from zhivex_ai.experimental.decisions import (
+from zhivex_ai.decisions import (
     ChoiceQuestion, PredicateQuestion, ScoreQuestion, create_decision_model, decide,
 )
 

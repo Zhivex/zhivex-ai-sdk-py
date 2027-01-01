@@ -28,7 +28,7 @@ The core includes:
 The repository also contains extension areas for teams that need them. They do not expand the core product promise and should be imported from their focused namespaces:
 
 - `zhivex_ai.evals`: evaluation fixtures, experiments, metrics, gates, and artifacts
-- `zhivex_ai.experimental.decisions`: Beta cross-provider classification and scoring
+- `zhivex_ai.decisions`: Beta cross-provider classification and scoring
 - `zhivex_ai.workflows`: declarative workflows, durable graphs, checkpoints, leases, and external-engine adapter contracts
 - `zhivex_ai.integrations.protocols`: A2A, AG-UI, and Responses-compatible hosting adapters
 - `zhivex_ai.live`: Stable normalized realtime and live-agent contracts

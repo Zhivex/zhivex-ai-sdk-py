@@ -199,6 +199,7 @@ def _smoke_code(expected_version: str) -> str:
         )
         from zhivex_ai.experimental import stream_live_agent as experimental_stream_live_agent
         from zhivex_ai.live import stream_live_agent as stable_stream_live_agent
+        from zhivex_ai.decisions import PredicateQuestion, create_decision_model
         from zhivex_ai.integrations.protocols import A2AAgentExecutor, ProtocolLimits, create_a2a_agent_card
         from zhivex_ai.integrations.responses import InMemoryResponsesEventStore, ResponsesAgentHost
         from zhivex_ai.providers.base import ProviderAdapter
@@ -256,6 +257,8 @@ def _smoke_code(expected_version: str) -> str:
         assert "create_responses_app" in zhivex_ai.__all__
         assert experimental_stream_live_agent is zhivex_ai.stream_live_agent
         assert stable_stream_live_agent is zhivex_ai.stream_live_agent
+        assert create_decision_model(create_openai(api_key="smoke")).model_id == "gpt-6-luna"
+        assert PredicateQuestion("ok?").type == "predicate"
         assert "stream_live_agent" in STABLE_EXPORTS
         assert resources.files("zhivex_ai").joinpath("py.typed").is_file()
         assert resources.files("zhivex_ai").joinpath("__init__.pyi").is_file()

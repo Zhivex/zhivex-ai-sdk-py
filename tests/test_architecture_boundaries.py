@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "zhivex_ai"
 _EXTENSION_LAYERS = {
     "cli", "skill_cli", "responses_host", "evals", "workflow", "workflow_adapters",
-    "workflow_graph", "workflow_state", "workflows", "experimental", "hosting",
+    "workflow_graph", "workflow_state", "workflows", "experimental", "hosting", "decisions",
 }
 _FOUNDATION_MODULES = {
     "types", "errors", "schema", "messages", "runtime", "transport", "_http",
