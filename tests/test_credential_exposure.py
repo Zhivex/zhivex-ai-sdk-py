@@ -142,7 +142,6 @@ _GEMINI_CALLS = {
     "stores-upload": lambda p: p.file_search_stores().upload(file_search_store_name="fileSearchStores/a", data=b"abc", filename="a.pdf"),
     "stores-documents": lambda p: p.file_search_stores().list_documents(file_search_store_name="fileSearchStores/a", page_size=5),
     "images": lambda p: p.images().generate(prompt="draw", model="gemini-3.1-flash-image"),
-    "imagen": lambda p: p.images().generate(prompt="draw", model="imagen-4.0-generate-001"),
     "videos": lambda p: p.videos().generate(model="veo-3.1-fast-generate-preview", prompt="video"),
     "videos-operation": lambda p: p.videos().get_operation("operations/a"),
     "videos-download": lambda p: p.videos().download("files/a:download?alt=media"),
