@@ -1730,7 +1730,7 @@ These are useful when wiring the SDK into web servers, SSE endpoints, or custom 
 
 `parse_ui_message_request(...)`, `deserialize_ui_message(...)`, `from_ui_message(...)` and `from_ui_messages(...)` accept the `user`, `assistant` and `tool` roles by default. Supply system instructions on the server with `system=`. Use `allowed_roles` to narrow the set, for example `allowed_roles=["user"]`, or to include `"system"` for trusted input. Malformed input raises `ParseError`; a rejected role in `from_ui_message(...)` raises `ValidationError`.
 
-`to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` replace stream errors with a generic message. Pass `error_mapper=` to return a client-safe message and log the original error. `collect_ui_message(...)` returns the latest assistant message of the current turn.
+`to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` replace stream errors with a generic message. Pass `error_mapper=` to return a client-safe message and log the original error. Pass the `stream_object(...)` result itself so that JSON and schema failures also produce an error chunk. `collect_ui_message(...)` returns the latest assistant message of the current turn.
 
 For production-style FastAPI integration patterns, see [PRODUCTION_APIS.md](./PRODUCTION_APIS.md) and the reference apps in [`examples/integrations/`](./examples/integrations/).
 
