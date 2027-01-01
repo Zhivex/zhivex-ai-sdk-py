@@ -367,7 +367,7 @@ Tool support now follows the same rule everywhere:
 - `N/A` in the portable table means model construction through `provider(...)` is disabled for that provider; native capability values belong to the separate `Native Extras` table.
 - Provider-specific hosted tools, raw Responses settings, Gemini built-in tools, and similar knobs must go through `provider.native.*`.
 - First-class hosted tool definitions are the preferred native path for OpenAI, Azure OpenAI, Gemini, Vertex, and Anthropic. Legacy raw `provider_options` payloads remain accepted where already supported for backward compatibility.
-- A forced `tool_choice` (`"required"` or `ToolChoiceName(...)`) applies only to the first step of a multi-step run. Later steps and agent handoffs use the provider default. `"auto"` and `"none"` apply to every step.
+- A forced `tool_choice` (`"required"` or `ToolChoiceName(...)`) applies only to the first step of a multi-step run. Later steps and agent handoffs use the provider default. `"auto"` and `"none"` apply to every step. `resume_agent_run(...)` does not inherit `tool_choice`; omit it on resume unless the first resumed step should force a tool again.
 - With `ToolExecutionOptions(parallel=True, stop_on_error=True)`, the first tool failure stops queued tools and cancels running siblings.
 - Hosted tools now fail fast in the shared foundation layer when they target the wrong provider, request an unsupported hosted-tool class, or use hosted-only combinations such as unsupported `tool_choice="none"` / `ToolChoiceName(...)`.
 - The `Agent Capabilities` table above is beta metadata. It documents the current hosted-tool and provider-managed approval story, but it is not a stable promise that every provider will keep identical semantics release to release.
