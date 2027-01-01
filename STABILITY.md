@@ -244,3 +244,7 @@ Gemini Voices types use the documented focused Beta namespace `zhivex_ai.experim
 ## Token usage breakdown
 
 The Stable `TokenUsage` type adds optional `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` fields. `TokenPricing` adds matching optional cache rates under its existing classification.
+
+## Provider factory controls
+
+The Stable `create_gemini` factory adds the optional keyword argument `store`, and the Stable `create_anthropic` factory adds `prefix_mismatch_behavior`. Both follow the Stable compatibility policy. See the [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding).

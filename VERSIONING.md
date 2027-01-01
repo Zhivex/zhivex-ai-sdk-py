@@ -209,3 +209,13 @@ The gateway records `"content-filter"` results as refusals. `GatewayConfig.strea
 `TokenUsage` adds `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` as trailing optional fields that default to `None`. Existing constructors and persisted payloads keep working, and older readers ignore the extra keys. `dataclasses.asdict(usage)` now returns six keys. `TokenPricing` adds two trailing optional cache rates.
 
 `input_tokens` and `output_tokens` are inclusive on every provider. For Gemini and Vertex, `output_tokens` now includes thinking tokens. For Anthropic and Bedrock, `input_tokens` and `total_tokens` now include cached input. To recover the earlier exclusive counts, subtract `reasoning_tokens` from Gemini `output_tokens`, or subtract `cached_input_tokens` and `cache_write_input_tokens` from Anthropic and Bedrock `input_tokens`. Usage stored before this change keeps its original counts.
+
+## Provider factory controls and reasoning continuity
+
+`create_gemini(store=...)` and `create_anthropic(prefix_mismatch_behavior=...)` are additive keyword-only arguments. Existing calls keep working.
+
+- `create_gemini()` now sends `store=false` on Generate Content requests. Pass `store=None` to omit the field and follow the project setting, as before.
+- `prefix_mismatch_behavior` defaults to `None`, which leaves Anthropic requests unchanged.
+- OpenAI, Azure OpenAI, OpenRouter, Meta, Qwen, vLLM and Ollama replay reasoning from earlier turns, which adds input tokens. Drop reasoning parts from history to avoid that.
+- On GPT-6.2 and later, `system` travels as a `developer` message. Set `provider_options["instructions"]` on a native model to keep the top-level field.
+- Meta Muse tool loops use stateless Responses. Set `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions.
