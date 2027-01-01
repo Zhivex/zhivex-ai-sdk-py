@@ -349,6 +349,20 @@ async def test_chat_route_keeps_kimi_reasoning(streaming):
     assert ("stream_options" in first) == streaming
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_chat_route_replays_reasoning_only_to_the_same_model(streaming):
+    turn = {"content": "a", "reasoning_content": "hm"}
+    first = (sse({"choices": [{"delta": turn, "finish_reason": "stop"}]}) if streaming
+             else json_response({"choices": [{"message": turn, "finish_reason": "stop"}]}))
+    fetch = AsyncMock(side_effect=[first, chat(), chat()])
+    result = await run(streaming, model=hosted(fetch, KIMI), prompt="q")
+    history = [*result.messages, user("next")]
+    await generate_text(model=hosted(fetch, "us.moonshotai.kimi-k3.2-flash"), messages=history)
+    assert body(fetch)["messages"][1]["reasoning_content"] == "hm"
+    await generate_text(model=hosted(fetch, "global.moonshotai.kimi-k3"), messages=history)
+    assert body(fetch)["messages"][1] == {"role": "assistant", "content": "a"}
+
+
 async def test_chat_route_options():
     fetch = AsyncMock(side_effect=[chat(), chat(), BufferedResponse(400, b"{}")])
     marked = user([TextPart(text="q", provider_metadata={"cache_control": True})])

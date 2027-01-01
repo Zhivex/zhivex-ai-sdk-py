@@ -17,12 +17,14 @@ from ..messages import is_callable_tool_definition, serialize_json_value, valida
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
 from ..types import (
+    GenerateResult,
     ImagePart,
     ModelCapabilities,
     ModelGenerateInput,
     ModelMessage,
     ProviderDataPart,
     StreamEvent,
+    StreamProviderDataEvent,
     TextPart,
     ToolCallPart,
     ToolChoiceName,
@@ -36,6 +38,7 @@ from ._stateless_responses import ResponsesProfile, StatelessResponsesModel
 from ._url_security import validate_provider_url
 
 ApiKey = str | Callable[[], str | Awaitable[str]]
+_CHAT_ROUTE = "bedrock:chat-completions"
 _REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-\d+")
 
 
@@ -84,7 +87,8 @@ def _chat_messages(messages: list[ModelMessage], profile: BedrockProfile) -> lis
         parts: list[Any] = []
         for part in message.parts:
             if isinstance(part, ProviderDataPart) and (
-                profile.family != "kimi" or not isinstance(part.data, dict) or "route_id" in part.data
+                profile.family != "kimi" or not isinstance(part.data, dict)
+                or part.data.get("route_id") != _CHAT_ROUTE or part.data.get("model_id") != profile.model
             ):
                 continue
             if isinstance(part, ToolCallPart):
@@ -175,10 +179,34 @@ class BedrockChatModel(ChatCompletionsResultMixin):
         return await with_retry(request, max_retries=input.max_retries or 0,
                                 retry_backoff_ms=250 if input.retry_backoff_ms is None else input.retry_backoff_ms)
 
+    def _tag(self, data: dict[str, Any]) -> dict[str, Any]:
+        return {**data, "route_id": _CHAT_ROUTE, "model_id": self.profile.model}
+
+    async def generate(self, input: ModelGenerateInput) -> GenerateResult:
+        result = await super().generate(input)
+        for message in result.messages or []:
+            for part in message.parts:
+                if isinstance(part, ProviderDataPart):
+                    part.data = self._tag(part.data)
+        return result
+
     async def stream(self, input: ModelGenerateInput) -> AsyncIterable[StreamEvent]:
         if is_native(input) and not self.profile.streams_structured:
             return buffered_events(await self.generate(input))
-        return await super().stream(input)
+        events = await super().stream(input)
+
+        async def tagged() -> AsyncIterable[StreamEvent]:
+            try:
+                async for event in events:
+                    if isinstance(event, StreamProviderDataEvent):
+                        event = replace(event, data=self._tag(event.data))
+                    yield event
+            finally:
+                close = getattr(events, "aclose", None)
+                if close is not None:
+                    await close()
+
+        return tagged()
 
 
 @dataclass
