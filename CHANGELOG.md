@@ -19,6 +19,21 @@ Related documents:
 
 ## Unreleased
 
+### Added
+
+- Added [20 catalog routes](docs/MODEL_REFRESH_2027_01_01.md), including Gemini Helium, Kimi K3.2 Flash, Claude Opus and Sonnet 5.6, GPT-6.2 Cyber, GPT-6 Astra healthcare and law configurations, GPT-Live 1.2, Qwen4 35B A3B, Muse Wonder and Ember, Vertex Live Translate 4, and direct OpenAI and Gemini embeddings.
+- Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
+
+### Changed
+
+- Unprofiled OpenAI, Kimi, Anthropic and Gemini IDs inherit a [family-based contract](docs/MODEL_REFRESH_2027_01_01.md#family-based-fallback). General GPT-6.2 and later IDs keep tools and structured output. Specialized GPT-6 variants get a conservative text and structured-output profile.
+- Claude 5.6 and later reject forced tool choice, release client tool calls only after a `tool_use` stop, and read JSON output from the last text block. `schema_enforcement_failed` maps to `error`.
+- Marked four retired and eight retiring Qwen models and deprecated Azure `gpt-image-1.5` and `gpt-image-2`. Gateways using the default catalog skip the retired Qwen IDs.
+
+### Fixed
+
+- `deepseek-chat` now recommends `deepseek-flash` instead of the deprecated `deepseek-v4-flash`.
+
 ## 0.32.0 — 2026-12-16
 
 ### Changed

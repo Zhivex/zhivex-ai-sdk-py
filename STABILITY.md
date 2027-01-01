@@ -1,5 +1,7 @@
 # Stability
 
+The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) preserves Stable exports. Stable `ModelCatalogEntry` adds the optional `retirement_date` field. Bundled dates and new model entries remain Beta.
+
 The [0.32.0 candidate](docs/releases/0.32.0.md) preserves Stable exports. The catalog gains a `decisions` surface. Gemini Decisions, Duplex WebSocket integration and provider-hosted web tools are Beta. The existing realtime contract retains its stability level. Stable `ModelPricing` adds optional `next_pricing` and `for_date()`. Bundled rates remain Beta.
 
 The [0.31.0 release](docs/releases/0.31.0.md) preserves the Stable exports,

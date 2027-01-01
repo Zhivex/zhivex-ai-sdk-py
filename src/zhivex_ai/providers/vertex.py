@@ -510,15 +510,17 @@ def create_vertex(
         capabilities = VERTEX_REALTIME_CAPABILITIES
 
         def __init__(self, model_id: str) -> None:
-            if model_id in {*g4.THINKING_LEVELS, g4.LIVE, g4.LIVE_TRANSLATE, *_VERTEX_FILE_TRANSCRIBE}:
+            if model_id in {*g4.THINKING_LEVELS, g4.LIVE, *_VERTEX_FILE_TRANSCRIBE}:
                 raise UnsupportedFeatureError(f"{model_id} has no documented Vertex realtime route.")
+            if model_id == g4.LIVE_TRANSLATE and not realtime_url and not express and location != "global":
+                raise ConfigurationError(f"Vertex {model_id} requires location global.")
             self.model_id = model_id
             if model_id in _VERTEX_LIVE_TRANSCRIBE:
                 self.capabilities = replace(
                     VERTEX_REALTIME_CAPABILITIES, realtime_audio_output=False, realtime_tools=False,
                     audio_output=False, vision=False, reasoning=False,
                 )
-            elif model_id == "gemini-3.5-live-translate-preview":
+            elif model_id in ("gemini-3.5-live-translate-preview", g4.LIVE_TRANSLATE):
                 self.capabilities = replace(
                     VERTEX_REALTIME_CAPABILITIES, realtime_tools=False, vision=False, reasoning=False,
                 )
@@ -549,6 +551,11 @@ def create_vertex(
                 if is_transcribe:
                     raise ValidationError("Live Transcribe accepts audio input only.")
                 return _gemini_realtime_build_text(text, session_config, self.model_id)
+
+            def build_tool_result(result, session_config):
+                if self.model_id == g4.LIVE_TRANSLATE:
+                    raise UnsupportedFeatureError(f"{self.model_id} does not support realtime tools.")
+                return _gemini_realtime_build_tool_result(result, session_config)
             setup["setup"]["model"] = (self.model_id if self.model_id.startswith("projects/") else
                 f"projects/{resolved_project}/locations/{location}/publishers/google/models/{self.model_id}")
             url = realtime_url or resolved_config.provider_options.get("realtime_url") if resolved_config.provider_options else realtime_url
@@ -570,7 +577,7 @@ def create_vertex(
                     parse_event=parse_event,
                     build_audio_payloads=_gemini_realtime_build_audio,
                     build_text_payloads=build_text,
-                    build_tool_result_payloads=_gemini_realtime_build_tool_result,
+                    build_tool_result_payloads=build_tool_result,
                     build_update_payloads=lambda session_config: _gemini_realtime_build_update(session_config, self.model_id),
                     build_initial_payloads=lambda session_config: [setup],
                 ),
@@ -588,9 +595,9 @@ def create_vertex(
     def google_language_base(model_id: str) -> str:
         if model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model_id} has no documented Vertex language route.")
-        if model_id in g4.THINKING_LEVELS and not base_url and not express and location not in {"global", "us", "eu"}:
-            raise ConfigurationError(f"Vertex {model_id} requires location global, us, or eu.")
-        if model_id == g4.NEON and not explicit_version and not base_url:
+        if model_id in g4.THINKING_LEVELS and not base_url and not express and location not in g4.vertex_locations(model_id):
+            raise ConfigurationError(g4.vertex_location_error(model_id))
+        if model_id in g4.NEON_FAMILY and not explicit_version and not base_url:
             return resolved_base.replace("/v1", "/v1beta1", 1)
         return resolved_base.rstrip("/")
 

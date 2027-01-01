@@ -211,6 +211,7 @@ class ModelCatalogEntry:
     context_window_tokens: int | None = None
     max_input_tokens: int | None = None
     max_output_tokens: int | None = None
+    retirement_date: str | None = None
 
     def __setstate__(self, state: list[Any]) -> None:
         _restore_catalog_fields(self, state)
@@ -284,6 +285,13 @@ class ModelCatalogEntry:
             except ValueError as error:
                 raise ValidationError(
                     "verified_at must use ISO YYYY-MM-DD format."
+                ) from error
+        if self.retirement_date is not None:
+            try:
+                date.fromisoformat(self.retirement_date)
+            except (TypeError, ValueError) as error:
+                raise ValidationError(
+                    "retirement_date must use ISO YYYY-MM-DD format."
                 ) from error
         if self.replacement_model_id == model_id:
             raise ValidationError("replacement_model_id must differ from model_id.")
@@ -827,8 +835,229 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         )
 
 
+_JANUARY_VERIFIED_AT = "2027-01-01"
+_OPENAI_PRICING = "https://developers.openai.com/api/docs/pricing"
+_QWEN_LIFECYCLE = "https://www.alibabacloud.com/help/en/model-studio/model-depreciation"
+_META_PRICING = "https://dev.meta.ai/docs/pricing-rate-limits"
+
+
+def _january_model_refresh() -> Iterable[ModelCatalogEntry]:
+    general: tuple[RecommendedUse, ...] = ("chat", "reasoning", "tools", "vision")
+
+    def entry(provider: str, model_id: str, **options: Any) -> ModelCatalogEntry:
+        options.setdefault("support_evidence", "offline-contract")
+        return _entry(provider, model_id, verified_at=_JANUARY_VERIFIED_AT, **options)
+
+    gpt6_limits = {"context_window_tokens": 1_050_000, "max_input_tokens": 922_000, "max_output_tokens": 128_000}
+    yield entry(
+        "openai", "gpt-6.2-cyber", availability="limited",
+        recommended_for=("reasoning",),
+        source_urls=("https://developers.openai.com/api/docs/models/gpt-6.2-cyber",),
+        capabilities=_capabilities(streaming=True, structured_output=True, json_mode=True, reasoning=True),
+        pricing=ModelPricing(
+            "USD", _OPENAI_PRICING, 40, 200, 2, effective_from="2026-12-21",
+            long_context_threshold_tokens=272_000, long_context_input_per_1m_tokens=80,
+            long_context_output_per_1m_tokens=300, cache_write_per_1m_tokens=50,
+        ),
+        **gpt6_limits,
+    )
+    # These configurations publish only promotional rates, so pricing stays unset.
+    for model_id, anchor in (
+        ("gpt-6.3-astra-healthcare", "healthcare"), ("gpt-6.3-astra-law", "legal"), ("gpt-6.2-astra-law", "legal"),
+    ):
+        yield entry(
+            "openai", model_id, availability="limited", recommended_for=general,
+            source_urls=(f"{_OPENAI_PRICING}#{anchor}-model-configurations",),
+            capabilities=replace(_OPENAI_LANGUAGE, web_search=True),
+        )
+    yield entry(
+        "openai", "gpt-live-1.2", api_surface="live", recommended_for=("audio", "realtime"),
+        capabilities=_REALTIME, source_urls=("https://developers.openai.com/api/docs/models/gpt-live-1.2",),
+    )
+    for model_id, rate in (("text-embedding-3-small", 0.02), ("text-embedding-3-large", 0.13)):
+        source = f"https://developers.openai.com/api/docs/models/{model_id}"
+        yield entry(
+            "openai", model_id, api_surface="embedding", recommended_for=("embedding", "retrieval"),
+            support_evidence="catalog-only", capabilities=_EMBEDDING, source_urls=(source,),
+            pricing=ModelPricing("USD", source, rate),
+        )
+    yield entry(
+        "azure-openai", "gpt-image-2.6-flare", api_surface="image", recommended_for=("vision",),
+        support_evidence="catalog-only", capabilities=_IMAGE, source_urls=_AZURE_MODELS,
+    )
+    for page, input_rate, output_rate, cached, write in (
+        ("opus-5-6", 4, 20, 0.20, 5), ("sonnet-5-6", 2, 10, 0.10, 2.5),
+    ):
+        yield entry(
+            "anthropic", f"claude-{page}", recommended_for=general,
+            source_urls=(f"https://platform.claude.com/docs/en/models/{page}/overview",),
+            capabilities=_ANTHROPIC_LANGUAGE, context_window_tokens=1_000_000, max_output_tokens=128_000,
+            pricing=ModelPricing(
+                "USD", _ANTHROPIC_PRICING, input_rate, output_rate, cached,
+                effective_from="2026-12-21", cache_write_per_1m_tokens=write,
+            ),
+        )
+    helium = replace(_GEMINI_LANGUAGE, embeddings=False, parallel_tool_calls=True)
+    yield entry(
+        "gemini", "gemini-helium", recommended_for=general, capabilities=helium,
+        source_urls=("https://aistudio.google.com/docs/models/gemini-helium",),
+        context_window_tokens=1_048_576, max_output_tokens=1_048_576,
+        pricing=ModelPricing("USD", f"{_GEMINI_PRICING}#gemini-helium", 1.5, 7.5, 0.075, effective_from="2026-12-18"),
+    )
+    yield entry(
+        "vertex", "gemini-helium", recommended_for=general, capabilities=helium, regions=("global", "us"),
+        source_urls=("https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium",),
+        context_window_tokens=1_048_576, max_output_tokens=1_048_576,
+    )
+    yield entry(
+        "vertex", "gemini-4-live-translate", api_surface="realtime", regions=("global",),
+        recommended_for=("audio", "realtime", "translation"),
+        capabilities=replace(_VERTEX_LIVE, realtime_tools=False, vision=False, reasoning=False),
+        source_urls=("https://docs.cloud.google.com/gemini/platform/models/gemini/4-live-translate",),
+        max_input_tokens=16_384, max_output_tokens=32_768,
+    )
+    for model_id, anchor, rate, limit in (
+        ("gemini-embedding-2", "gemini-embedding-2", 0.20, 8_192),
+        ("gemini-embedding-001", "gemini-embedding", 0.15, 2_048),
+    ):
+        yield entry(
+            "gemini", model_id, api_surface="embedding", recommended_for=("embedding", "retrieval"),
+            support_evidence="catalog-only", capabilities=_EMBEDDING, max_input_tokens=limit,
+            source_urls=("https://ai.google.dev/gemini-api/docs/embeddings",),
+            replacement_model_id="gemini-embedding-2" if model_id == "gemini-embedding-001" else None,
+            pricing=ModelPricing("USD", f"{_GEMINI_PRICING}#{anchor}", rate),
+        )
+    kimi_source = "https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart"
+    yield entry(
+        "kimi", "kimi-k3.2-flash", recommended_for=("speed", "reasoning", "tools", "vision"),
+        source_urls=(kimi_source,), context_window_tokens=1_048_576,
+        capabilities=replace(_KIMI_LANGUAGE, parallel_tool_calls=True, files=True),
+        pricing=ModelPricing("USD", kimi_source, 0.30, 1.20, 0.006),
+    )
+    yield entry(
+        "qwen", "qwen4-35b-a3b", recommended_for=general,
+        source_urls=("https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b",),
+        capabilities=replace(_QWEN_LANGUAGE, parallel_tool_calls=True, files=True, web_search=True),
+        context_window_tokens=1_000_000, max_output_tokens=262_144,
+    )
+    muse = replace(_META_LANGUAGE, audio_input=True, web_search=True)
+    yield entry(
+        "meta", "muse-wonder-1.0", availability="preview", recommended_for=general, capabilities=muse,
+        source_urls=("https://dev.meta.ai/docs/muse-wonder",), context_window_tokens=1_048_576,
+        pricing=ModelPricing("USD", _META_PRICING, 4, 20, 0.20),
+    )
+    for model_id, pricing in (
+        ("muse-ember-1.1", ModelPricing("USD", _META_PRICING, 0.07, 0.35, 0.002)),
+        ("muse-ember-1.0", ModelPricing(
+            "USD", _META_PRICING, 0.10, 0.50, 0.004, long_context_threshold_tokens=200_000,
+            long_context_input_per_1m_tokens=0.30, long_context_output_per_1m_tokens=1.50,
+        )),
+    ):
+        yield entry(
+            "meta", model_id, recommended_for=("speed", "tools", "vision"), capabilities=muse,
+            source_urls=("https://dev.meta.ai/docs/muse-ember",), pricing=pricing,
+            context_window_tokens=1_048_576, max_output_tokens=524_288,
+        )
+
+
+# Retirement dates as published by each host, in the host's own calendar.
+_RETIREMENT_DATES: dict[str, dict[str, tuple[str, ...]]] = {
+    "openai": {
+        "2026-10-23": ("gpt-image-1",),
+        "2026-12-01": ("gpt-image-1.5",),
+        "2027-01-14": ("gpt-4o-mini",),
+        "2027-01-20": ("gpt-realtime",),
+        "2027-02-10": ("gpt-image-2",),
+        "2027-04-01": ("gpt-5.4-nano",),
+        "2027-06-01": ("gpt-realtime-2", "gpt-live-1"),
+    },
+    "azure-openai": {
+        "2027-01-20": ("gpt-realtime-2",),
+        "2027-03-01": ("gpt-image-1.5", "gpt-image-2"),
+        "2027-09-02": ("gpt-5.4",),
+        "2027-09-21": ("gpt-5.4-mini", "gpt-5.4-nano"),
+        "2027-10-26": ("gpt-5.5",),
+        "2027-11-04": ("gpt-image-2.6-flare",),
+        "2028-01-11": ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-astra"),
+        "2028-02-09": ("text-embedding-3-large", "text-embedding-3-small"),
+    },
+    "gemini": {
+        "2026-05-25": ("gemini-3.1-flash-lite-preview",),
+        "2026-06-25": ("gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview"),
+        "2026-10-22": ("veo-3.1-generate-preview", "veo-3.1-fast-generate-preview", "gemini-omni-flash-preview"),
+        "2026-12-01": ("gemini-2.5-pro", "gemini-2.5-flash"),
+        "2026-12-10": ("gemini-omni-1.1-flash",),
+        "2026-12-15": ("gemini-4-argon",),
+        "2027-01-30": ("gemini-3.1-flash-tts-preview",),
+        "2027-05-07": ("gemini-3.1-flash-lite",),
+        "2028-05-14": ("gemini-embedding-001",),
+    },
+    "vertex": {
+        "2026-10-20": ("gemini-2.5-pro", "gemini-2.5-flash"),
+        "2027-01-28": ("gemini-3.6-flash", "gemini-3.7-flash"),
+        "2027-03-15": ("gemini-2.5-flash-image",),
+        "2027-03-31": ("gemini-live-2.5-flash-native-audio",),
+    },
+    "qwen": {
+        "2026-08-05": ("qwen3.8-max-preview",),
+        "2026-10-10": (
+            "qwen3-coder-plus", "qwen3-tts-instruct-flash", "qwen3-tts-instruct-flash-2026-01-26",
+            "qwen3-asr-flash-2026-02-10",
+        ),
+        "2026-11-25": ("qwen4-max-preview",),
+        "2027-01-19": ("qwen3.5-plus", "qwen3.5-plus-2026-04-20"),
+        "2027-03-01": (
+            "qwen-plus", "qwen-flash", "qwen3-coder-flash", "qwen3-asr-flash",
+            "qwen3-asr-flash-realtime", "qwen3-tts-flash",
+        ),
+    },
+    "deepseek": {"2026-07-24": ("deepseek-chat", "deepseek-reasoner")},
+    "meta": {"2026-12-16": ("muse-spark-1.2-contributor",)},
+}
+
+# Replacements the host recommends outside this catalog stay unset.
+_JANUARY_LIFECYCLE: dict[tuple[str, str], tuple[ModelAvailability, str | None]] = {
+    ("azure-openai", "gpt-image-1.5"): ("deprecated", "gpt-image-2.6-flare"),
+    ("azure-openai", "gpt-image-2"): ("deprecated", "gpt-image-2.6-flare"),
+    ("qwen", "qwen3-coder-plus"): ("retired", None),
+    ("qwen", "qwen3-tts-instruct-flash"): ("retired", None),
+    ("qwen", "qwen3-tts-instruct-flash-2026-01-26"): ("retired", None),
+    ("qwen", "qwen3-asr-flash-2026-02-10"): ("retired", None),
+    ("qwen", "qwen3.5-plus"): ("deprecated", "qwen3.8-flash"),
+    ("qwen", "qwen3.5-plus-2026-04-20"): ("deprecated", "qwen3.8-flash"),
+    ("qwen", "qwen-plus"): ("deprecated", "qwen3.7-plus"),
+    ("qwen", "qwen-flash"): ("deprecated", "qwen3.8-flash"),
+    ("qwen", "qwen3-coder-flash"): ("deprecated", "qwen3.8-flash"),
+    ("qwen", "qwen3-asr-flash"): ("deprecated", None),
+    ("qwen", "qwen3-asr-flash-realtime"): ("deprecated", None),
+    ("qwen", "qwen3-tts-flash"): ("deprecated", None),
+}
+
+
+def _with_lifecycle(entries: Iterable[ModelCatalogEntry]) -> Iterable[ModelCatalogEntry]:
+    dates = {
+        (provider, model_id): day
+        for provider, schedule in _RETIREMENT_DATES.items()
+        for day, model_ids in schedule.items()
+        for model_id in model_ids
+    }
+    for entry in entries:
+        key = (entry.provider, entry.model_id)
+        if key in _JANUARY_LIFECYCLE:
+            availability, replacement = _JANUARY_LIFECYCLE[key]
+            sources = tuple(entry.source_urls)
+            if entry.provider == "qwen" and _QWEN_LIFECYCLE not in sources:
+                sources += (_QWEN_LIFECYCLE,)
+            entry = replace(
+                entry, availability=availability, replacement_model_id=replacement,
+                source_urls=sources, verified_at=_JANUARY_VERIFIED_AT,
+            )
+        yield replace(entry, retirement_date=dates[key]) if key in dates else entry
+
+
 default_model_catalog = create_model_catalog(
-    [
+    _with_lifecycle([
+        *_january_model_refresh(),
         *_december_model_refresh(),
         *(
             _entry(
@@ -2427,7 +2656,7 @@ default_model_catalog = create_model_catalog(
             verified_at="2026-08-29",
             source_urls=_DEEPSEEK_MODELS,
             capabilities=_DEEPSEEK_LANGUAGE,
-            replacement_model_id="deepseek-v4-flash",
+            replacement_model_id="deepseek-flash",
         ),
         _entry(
             "deepseek",
@@ -2654,5 +2883,5 @@ default_model_catalog = create_model_catalog(
             ),
             capabilities=_LOCAL_LANGUAGE,
         ),
-    ]
+    ])
 )

@@ -12,7 +12,10 @@ from .._sse import parse_sse
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError
 
 NEON = "gemini-4-neon"
-LONG_DECODE = (NEON, "gemini-4-carbon")
+HELIUM = "gemini-helium"
+# Helium shares Neon's continuation protocol and serving defaults.
+NEON_FAMILY = (NEON, HELIUM)
+LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon")
 LIVE = "gemini-4-live"
 LIVE_TRANSLATE = "gemini-4-live-translate"
 TRANSCRIBE = "gemini-transcribe-1"
@@ -25,8 +28,9 @@ THINKING_LEVELS = {
     "gemini-4-argon": ("low", "medium", "high"),
     "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
     NEON: ("low", "medium", "high", "xhigh"),
+    HELIUM: ("minimal", "low", "medium", "high", "xhigh"),
 }
-IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", NEON}
+IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", *NEON_FAMILY}
 MAX_SEGMENT_TOKENS = 65_536
 MAX_CONTEXT_TOKENS = 1_048_576
 SAMPLING_KEYS = {
@@ -42,6 +46,15 @@ SAMPLING_KEYS = {
     "frequencyPenalty",
     "frequency_penalty",
 }
+
+
+def vertex_locations(model_id: str) -> tuple[str, ...]:
+    return ("global", "us") if model_id == HELIUM else ("global", "us", "eu")
+
+
+def vertex_location_error(model_id: str) -> str:
+    *leading, last = vertex_locations(model_id)
+    return f"Vertex {model_id} requires location {', '.join(leading)}, or {last}."
 
 
 def validate_settings(model_id: str, config: dict[str, Any]) -> None:

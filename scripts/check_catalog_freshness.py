@@ -73,6 +73,29 @@ def metadata_alerts(
     return alerts
 
 
+def retirement_alerts(
+    catalog: ModelCatalog, *, as_of: date, within_days: int = 30,
+    providers: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Flag active entries whose announced retirement is near or has passed."""
+    alerts: list[dict[str, Any]] = []
+    for entry in catalog.list():
+        if entry.availability == "retired" or entry.retirement_date is None:
+            continue
+        if providers is not None and entry.provider not in providers:
+            continue
+        day = date.fromisoformat(entry.retirement_date)
+        if day <= as_of + timedelta(days=within_days):
+            alerts.append({
+                "provider": entry.provider,
+                "model_id": entry.model_id,
+                "status": "passed" if day <= as_of else "upcoming",
+                "retirement_date": day.isoformat(),
+                "replacement_model_id": entry.replacement_model_id,
+            })
+    return sorted(alerts, key=lambda alert: alert["retirement_date"])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--as-of", type=date.fromisoformat, default=None)
@@ -80,6 +103,10 @@ def main() -> int:
     parser.add_argument(
         "--metadata-max-age-days", type=int, default=None,
         help="Opt in to verification-date age checks; does not discover releases.",
+    )
+    parser.add_argument(
+        "--retirements", action="store_true",
+        help="Opt in to retirement-date checks within --within-days.",
     )
     parser.add_argument(
         "--provider", action="append", default=None,
@@ -106,8 +133,14 @@ def main() -> int:
             max_age_days=args.metadata_max_age_days, providers=providers,
         )
         report["metadata_alerts"] = metadata
+    retirements = []
+    if args.retirements:
+        retirements = retirement_alerts(
+            default_model_catalog, as_of=as_of, within_days=args.within_days, providers=providers,
+        )
+        report["retirement_alerts"] = retirements
     print(json.dumps(report, indent=2))
-    return int(bool(alerts or metadata))
+    return int(bool(alerts or metadata or retirements))
 
 
 if __name__ == "__main__":

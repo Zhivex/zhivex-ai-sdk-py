@@ -856,6 +856,12 @@ Google describes Vertex Robotics ER 2 as [early access](https://docs.cloud.googl
 The 404 alone does not establish its cause. No successful integration or full
 capability coverage is claimed for this target.
 
+### Gemini 4 Live Translate
+
+`vertex.realtime_model("gemini-4-live-translate")` works on `global` and requires
+`translation_target_language_code`. Tools are unsupported. Coverage is offline only.
+See the [January 1 refresh](../MODEL_REFRESH_2027_01_01.md).
+
 ### Gemini 3.5 Live Translate Preview
 
 Use `vertex.realtime_model("gemini-3.5-live-translate-preview")` with `global`.

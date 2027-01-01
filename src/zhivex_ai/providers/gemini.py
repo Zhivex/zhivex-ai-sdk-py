@@ -108,6 +108,7 @@ from ..types import (
     PortableSupport,
 )
 from . import _gemini_4 as g4
+from ._model_families import is_later_gemini
 from . import _gemini_duplex
 from ._gemini_decisions import GeminiDecisionsClient
 from ._gemini_voices import GeminiVoicesClient
@@ -690,7 +691,7 @@ def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] |
         if effort is None:
             return None
         g4.validate_settings(model_id, {"thinkingLevel": effort})
-        return {"thinkingLevel": effort.upper() if model_id == g4.NEON else effort}
+        return {"thinkingLevel": effort.upper() if model_id in g4.NEON_FAMILY else effort}
     if _is_gemini_3_model(model_id):
         if input.reasoning.budget_tokens is not None:
             raise UnsupportedFeatureError(
@@ -707,6 +708,11 @@ def _map_reasoning(model_id: str, input: ModelGenerateInput) -> dict[str, Any] |
                 'Provider "gemini" does not support "reasoning.effort=minimal" for Gemini 3 Pro or Gemini 3.8 Flash models.'
             )
         return {"thinkingLevel": input.reasoning.effort} if input.reasoning.effort is not None else None
+    if input.reasoning.effort is not None and is_later_gemini(model_id):
+        # Unprofiled newer models use thinking levels; the provider validates the value.
+        if input.reasoning.effort == "none":
+            raise UnsupportedFeatureError(f'{model_id} does not support "reasoning.effort=none".')
+        return {"thinkingLevel": input.reasoning.effort}
     if input.reasoning.effort is not None:
         raise UnsupportedFeatureError(
             'Provider "gemini" does not support "reasoning.effort" for models earlier than Gemini 3.'
@@ -2074,10 +2080,11 @@ def _content_sender(self: Any, input: ModelGenerateInput | GroundedModelGenerate
     url = self._url("streamGenerateContent?alt=sse" if stream else "generateContent")
 
     async def send(continuation: str | None = None) -> ResponseLike:
-        if self.provider == "vertex" and self.model_id == g4.NEON and urlparse(url).path.startswith("/v1/"):
+        if self.provider == "vertex" and self.model_id in g4.NEON_FAMILY and urlparse(url).path.startswith("/v1/"):
             limit = (body.get("generationConfig") or {}).get("maxOutputTokens", 0)
             if limit > g4.MAX_SEGMENT_TOKENS or continuation is not None or "continuationToken" in body:
-                raise ConfigurationError("Vertex Gemini 4 Neon long decodes require API version v1beta1.")
+                name = "Gemini 4 Neon" if self.model_id == g4.NEON else "Gemini Helium"
+                raise ConfigurationError(f"Vertex {name} long decodes require API version v1beta1.")
         response = await with_retry(
             lambda: self.fetch(
                 url, headers={"content-type": "application/json"},
@@ -2119,7 +2126,7 @@ class GeminiLanguageModel(LanguageModel):
         if self.model_id in g4.REALTIME_ONLY:
             raise UnsupportedFeatureError(f"{self.model_id} requires a realtime model.")
         if self.model_id in g4.THINKING_LEVELS:
-            self.capabilities = replace(self.capabilities, embeddings=False, parallel_tool_calls=self.model_id == g4.NEON)
+            self.capabilities = replace(self.capabilities, embeddings=False, parallel_tool_calls=self.model_id in g4.NEON_FAMILY)
 
     def _body(self, input: ModelGenerateInput) -> dict[str, Any]:
         validate_message_parts(self, input.messages)

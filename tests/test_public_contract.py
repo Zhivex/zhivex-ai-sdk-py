@@ -252,7 +252,7 @@ class PublicContractTests(TestCase):
 
         # Slotted dataclasses write positional pickle states. Restore the state
         # layout from before and after the optional cache-write rate was added.
-        for record, new_fields in ((entry, 3), (price, 2), (price, 1)):
+        for record, new_fields in ((entry, 4), (entry, 1), (price, 2), (price, 1)):
             state = [getattr(record, field.name) for field in fields(record)]
             restored = type(record).__new__(type(record))
             restored.__setstate__(state[:-new_fields])
@@ -260,6 +260,8 @@ class PublicContractTests(TestCase):
 
         with self.assertRaises(ValidationError):
             zhivex_ai.ModelCatalogEntry("custom", "v1", max_output_tokens=True)
+        with self.assertRaises(ValidationError):
+            zhivex_ai.ModelCatalogEntry("custom", "v1", retirement_date="soon")
         with self.assertRaises(ValidationError):
             zhivex_ai.ModelCatalogEntry(
                 "custom", "v1", context_window_tokens=10, max_input_tokens=11

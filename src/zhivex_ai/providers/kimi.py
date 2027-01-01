@@ -41,6 +41,7 @@ from ..types import (
     ToolDefinition,
     ToolResultPart,
 )
+from ._model_families import is_kimi_k3_family
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
 from .openai_compat import OpenAICompatibleBatchesClient, OpenAICompatibleFilesClient, _normalize_binary, _parse_json_error
 
@@ -81,6 +82,8 @@ KIMI_CHAT_CAPABILITIES = ModelCapabilities(
 )
 
 _KIMI_K3_REASONING_EFFORTS = frozenset({"low", "high", "max"})
+_KIMI_K3_EXTENDED_EFFORTS = _KIMI_K3_REASONING_EFFORTS | {"medium", "xhigh"}
+_KIMI_K3_LEGACY_EFFORT_MODELS = frozenset({"kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"})
 _KIMI_FIXED_SAMPLING_FIELDS = frozenset(
     {"temperature", "top_p", "n", "presence_penalty", "frequency_penalty"}
 )
@@ -99,7 +102,13 @@ def _is_kimi_multimodal_model(model_id: str) -> bool:
 
 
 def _is_kimi_k3_model(model_id: str) -> bool:
-    return model_id.strip().lower() in {"kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"}
+    return is_kimi_k3_family(model_id)
+
+
+def _kimi_k3_efforts(model_id: str) -> frozenset[str]:
+    if model_id.strip().lower() in _KIMI_K3_LEGACY_EFFORT_MODELS:
+        return _KIMI_K3_REASONING_EFFORTS
+    return _KIMI_K3_EXTENDED_EFFORTS
 
 
 def _is_image_media(media_type: str | None) -> bool:
@@ -282,8 +291,8 @@ def _kimi_reasoning_options(model_id: str, input: ModelGenerateInput, provider_o
         effort = input.reasoning.effort
         if effort is None:
             return {}
-        if effort not in _KIMI_K3_REASONING_EFFORTS:
-            supported = ", ".join(sorted(_KIMI_K3_REASONING_EFFORTS))
+        if effort not in _kimi_k3_efforts(model_id):
+            supported = ", ".join(sorted(_kimi_k3_efforts(model_id)))
             raise UnsupportedFeatureError(
                 f'Kimi K3 supports reasoning efforts {supported}; received "{effort}". Thinking cannot be disabled.'
             )
@@ -310,9 +319,9 @@ def _validate_kimi_request(model_id: str, input: ModelGenerateInput, provider_op
             )
         configured_effort = provider_options.get("reasoning_effort")
         if configured_effort is not None and (
-            not isinstance(configured_effort, str) or configured_effort not in _KIMI_K3_REASONING_EFFORTS
+            not isinstance(configured_effort, str) or configured_effort not in _kimi_k3_efforts(model_id)
         ):
-            supported = ", ".join(sorted(_KIMI_K3_REASONING_EFFORTS))
+            supported = ", ".join(sorted(_kimi_k3_efforts(model_id)))
             raise UnsupportedFeatureError(
                 f'Kimi K3 provider option "reasoning_effort" supports {supported}; received "{configured_effort}".'
             )

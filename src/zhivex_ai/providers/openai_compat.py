@@ -108,6 +108,7 @@ from ..types import (
     TranscriptionOutput,
     UploadsClient,
 )
+from ._model_families import GPT6_CYBER, gpt6_base, gpt6_kind, is_gpt6_family
 from ._openai_astra63 import ASTRA_63, astra_media_input, validate_astra_options
 from ._openai_responses_normalization import (
     _image_media_type_from_format,
@@ -372,7 +373,7 @@ def _serialize_provider_data_input(message: ModelMessage, provider_name: str) ->
 
 
 def _to_responses_input(messages: list[ModelMessage], provider_name: str, model_id: str = "") -> list[dict[str, Any]]:
-    astra63 = provider_name == "openai" and model_id.strip().lower() == ASTRA_63
+    astra63 = provider_name == "openai" and gpt6_base(model_id) == ASTRA_63 and gpt6_kind(model_id) == "general"
     items: list[dict[str, Any]] = []
     for message in messages:
         if message.role == "system":
@@ -786,7 +787,6 @@ def _validate_qwen_responses_tools(
 
 
 _AZURE_GPT6_PROFILES = frozenset({"gpt-6.2-astra", "gpt-6.2-sol", ASTRA_63})
-_OPENAI_GPT6_PROFILES = _AZURE_GPT6_PROFILES | {"gpt-6.1-terra"}
 
 
 def _gpt6_responses_options(input: ModelGenerateInput | GroundedModelGenerateInput, options: dict[str, Any]) -> dict[str, Any]:
@@ -825,8 +825,7 @@ def _validate_openai_response_body(body: dict[str, Any]) -> None:
     model_id = str(body.get("model") or "").strip().lower()
     family = next((name for name in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna")
                    if model_id == name or model_id.startswith(name + "-")), None)
-    if model_id in _OPENAI_GPT6_PROFILES:
-        family = model_id
+    family = gpt6_base(model_id) or (GPT6_CYBER if model_id == GPT6_CYBER else family)
     reasoning = body.get("reasoning")
     if reasoning is None:
         reasoning = {}
@@ -857,7 +856,7 @@ def _validate_openai_response_body(body: dict[str, Any]) -> None:
         raise ValidationError("multi_agent must be an object with a boolean enabled field.")
     if not multi_agent.get("enabled"):
         return
-    if not (family in _OPENAI_GPT6_PROFILES or family == "gpt-6.1-sol" or model_id.startswith("gpt-5.6")):
+    if not (gpt6_kind(model_id) in ("general", "domain") or family == "gpt-6.1-sol" or model_id.startswith("gpt-5.6")):
         raise UnsupportedFeatureError("OpenAI Multi-agent requires a supported GPT-6, GPT-6.1 Sol, or GPT-5.6 model.")
     concurrency = multi_agent.get("max_concurrent_subagents")
     if concurrency is not None and (isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1):
@@ -2830,7 +2829,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
     def _response_items(self) -> ResponsesStreamItems | None:
         if self.provider == "qwen" and is_qwen4(self.model_id):
             return ResponsesStreamItems("Qwen4")
-        if ((self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES)
+        if ((self.provider == "openai" and is_gpt6_family(self.model_id))
                 or (self.provider == "azure-openai" and self.model_id in _AZURE_GPT6_PROFILES)):
             return ResponsesStreamItems(self.model_id)
         return None
@@ -3246,7 +3245,9 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
             "max_output_tokens": input.max_tokens,
             **provider_options,
         }
-        if self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+        if self.provider == "openai" and is_gpt6_family(self.model_id):
+            if gpt6_kind(self.model_id) == "restricted":
+                raise UnsupportedFeatureError(f'OpenAI model "{self.model_id}" does not declare web search support.')
             if body.get("model") != self.model_id or body.pop("api_mode", "responses") != "responses":
                 raise ValidationError("GPT-6 grounding requires the selected model on the Responses API.")
             body = drop_none(_gpt6_responses_options(input, body))
@@ -3266,7 +3267,7 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
         payload = await response.json()
         usage = payload.get("usage") or {}
         text = payload.get("output_text")
-        if text is None and self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+        if text is None and self.provider == "openai" and is_gpt6_family(self.model_id):
             message = _parse_responses_message(payload, self.provider)
             text = "".join(part.text for part in message.parts if isinstance(part, TextPart))
         return GroundedGenerateResult(
