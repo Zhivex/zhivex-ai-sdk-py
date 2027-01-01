@@ -335,7 +335,7 @@ class StatelessResponsesModel:
     fetch: Fetcher
     capabilities: ModelCapabilities
     profile: ResponsesProfile
-    headers: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
 
     async def _send(self, input: ModelGenerateInput, stream: bool) -> ResponseLike:
         validate_message_parts(self, input.messages)
