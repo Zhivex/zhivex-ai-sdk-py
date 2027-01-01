@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterable, Callable, Mapping
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Any
 
 from ._http import ResponseLike
-from .errors import ParseError, ProviderHTTPError
+from ._streaming import OwnedStream
+from .errors import ParseError, ProviderConnectionError, ProviderHTTPError, ProviderResponseError, _response_headers
 from .types import UIMessage, UIMessageChunk
 from .ui import (
     deserialize_ui_message,
@@ -33,6 +34,7 @@ async def stream_sse(response: ResponseLike):
             f"Streaming request failed with status {response.status_code}.",
             response.status_code,
             response_body=await response.text(),
+            response_headers=_response_headers(response),
         )
 
     async for event in _parse_sse_events(response.iter_lines()):
@@ -68,9 +70,28 @@ async def _parse_sse_events(lines: AsyncIterable[str], *, max_event_bytes: int =
         yield {"event": event_name, "data": "\n".join(data_lines)}
 
 
+def _serialize_sse_error(error: BaseException) -> dict[str, Any]:
+    # SSE payloads reach end users, so exception text and provider bodies stay server-side.
+    # Report the public class for private compatibility subclasses.
+    public = next((cls for cls in type(error).__mro__ if not cls.__name__.startswith("_")), type(error))
+    payload: dict[str, Any] = {"type": public.__name__, "message": "Stream failed."}
+    if isinstance(error, ProviderHTTPError):
+        payload.update(status=error.status, retryable=error.retryable)
+    elif isinstance(error, (ProviderConnectionError, ProviderResponseError)):
+        payload["retryable"] = error.retryable
+    return payload
+
+
 def _normalize_sse_data(value: Any) -> str:
     if is_dataclass(value) and not isinstance(value, type):
-        payload = json.dumps(asdict(value))
+        error = getattr(value, "error", None)
+        if isinstance(error, BaseException):
+            # asdict() deep-copies exceptions, which fails for several SDK errors.
+            data = {item.name: getattr(value, item.name) for item in fields(value) if item.name != "error"}
+            data["error"] = _serialize_sse_error(error)
+            payload = json.dumps(data)
+        else:
+            payload = json.dumps(asdict(value))
     else:
         payload = value if isinstance(value, str) else json.dumps(value)
     return "\n".join(f"data: {line}" for line in payload.split("\n"))
@@ -106,6 +127,9 @@ def to_text_stream(result: Any):
     async def generator():
         async for chunk in result.text_stream():
             yield chunk.encode("utf-8")
+        # Object and agent text streams end silently on failure; surface it here.
+        if isinstance(result, OwnedStream):
+            await result._raise_for_failure()
 
     return generator()
 

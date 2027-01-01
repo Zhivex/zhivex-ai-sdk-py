@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from inspect import isawaitable
 from typing import Any
 
@@ -49,9 +49,9 @@ _ENTRA_AUTH_SENTINEL = "__zhivex_azure_entra_token__"
 
 @dataclass(slots=True)
 class _AzureOpenAIAuth:
-    api_key: str | None = None
-    entra_token: str | None = None
-    entra_token_provider: AzureOpenAITokenProvider | None = None
+    api_key: str | None = field(default=None, repr=False)
+    entra_token: str | None = field(default=None, repr=False)
+    entra_token_provider: AzureOpenAITokenProvider | None = field(default=None, repr=False)
 
     async def _resolved_entra_token(self) -> str:
         if self.entra_token is not None:

@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from .._http import Fetcher
-from ..errors import ProviderHTTPError, ValidationError, UnsupportedFeatureError
+from ..errors import ProviderHTTPError, ValidationError, UnsupportedFeatureError, _response_headers
 from ..types import (
     CachedContent,
     RetryOptions,
@@ -184,6 +184,7 @@ async def _request(
                 f"Vertex request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         if response.status_code == 204 or not await response.text():
             return {}
