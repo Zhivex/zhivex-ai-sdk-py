@@ -41,7 +41,10 @@ def make_tool(name="lookup", **kwargs):
 
 
 def shape(messages):
-    return [f"{message.role}:{'+'.join(part.type for part in message.parts if part.type != "provider-data")}" for message in messages]
+    return [
+        message.role + ":" + "+".join(part.type for part in message.parts if part.type != "provider-data")
+        for message in messages
+    ]
 
 
 def texts(messages):
