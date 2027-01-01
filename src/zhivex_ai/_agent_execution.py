@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from ._agent_context import _text_from_message as _text_from_message
+from ._agent_context import _exceeds_summary_threshold, _recent_window_start
 from ._agent_contracts import AgentCancellationToken as AgentCancellationToken
 from ._agent_contracts import AgentContext as AgentContext
 from ._agent_contracts import AgentEvent as AgentEvent
@@ -267,11 +268,7 @@ def _int_from_json(value: JsonValue | None, default: int = 0) -> int:
 
 
 def _should_refresh_summary(memory: AgentMemory, session: AgentSession) -> bool:
-    config = memory.summary_config
-    if len(session.messages) > config.max_messages:
-        return True
-    text_length = sum(len(_text_from_message(message)) for message in session.messages)
-    return text_length > config.max_summary_chars * 2
+    return _exceeds_summary_threshold(session.messages, memory.summary_config)
 
 
 def _context_messages(
@@ -282,7 +279,12 @@ def _context_messages(
     preserve = max(0, memory.summary_config.preserve_recent_messages)
     if preserve == 0:
         return []
-    return list(session.messages[-preserve:])
+    messages = session.messages
+    # Until a summary covers older turns, keep them in the context.
+    start = _recent_window_start(messages, preserve) if _should_refresh_summary(memory, session) else 0
+    while start < len(messages) and messages[start].role == "tool":
+        start += 1
+    return list(messages[start:])
 
 
 def _build_run_messages(

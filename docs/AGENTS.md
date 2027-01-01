@@ -223,7 +223,7 @@ Provider-managed approvals are beta and currently integrated for OpenAI and Azur
 
 Attach memory, checkpoint, and run stores independently:
 
-- memory stores preserve session transcript/summary
+- memory stores preserve session transcript/summary (see [context window and summaries](./agents/durable-state.md#context-window-and-summaries))
 - checkpoint stores preserve per-step checkpoint records and expose the latest checkpoint metadata through `resume_agent(...)`
 - run stores support idempotency, replay, snapshots, cancellation tree helpers, and pending approvals
 
