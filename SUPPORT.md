@@ -2,6 +2,8 @@
 
 The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds offline coverage for late-December models and records announced Qwen and Azure retirements. Provider tiers are unchanged and no new live certification is claimed.
 
+The Beta routes for [third-party Vertex models](docs/providers/vertex-partner-models.md) have offline coverage only.
+
 The [0.32.0 candidate](docs/releases/0.32.0.md) adds model-specific offline coverage. Regional access, model permissions and live certification remain separate. Use Gemini Developer API TTS 3.8 ahead of the December 18 shutdown. Vertex has an independent lifecycle. The [December review](docs/MODEL_REFRESH_2026_12_16.md) records retirements and region-specific pricing. The new protected checks require Meta Standard `muse-spark-1.2`. Contributor was removed from the API on December 16.
 
 The [0.31.0 release](https://pypi.org/project/zhivex-ai-sdk/0.31.0/) keeps

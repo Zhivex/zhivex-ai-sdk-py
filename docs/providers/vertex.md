@@ -130,6 +130,11 @@ Sources: Google [upload](https://docs.cloud.google.com/gemini-enterprise-agent-p
 [update](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.models/patch)
 and [delete](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.models/delete).
 
+### Third-party model routing (Beta)
+
+`vertex("<publisher>/<model>")` routes Claude, Meta Muse, OpenAI GPT, Grok and
+MaaS models to their own endpoints. See [third-party models on Vertex](vertex-partner-models.md).
+
 ### Mistral partner models
 
 Google documents Mistral's regional publisher `mistralai` with `rawPredict` and
@@ -1161,9 +1166,9 @@ result = await vertex.native.model_garden().anthropic_messages(
 The client preserves the Anthropic body and response; it inserts
 `anthropic_version="vertex-2023-10-16"` and omits a body `model`, since the ID is
 part of the publisher URL. Native streaming returns the response object for
-application-owned SSE consumption. Use these models through
-`native.model_garden().anthropic_messages`, rather than a Gemini
-`generateContent` language model. Native callers own Anthropic's current
+application-owned SSE consumption. For normalized calls, use
+`vertex("anthropic/claude-sonnet-5-5")` as described in
+[third-party models on Vertex](vertex-partner-models.md). Native callers own Anthropic's current
 thinking, tool-choice and response-replay configuration; the portable Anthropic
 adapter's request normalization is not applied to raw Google requests.
 

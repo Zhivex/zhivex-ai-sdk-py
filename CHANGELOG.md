@@ -21,6 +21,7 @@ Related documents:
 
 ### Added
 
+- Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants accept `reasoning.effort`.
 - Added [20 catalog routes](docs/MODEL_REFRESH_2027_01_01.md), including Gemini Helium, Kimi K3.2 Flash, Claude Opus and Sonnet 5.6, GPT-6.2 Cyber, GPT-6 Astra healthcare and law configurations, GPT-Live 1.2, Qwen4 35B A3B, Muse Wonder and Ember, Vertex Live Translate 4, and direct OpenAI and Gemini embeddings.
 - Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
 
@@ -28,6 +29,7 @@ Related documents:
 
 ### Changed
 
+- Vertex `<publisher>/<model>` IDs outside the earlier MaaS list now select their serving endpoint or raise `UnsupportedFeatureError`. Grounding and token counting reject third-party models other than Claude. See [third-party Vertex models](docs/providers/vertex-partner-models.md).
 - Unprofiled OpenAI, Kimi, Anthropic and Gemini IDs inherit a [family-based contract](docs/MODEL_REFRESH_2027_01_01.md#family-based-fallback). General GPT-6.2 and later IDs keep tools and structured output. Specialized GPT-6 variants get a conservative text and structured-output profile.
 - Claude 5.6 and later reject forced tool choice, release client tool calls only after a `tool_use` stop, and read JSON output from the last text block. `schema_enforcement_failed` maps to `error`.
 - Marked four retired and eight retiring Qwen models and deprecated Azure `gpt-image-1.5` and `gpt-image-2`. Gateways using the default catalog skip the retired Qwen IDs.

@@ -606,8 +606,8 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         self.assertEqual(december_refresh, {
             (entry.provider, entry.model_id) for entry in entries if entry.verified_at == "2026-12-08"
         })
-        self.assertEqual(len(entries), 266)
-        self.assertEqual(sum(e.support_evidence == "offline-contract" for e in entries), 97)
+        self.assertEqual(len(entries), 288)
+        self.assertEqual(sum(e.support_evidence == "offline-contract" for e in entries), 119)
         self.assertFalse(any(e.support_evidence == "live-smoke" for e in entries))
         for entry in entries:
             with self.subTest(provider=entry.provider, model=entry.model_id):

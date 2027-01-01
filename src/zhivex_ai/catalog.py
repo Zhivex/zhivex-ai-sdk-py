@@ -6,6 +6,7 @@ from dataclasses import dataclass, fields, replace
 from datetime import date
 from typing import Any, Iterable, Literal, Sequence
 
+from ._catalog_platforms import platform_entries
 from .errors import ValidationError
 from .types import ModelCapabilities
 
@@ -1057,6 +1058,7 @@ def _with_lifecycle(entries: Iterable[ModelCatalogEntry]) -> Iterable[ModelCatal
 
 default_model_catalog = create_model_catalog(
     _with_lifecycle([
+        *platform_entries(_entry),
         *_january_model_refresh(),
         *_december_model_refresh(),
         *(

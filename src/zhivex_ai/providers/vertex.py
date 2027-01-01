@@ -22,6 +22,8 @@ from ._vertex_chat import (
     GEMMA_MAAS_MODEL, MISTRAL_VERTEX_MODELS, VertexChatLanguageModel,
     VERTEX_MAAS_TEXT_MODELS, resolve_maas_model, maas_capabilities,
 )
+from ._vertex_claude import count_claude_tokens
+from ._vertex_partner import claude_count_model, google_model_id, partner_grounded_model, partner_language_model, partner_route
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
 from ._payload import drop_none
 from .gemini import (
@@ -449,7 +451,10 @@ def create_vertex(
             return f"{resolved_base.rstrip('/')}/publishers/google/models/{model_id}:countTokens"
 
         async def count(self, **kwargs: Any) -> CountTokensResult:  # type: ignore[override]
-            model_id = kwargs["model_id"]
+            model_id = google_model_id(kwargs["model_id"])
+            claude = None if express else claude_count_model(model_id)
+            if claude is not None:
+                return await count_claude_tokens(resolved_base.rstrip("/"), claude, wrapped_fetch, **kwargs)
             prompt = kwargs.get("prompt")
             messages = kwargs.get("messages")
             system = kwargs.get("system")
@@ -595,14 +600,19 @@ def create_vertex(
     def google_language_base(model_id: str) -> str:
         if model_id in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model_id} has no documented Vertex language route.")
-        if model_id in g4.THINKING_LEVELS and not base_url and not express and location not in g4.vertex_locations(model_id):
+        if (model_id in g4.THINKING_LEVELS or model_id in g4.CYBER_MODELS) and not base_url and not express and location not in g4.vertex_locations(model_id):
             raise ConfigurationError(g4.vertex_location_error(model_id))
         if model_id in g4.NEON_FAMILY and not explicit_version and not base_url:
             return resolved_base.replace("/v1", "/v1beta1", 1)
         return resolved_base.rstrip("/")
 
-    def language_model(model_id: str) -> VertexChatLanguageModel | VertexLanguageModel:
-        model_id = resolve_maas_model(model_id)
+    partner_host: dict[str, Any] = dict(base_url=resolved_base, fetch=wrapped_fetch, location=None if base_url else location, express=express)
+
+    def language_model(model_id: str) -> Any:
+        route = partner_route(model_id)
+        if route is not None:
+            return partner_language_model(route, **partner_host)
+        model_id = resolve_maas_model(google_model_id(model_id))
         if model_id in MISTRAL_VERTEX_MODELS:
             if express:
                 raise ConfigurationError("Mistral requires a standard Vertex project configuration.")
@@ -626,7 +636,11 @@ def create_vertex(
             capabilities=replace(GEMINI_CAPABILITIES, tools=False, tool_choice=False, embeddings=False, agent_capabilities=AgentCapabilities()) if model_id == "gemini-3.8-flash-cyber" else GEMINI_CAPABILITIES,
         )
 
-    def grounded_language_model(model_id: str) -> VertexGroundedLanguageModel:
+    def grounded_language_model(model_id: str) -> Any:
+        partner = partner_grounded_model(model_id, **partner_host)
+        if partner is not None:
+            return partner
+        model_id = google_model_id(model_id)
         if model_id == "gemini-3.8-flash-cyber":
             raise UnsupportedFeatureError("Gemini 3.8 Flash Cyber does not support grounding.")
         return VertexGroundedLanguageModel(

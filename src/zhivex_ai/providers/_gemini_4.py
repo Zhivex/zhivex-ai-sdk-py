@@ -48,7 +48,22 @@ SAMPLING_KEYS = {
 }
 
 
+# Allowlisted Vertex cyber variants share the thinking levels of their base model.
+CYBER_MODELS = {
+    f"{base}-cyber-permissive": (base, locations) for base, locations in (
+        ("gemini-4-argon", ("global", "us", "eu")), ("gemini-4-carbon", ("global", "us")),
+        (NEON, ("global", "us", "eu")), (HELIUM, ("global", "us")),
+    )
+}
+
+
+def thinking_profile(model_id: str) -> str:
+    return CYBER_MODELS[model_id][0] if model_id in CYBER_MODELS else model_id
+
+
 def vertex_locations(model_id: str) -> tuple[str, ...]:
+    if model_id in CYBER_MODELS:
+        return CYBER_MODELS[model_id][1]
     return ("global", "us") if model_id == HELIUM else ("global", "us", "eu")
 
 
