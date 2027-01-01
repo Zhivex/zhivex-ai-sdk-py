@@ -70,6 +70,11 @@ position only to the same model on the same API:
   replays encrypted items. GPT 6.2 and later also receive `phase`.
 - Chat Completions replays Kimi `reasoning_content`.
 
+To give an application inference profile ARN a family contract, declare its
+`base_model` with
+[`with_model_profiles`](../MODEL_REFRESH_2027_01_01.md#declared-model-profiles).
+Replay data is then scoped to that ARN.
+
 ## Structured output, tools and caching
 
 `generate_object` and `stream_object` use native JSON Schema output on the

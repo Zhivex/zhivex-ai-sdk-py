@@ -114,6 +114,7 @@ Related documents:
 
 ### Fixed
 
+- Bedrock reasoning replay is scoped to the declared ID when a `base_model` profile is set.
 - `observer=` on `generate_object(...)` and `stream_object(...)` opens a `zhivex.generate_object` or `zhivex.stream_object` span that fails on JSON parsing and schema validation errors.
 - `to_ui_message_stream(...)` emits an error chunk when a `stream_object(...)` result fails JSON parsing or schema validation.
 - Middleware now treats a stream that ends without a finish event as a `ParseError` failure, so telemetry reports `generate-error` and the circuit breaker counts it. The cache middleware also skips results with `finish_reason="error"`.

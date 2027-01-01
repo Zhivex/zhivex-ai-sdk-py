@@ -403,3 +403,29 @@ def test_catalog_uses_profile_ids():
     assert entry.max_output_tokens == 130_000 and entry.pricing.long_context_output_per_1m_tokens == 60
     assert default_model_catalog.find("bedrock", KIMI).pricing.cached_input_per_1m_tokens == 0.0072
     assert default_model_catalog.find("bedrock", "amazon.nova-2-5-sonic").api_surface == "realtime"
+
+
+@pytest.mark.parametrize("mode,base", [("converse", CLAUDE), ("responses", GPT), ("chat-completions", KIMI)])
+async def test_declared_targets_scope_replay(mode, base):
+    from zhivex_ai.model_profiles import with_model_profiles
+
+    one, two = (f"arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/{n}" for n in ("one", "two"))
+    if mode == "converse":
+        client = Client([SIGNED, {"text": "a"}])
+        provider = create_bedrock(client=client)
+        sent, key, marker = (lambda: client.payloads[-1]), "modelId", "sig"
+    else:
+        first = reply(REASONING, message("a")) if mode == "responses" else json_response(
+            {"choices": [{"message": {"content": "a", "reasoning_content": "opaque"}, "finish_reason": "stop"}]})
+        later = [reply() if mode == "responses" else chat() for _ in range(3)]
+        fetch = AsyncMock(side_effect=[first, *later])
+        provider = create_bedrock(region="us-west-2", api_key="key", fetch=fetch, api_mode=mode)
+        sent, key, marker = (lambda: body(fetch)), "model", "opaque"
+    provider = with_model_profiles(provider.native, {one: base, two: base})
+    result = await generate_text(model=provider(one), prompt="q")
+    assert sent()[key] == one
+    history = [*result.messages, user("next")]
+    for target, replays in ((one, True), (two, False), (base, False)):
+        await generate_text(model=provider(target), messages=history)
+        assert sent()[key] == target
+        assert (marker in repr(sent())) is replays

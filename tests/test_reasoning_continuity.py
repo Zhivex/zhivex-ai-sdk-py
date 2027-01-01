@@ -24,7 +24,7 @@ from zhivex_ai import (
 )
 from zhivex_ai._serde import deserialize_messages, serialize_messages
 from zhivex_ai.errors import ValidationError
-from zhivex_ai.experimental import create_ollama, create_openrouter
+from zhivex_ai.experimental import create_bedrock, create_ollama, create_openrouter
 from zhivex_ai.providers._responses_replay import LAYOUT_TYPE, restore_layout
 from zhivex_ai.types import ModelGenerateInput, ModelMessage, ProviderDataPart, TextPart, ToolCall, ToolCallPart
 
@@ -49,6 +49,8 @@ ROUTES = {
     "vllm": (lambda fetch: create_vllm(fetch=fetch), "served", False),
     "ollama": (lambda fetch: create_ollama(fetch=fetch), "served", False),
     "vertex-muse": (lambda fetch: client("vertex", fetch), "meta/muse-spark-1.3", True),
+    "bedrock": (lambda fetch: create_bedrock(region="us-west-2", api_key="k", fetch=fetch, api_mode="responses"),
+                "global.openai.gpt-6.2-sol", True),
     "vertex-gpt": (lambda fetch: client("vertex", fetch), "openai/gpt-6.2-sol", True),
 }
 
@@ -136,6 +138,8 @@ async def test_orphan_reasoning_is_dropped(route):
     if route.startswith("vertex-"):
         data = {"type": "reasoning", "route": "vertex:" + ("meta" if route == "vertex-muse" else "openai"),
                 "index": 0, "item": data}
+    if route == "bedrock":
+        data = {"type": "reasoning", "route": "bedrock:openai.gpt-6.2-sol", "index": 0, "item": data}
     history = [user("q"), ModelMessage(role="assistant", parts=[
         ProviderDataPart(provider=model.provider, data=data)]), user("again")]
     await generate_text(model=model, messages=history)

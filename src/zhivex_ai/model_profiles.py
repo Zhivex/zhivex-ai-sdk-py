@@ -30,6 +30,7 @@ from .types import (
     StreamEvent,
 )
 from .providers import _gemini_4 as g4
+from .providers._bedrock_profiles import BedrockProfile, base_model_id
 from .providers._model_families import gpt6_kind, is_later_gemini
 from .providers._openai_gpt6 import OpenAIGpt6LanguageModel
 from .providers._vertex_partner import declared_target
@@ -147,8 +148,9 @@ def _retarget_fetch(fetch: Fetcher, base: str, target: str, *, raw_predict: bool
         base, target = base_name.split("@", 1)[0], target_name.split("@", 1)[0]
     elif wire is not None:
         # Claude and Responses on Vertex send the bare model name.
-        base_path, target_path = f"/models/{wire}:", f"/models/{target.split('/', 1)[-1]}:"
-        base, target = wire, target.split("/", 1)[-1]
+        wire_target = target.split("/", 1)[-1] if wire != base else target
+        base_path, target_path = f"/models/{wire}:", f"/models/{wire_target}:"
+        base, target = wire, wire_target
 
     async def send(url: str, **kwargs: Any) -> ResponseLike:
         if base_path in url:
@@ -180,6 +182,15 @@ def _children(model: Any) -> list[str]:
     return [name for name in ("responses_model", "chat_model", "chat") if hasattr(model, name)]
 
 
+def _scope_bedrock_replay(model: Any, scope: str) -> None:
+    """Tag Bedrock reasoning with the declared target, so targets sharing a base stay apart."""
+    profile: Any = getattr(model, "profile", None)
+    if isinstance(profile, BedrockProfile):
+        model.profile = replace(profile, model=scope)
+    elif hasattr(profile, "route"):
+        model.profile = replace(profile, route=f"bedrock:{scope}")
+
+
 def _rebind(source: Any, target: str | None, enabled: Mapping[str, bool]) -> Any:
     """Copy an adapter model, pointing its transport at ``target`` and enabling flags."""
     model: Any = source
@@ -202,6 +213,8 @@ def _rebind(source: Any, target: str | None, enabled: Mapping[str, bool]) -> Any
             clone.client = _RetargetedClient(model.client, model.model_id, target)
         elif not _children(model):
             raise UnsupportedFeatureError(f'Provider "{model.provider}" models do not support base_model.')
+        if model.provider == "bedrock":
+            _scope_bedrock_replay(clone, base_model_id(target))
     if enabled:
         clone.capabilities = replace(model.capabilities, **enabled)
     return clone

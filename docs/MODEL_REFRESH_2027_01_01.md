@@ -72,6 +72,7 @@ Pass `result.messages` back unchanged on the next turn. The SDK replays reasonin
 | vLLM | Reasoning text as one `reasoning_text` entry. |
 | Ollama | Reasoning text as one summary entry. |
 | Vertex Muse and GPT | Encrypted items and `phase`, scoped to the same publisher. See [third-party Vertex models](providers/vertex-partner-models.md). |
+| Bedrock | Reasoning scoped to the same model and API. See [Bedrock](providers/bedrock.md). |
 | DeepSeek Responses | Reasoning text merged into one `reasoning_text` entry ahead of the turn. DeepSeek merges adjacent items into one assistant message, and the stored form also works on Chat Completions. |
 
 The `phase` is stored in `TextPart.provider_metadata["phase"]`. Streams emit a `responses_layout` provider data event that `stream_text` consumes when it assembles history. Replayed reasoning is billed as input, and stored history grows by the size of the encrypted items. Drop reasoning parts from older turns to reduce either cost.
