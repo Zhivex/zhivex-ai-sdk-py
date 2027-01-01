@@ -1,7 +1,7 @@
 PYTHON := .venv/bin/python
 RELEASE_ARTIFACT_FLAGS ?=
 
-.PHONY: dev test test-contract test-architecture test-provider-contracts test-agent-contracts test-core test-providers test-examples test-agents test-evals test-docs test-release test-cov lint typecheck public-stub-check smoke smoke-agents compile lock-check catalog-freshness-check certification-check support-matrix-check security-check check build release-install-check release-evidence release-metadata-check release-check clean
+.PHONY: dev test test-contract test-architecture test-provider-contracts test-agent-contracts test-core test-providers test-examples test-agents test-evals test-docs test-release test-cov lint typecheck public-stub-check smoke smoke-agents compile lock-check catalog-freshness-check catalog-drift-check certification-check support-matrix-check security-check check build release-install-check release-evidence release-metadata-check release-check clean
 
 dev:
 	uv sync --locked --all-extras
@@ -66,6 +66,9 @@ compile:
 
 catalog-freshness-check:
 	$(PYTHON) scripts/check_catalog_freshness.py
+
+catalog-drift-check:
+	$(PYTHON) scripts/check_catalog_drift.py $(CATALOG_DRIFT_FLAGS)
 
 certification-check:
 	$(PYTHON) scripts/verify_provider_certification.py --check-schema

@@ -72,7 +72,7 @@ This pass adds 39 entries and fills in prices, limits and lifecycle facts for ex
 | [Vertex](https://docs.cloud.google.com/gemini/platform/models/gemini/helium#cyber) | `gemini-helium-cyber-permissive`, `gemini-4-neon-cyber-permissive`, `gemini-4-carbon-cyber-permissive`, `gemini-4-argon-cyber-permissive` | Allowlist only. Each uses its base model's thinking levels, caching and continuation. Helium and Carbon are limited to `global` and `us`. |
 | [Qwen](https://www.alibabacloud.com/help/en/model-studio/kimi-k3-1-pro) | `kimi-k3.1-pro`, `deepseek-v4.1-flash-1214` | Generic Responses route. Model Studio documents only JSON mode for Kimi. `glm-5.4` is omitted because it lacks Responses support. |
 | [OpenRouter](https://openrouter.ai/api/v1/models) | `openai/gpt-6.3-astra`, `openai/gpt-6.2-astra`, `anthropic/claude-opus-5.6`, `anthropic/claude-sonnet-5.6`, `anthropic/claude-fable-5.2`, `google/gemini-helium`, `google/gemini-4-neon`, `google/gemini-4-carbon`, `moonshotai/kimi-k3.2-flash`, `z-ai/glm-5.4`, `minimax/minimax-m4`, `mistralai/mistral-5-flash` | A selection of recent routes with prices as listed on January 1. |
-| [Ollama](https://ollama.com/library) | `kimi-k3.2-flash`, `glm-5.4`, `ergo`, `muse-glimmer-1.5`, `mistral-5-flash`, `mistral-5-nano`, `inkling-2-mini`, `embeddinggemma-biomed` | The first three are cloud models with a `:cloud` alias. For direct access pass `api_key` and the Ollama cloud `base_url`. The Mistral entries record text input because Ollama does not tag them for vision. |
+| [Ollama](https://ollama.com/library) | `kimi-k3.2-flash`, `glm-5.4`, `ergo`, `muse-glimmer-1.5`, `mistral-5-flash`, `mistral-5-nano`, `inkling-2-mini`, `embeddinggemma-biomed` | The first three are cloud models with a `:cloud` alias. For direct access pass `api_key` and the Ollama cloud `base_url`. They record no structured output because [Ollama cloud does not support it](https://docs.ollama.com/capabilities/structured-outputs). The Mistral entries record text input because Ollama does not tag them for vision. |
 
 ### Prices and limits
 
@@ -90,3 +90,7 @@ Media models billed by token record the rates of their primary modality: image t
 `ModelPricing.per_minute`, `per_image` and `per_request` hold optional rates in `currency`. A price needs at least one token rate or one unit rate, and can combine both, as `gemini-live-duplex-1` does. GPT-Live and Duplex record the active audio rate without video or standby. Lyria records its per-song rate in `per_request`. No bundled entry uses `per_image` yet.
 
 Unit rates do not affect `conservative_cost_per_1k_tokens()`. A gateway treats a price without token rates as unknown and falls back to the provider default.
+
+## Keeping the catalog current
+
+A weekly [drift check](providers/catalog-refresh.md#upstream-drift-checks) reports new releases and changed prices, limits and lifecycle facts. The generally available language models from this review have optional [per-model certification targets](PROVIDER_CERTIFICATION.md#per-model-targets). None of them has been run.

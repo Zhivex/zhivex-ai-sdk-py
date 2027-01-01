@@ -43,3 +43,36 @@ Never refresh dates in bulk just to pass this check.
 Filtering the command
 does not edit any catalog entries or change support classifications. Offline
 contract coverage and live certification remain separate evidence.
+
+## Upstream drift checks
+
+`scripts/check_catalog_drift.py` compares the bundled catalog with machine-readable sources. It reads model listings only, makes no inference calls and never edits the catalog.
+
+| Source | Access | What it reports |
+| --- | --- | --- |
+| [OpenRouter models](https://openrouter.ai/api/v1/models) | Public | Prices, limits, expiry, capabilities and removal for cataloged routes. New releases since `openrouter_since`. Price differences for closed models from OpenAI, Anthropic, Gemini, Kimi and Meta. |
+| [Anthropic Models API](https://platform.claude.com/docs/en/api/models/list) | `ANTHROPIC_API_KEY` | New models, lifecycle, retirement dates, limits and capabilities. Skipped without a key. |
+| [TypeScript SDK catalog](https://github.com/Zhivex/zhivex-ai-sdk/tree/main/packages/sdk/src/catalog/providers) | `--typescript-root` | Models missing here, and differences in prices, limits and lifecycle for shared providers. |
+| Bundled catalog | Offline | Prices and retirements due within 14 days or already past. |
+
+```bash
+git clone --depth 1 https://github.com/Zhivex/zhivex-ai-sdk /tmp/zhivex-ai-sdk
+make catalog-drift-check CATALOG_DRIFT_FLAGS="--typescript-root /tmp/zhivex-ai-sdk --markdown drift.md"
+```
+
+Exit status 0 means no new findings, 1 means new findings, and 2 means a source failed. `--source` limits the check, and `--openrouter-file` and `--anthropic-file` read saved responses.
+
+The `Catalog drift` workflow runs every Monday at 09:17 UTC on `main` and can be started manually. It writes the report to the job summary and to the `catalog-drift` artifact. Add the repository secret `ZHIVEX_CATALOG_ANTHROPIC_API_KEY` to include Anthropic. The check only lists models, so prefer a dedicated key in a workspace with a low spend limit.
+
+### Reviewing findings
+
+Treat each finding as a prompt to check the provider's own documentation. OpenRouter prices can include a markup or come from another host, and the TypeScript catalog can be older or cover models this SDK does not support.
+
+`docs/catalog-drift-acknowledged.json` lists differences that were already known on January 1, 2027. After reviewing a report, fix the catalog or run the check with `--acknowledge` and commit the updated file. An acknowledged difference returns when the upstream value changes. The baseline has no Anthropic findings, so review the first run with a key.
+
+### Limits
+
+- OpenRouter's default listing covers text output, so most new media and embedding models appear only through the TypeScript catalog.
+- The TypeScript reader understands object literals, constants and simple helpers. It fails when an entry is built in another way, and skips spread expressions.
+- A TypeScript price matches when it equals today's window or the window in effect when it was captured.
+- Providers outside the bundled catalog, such as xAI, are not compared.

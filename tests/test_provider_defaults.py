@@ -227,7 +227,8 @@ def test_certification_policies_expect_stable_models():
         for target in policy.targets:
             if target.expected_model:
                 entry = default_model_catalog.find(target.provider, target.expected_model)
-                assert entry is not None and entry.availability == "stable", target.expected_model
+                allowed = ("stable",) if target.tier1 else ("stable", "preview")
+                assert entry is not None and entry.availability in allowed, target.expected_model
 
 
 @pytest.mark.parametrize("provider", TIER_1_PROVIDERS)

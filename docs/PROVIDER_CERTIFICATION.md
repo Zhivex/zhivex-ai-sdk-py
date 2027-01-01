@@ -16,7 +16,7 @@ The JSON Schema rejects unknown fields. Evidence excludes secrets, endpoints, pr
 
 ## Current certification runs
 
-New runs use `docs/provider-certification-current-policy.json`. It keeps the ten targets and their operations, expects models that the catalog lists as stable, and pins no release. `scripts/prepare_provider_certification.py` binds it to one wheel and commit, writing a smoke policy and a certification policy with that exact artifact identity. The workflow builds the wheel from the dispatched `main` commit, as the realtime certification workflow does.
+New runs use `docs/provider-certification-current-policy.json`. It keeps the ten targets and their operations, expects models that the catalog lists as stable, and pins no release. Canonical runs bind only those ten targets; the [per-model targets](#per-model-targets) in the same file are separate. `scripts/prepare_provider_certification.py` binds it to one wheel and commit, writing a smoke policy and a certification policy with that exact artifact identity. The workflow builds the wheel from the dispatched `main` commit, as the realtime certification workflow does.
 
 To publish new results in the support matrix, replace `docs/provider-certification-policy.json` with the bound `certification-policy.json` from a run, list the reviewed evidence files, and regenerate the docs. Every listed record must share that artifact identity.
 
@@ -52,6 +52,24 @@ gh workflow run provider-certification.yml --ref main -f provider=meta
 ```
 
 Inspect the run conclusion; download and review the target artifact, replace only the matching current evidence record, then regenerate docs. Failed runs preserve blocker/failure evidence with 30-day retention. Local runs must never be relabeled as protected runs.
+
+## Per-model targets
+
+The current policy also lists 48 targets for language models reviewed on January 1, 2027. Their IDs have the form `<provider>-model-<model>`, such as `anthropic-model-claude-opus-5-6`. They are not Tier-1 targets, so a result never certifies a provider in the support matrix. No target has been run.
+
+```bash
+gh workflow run provider-certification.yml --ref main -f provider=anthropic -f target=anthropic-model-claude-opus-5-6
+```
+
+Each run executes generation, streaming, structured output and an agent tool loop with a 4,096-token limit, a 120-second timeout and no temperature override. Direct and Azure GPT-6.2/6.3 targets use low reasoning effort. `chat-latest`, older Azure targets, OpenRouter and Ollama keep the host default. `openai/gpt-6.2-sol` on OpenRouter and the Ollama cloud models mark structured output unsupported.
+
+- Azure deployments must be named after the model ID.
+- Vertex targets need `global`, the workflow default.
+- OpenRouter needs `ZHIVEX_CERT_OPENROUTER_API_KEY`.
+- Ollama cloud targets need `ZHIVEX_CERT_OLLAMA_API_KEY` and call `https://ollama.com/v1`. Local Ollama targets need `ZHIVEX_CERT_OLLAMA_BASE_URL` for a server that has the model.
+- Locally, pass `--target <id>` to `scripts/prepare_provider_certification.py`.
+
+Limited-access models, media, live and embedding models, Bedrock, and Vertex partner models have no per-model targets. `deepseek-flash` and Vertex `gemini-4-hydrogen` remain covered by their Tier-1 targets.
 
 ## Local integration
 

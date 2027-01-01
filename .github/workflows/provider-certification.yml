@@ -18,6 +18,13 @@ on:
           - deepseek
           - meta
           - vllm
+          - openrouter
+          - ollama
+      target:
+        description: Optional per-model target ID from the current policy. Empty selects the Tier-1 target.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -64,6 +71,8 @@ jobs:
       ZHIVEX_SMOKE_META_CERTIFICATION: "1"
       ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS: "1"
       ZHIVEX_SMOKE_PROVIDERS: ${{ inputs.provider }}
+      ZHIVEX_SMOKE_TARGET: ${{ inputs.target }}
+      ZHIVEX_SMOKE_OLLAMA_BASE_URL: ${{ secrets.ZHIVEX_CERT_OLLAMA_BASE_URL }}
       ZHIVEX_SMOKE_AZURE_OPENAI_MODEL: ${{ vars.ZHIVEX_CERT_AZURE_OPENAI_MODEL }}
       ZHIVEX_SMOKE_VLLM_MODEL: ${{ vars.ZHIVEX_CERT_VLLM_MODEL }}
       ZHIVEX_SMOKE_VLLM_BASE_URL: ${{ secrets.ZHIVEX_CERT_VLLM_BASE_URL }}
@@ -80,6 +89,8 @@ jobs:
       DEEPSEEK_API_KEY: ${{ secrets.ZHIVEX_CERT_DEEPSEEK_API_KEY }}
       MODEL_API_KEY: ${{ secrets.ZHIVEX_CERT_MODEL_API_KEY }}
       VLLM_API_KEY: ${{ secrets.ZHIVEX_CERT_VLLM_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.ZHIVEX_CERT_OPENROUTER_API_KEY }}
+      OLLAMA_API_KEY: ${{ secrets.ZHIVEX_CERT_OLLAMA_API_KEY }}
 
     steps:
       - name: Check out certification controls
@@ -105,7 +116,7 @@ jobs:
         shell: bash
         run: |
           python scripts/prepare_provider_certification.py \
-            --provider "$ZHIVEX_SMOKE_PROVIDERS" --wheel dist/*.whl \
+            --provider "$ZHIVEX_SMOKE_PROVIDERS" --target "$ZHIVEX_SMOKE_TARGET" --wheel dist/*.whl \
             --revision "$GITHUB_SHA" --output-dir certification > "$RUNNER_TEMP/certification.env"
           cat "$RUNNER_TEMP/certification.env" >> "$GITHUB_ENV"
 
@@ -126,7 +137,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: tier1-${{ inputs.provider }}-certification
+          name: tier1-${{ inputs.target || inputs.provider }}-certification
           path: certification/
           if-no-files-found: warn
           retention-days: 30

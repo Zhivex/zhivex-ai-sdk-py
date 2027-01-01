@@ -1237,11 +1237,13 @@ def _catalog_completion() -> Iterable[ModelCatalogEntry]:
         ("inkling-2-mini", True, None),
     ):
         source = f"https://ollama.com/library/{model_id}"
+        local = replace(_LOCAL_LANGUAGE, vision=vision)
         yield entry(
-            "ollama", model_id, source_urls=(source,),
+            "ollama", model_id,
+            source_urls=(source, "https://docs.ollama.com/capabilities/structured-outputs") if cloud_rates else (source,),
             aliases=(f"{model_id}:cloud",) if cloud_rates else (),
             recommended_for=general if vision else general[:3],
-            capabilities=replace(_LOCAL_LANGUAGE, vision=vision),
+            capabilities=replace(local, structured_output=False, json_mode=False) if cloud_rates else local,
             pricing=_rates(source, *cloud_rates) if cloud_rates else None,
         )
     yield entry(

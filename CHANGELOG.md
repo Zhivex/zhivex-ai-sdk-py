@@ -21,6 +21,8 @@ Related documents:
 
 ### Added
 
+- Added a weekly [catalog drift check](docs/providers/catalog-refresh.md#upstream-drift-checks) that compares the catalog with OpenRouter, the Anthropic Models API and the TypeScript SDK catalog.
+- Added 48 optional [per-model certification targets](docs/PROVIDER_CERTIFICATION.md#per-model-targets) for recently reviewed language models, including OpenRouter and Ollama.
 - Added [39 catalog entries](docs/MODEL_REFRESH_2027_01_01.md#catalog-completion) for OpenAI, Azure, Gemini, Vertex, Qwen, OpenRouter and Ollama, and completed prices and token limits for existing OpenAI, Anthropic, Gemini, Kimi, DeepSeek and Qwen entries. Gemini 4 schedules its January 12, 2027 cache-write rate.
 - Added optional `ModelPricing.per_minute`, `per_image` and `per_request` for [unit pricing](docs/MODEL_REFRESH_2027_01_01.md#unit-pricing).
 
