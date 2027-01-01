@@ -73,8 +73,8 @@ class OllamaProviderTests(IsolatedAsyncioTestCase):
         self.assertTrue(provider.portable_support.embeddings)
         self.assertTrue(provider.portable_support.retrieval)
         self.assertFalse(provider.portable_support.grounding)
-        self.assertFalse(provider.portable_support.transcription)
-        self.assertFalse(provider.portable_support.speech)
+        self.assertTrue(provider.portable_support.transcription)
+        self.assertTrue(provider.portable_support.speech)
         self.assertEqual(language_model.base_url, "http://localhost:11434/v1")
         self.assertEqual(language_model.api_key, "ollama")
         self.assertEqual(embedding_model.base_url, "http://localhost:11434/v1")
@@ -315,10 +315,6 @@ class OllamaProviderTests(IsolatedAsyncioTestCase):
     def test_ollama_does_not_expose_unimplemented_native_extras(self) -> None:
         provider = create_ollama()
 
-        with self.assertRaises(AttributeError):
-            provider.native.speech_model("tts")
-        with self.assertRaises(AttributeError):
-            provider.native.transcription_model("whisper")
         with self.assertRaises(AttributeError):
             provider.native.realtime_model("realtime")
         with self.assertRaises(AttributeError):

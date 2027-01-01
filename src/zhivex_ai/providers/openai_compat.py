@@ -1394,6 +1394,11 @@ class OpenAICompatibleImagesClient(ImagesClient):
                     ),
                 )
             )
+        if isinstance((extra_body or {}).get("markup"), (bytes, bytearray, memoryview)):
+            if mask is not None:
+                raise ValidationError("Image edits cannot combine markup with mask.")
+            extra_body = dict(extra_body or {})
+            files_payload.append(("markup", ("markup.png", _normalize_binary(extra_body.pop("markup")), "image/png")))
         response = await self.fetch(
             f"{self.base_url}/images/edits",
             headers=self._headers(json_content=False),

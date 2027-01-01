@@ -1089,7 +1089,8 @@ async def _run_qwen() -> tuple[str, bool, str, bool]:
             speech = await generate_speech(
                 model=provider.native.speech_model(tts_model),
                 input="Zhivex Qwen smoke test.",
-                provider_options={"language_type": os.getenv("ZHIVEX_SMOKE_QWEN_TTS_LANGUAGE_TYPE", "English")},
+                provider_options=None if tts_model.startswith("qwen-audio-") else {
+                    "language_type": os.getenv("ZHIVEX_SMOKE_QWEN_TTS_LANGUAGE_TYPE", "English")},
                 max_retries=1,
                 retry_backoff_ms=250,
                 timeout_ms=30_000,

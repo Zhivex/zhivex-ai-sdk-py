@@ -12,6 +12,7 @@ from .._http import Fetcher, ResponseLike, default_fetch
 from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import _chat_finish_reason, _resolve_finish_reason, hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
+from ..realtime import RealtimeConnectionFactory
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
 from .._usage import with_openai_usage_details
@@ -42,6 +43,7 @@ from ..types import (
     ToolResultPart,
 )
 from ._openai_responses_normalization import _has_response_refusal, _parse_response_finish_reason
+from ._meta_media import install_meta_media
 from ._payload import drop_none
 from ._responses_replay import (
     ENCRYPTED_REASONING, LAYOUT_TYPE, StreamReplay, message_phase, ordered_items, reasoning_input,
@@ -866,6 +868,7 @@ def create_meta(
     api_key: str | None = None,
     base_url: str = META_DEFAULT_BASE_URL,
     fetch: Fetcher | None = None,
+    realtime_connection_factory: RealtimeConnectionFactory | None = None,
 ) -> ProviderBundle:
     resolved_key = api_key or os.getenv("MODEL_API_KEY")
     if not resolved_key:
@@ -895,6 +898,8 @@ def create_meta(
             fetch=requester,
         ),
     )
+    install_meta_media(native, api_key=resolved_key, base_url=resolved_base, fetch=requester,
+                       connection_factory=realtime_connection_factory)
     return create_provider_bundle(
         name="meta",
         native=native,
