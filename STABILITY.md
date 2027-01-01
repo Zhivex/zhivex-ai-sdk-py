@@ -87,7 +87,7 @@ These APIs are the supported public contract for application code and production
 - Workflow stores and ownership: `InMemoryWorkflowCheckpointStore`, `SQLiteWorkflowCheckpointStore`, `PostgresWorkflowCheckpointStore`, `create_in_memory_workflow_checkpoint_store`, `create_sqlite_workflow_checkpoint_store`, `create_postgres_workflow_checkpoint_store`, `WorkflowExecutionLease`, `WorkflowLeaseManager`, `InMemoryWorkflowLeaseManager`, `SQLiteWorkflowLeaseManager`, `PostgresWorkflowLeaseManager`, `create_in_memory_workflow_lease_manager`, `create_sqlite_workflow_lease_manager`, and `create_postgres_workflow_lease_manager`
 - Workflow adapter envelope: `WORKFLOW_ADAPTER_SCHEMA_VERSION`, `WorkflowStepRequest`, `WorkflowStepOutcome`, `WorkflowStepExecutor`, `WorkflowStepExecutorRegistry`, `CallbackWorkflowAdapter`, `WorkflowAdapter`, and `WorkflowAdapterCapabilities`
 - Workflow failures: `WorkflowConflictError`, `WorkflowLeaseLostError`, `WorkflowDefinitionMismatchError`, `WorkflowRunNotFoundError`, and `WorkflowInterruptError`
-- Core errors: `AgentEventDeliveryError`, `AgentRunCancelled`, `ProviderHTTPError`, `ToolExecutionOutcomeUnknown`, `ConfigurationError`, `ValidationError`, `UnsupportedFeatureError`
+- Core errors: `AgentEventDeliveryError`, `AgentRunCancelled`, `ProviderHTTPError`, `ProviderConnectionError`, `ProviderResponseError`, `ToolExecutionOutcomeUnknown`, `ConfigurationError`, `ValidationError`, `UnsupportedFeatureError`
 - HTTP and SSE helpers: `HTTPResponse`, `stream_sse`, `to_sse_response`, `to_sse_stream`, `to_text_stream`, `to_text_stream_response`, `to_ui_message_stream_response`
 
 Gateway text and object streams accept the optional `stream_buffer_size` setting on `GatewayConfig` and individual calls. The Stable default preserves full replay. A positive limit bounds stored source and terminal events. Derived object deltas and partials retain their public event shapes.
@@ -238,3 +238,11 @@ The Qwen3.8 LiveTranslate native WebSocket adapter and the focused `zhivex_ai.ex
 `StreamTextDeltaEvent.provider_metadata` is an additive optional dictionary on the existing Stable event (default empty); it preserves OpenAI agent/phase correlation through collection. `NativeSupport.voices` and `NativeSupport.rerank` default to False and describe native capabilities only. `ModelPricing` optionally records a long-context threshold and input/output rates; conservative routing includes the highest applicable advertised rate. Existing constructor positions remain valid.
 
 Gemini Voices types use the documented focused Beta namespace `zhivex_ai.experimental.gemini`. `provider.native.voices()`, Qwen `provider.native.rerank()`, Anthropic 5.5 native features and OpenAI hosted multi-agent remain Beta native extensions. They add no package-root exports or cross-provider guarantee. See the [refresh guide](docs/MODEL_REFRESH_2026_09_30.md) for offline evidence and scope.
+
+## Transport errors and gateway stream limits
+
+`ProviderConnectionError` and `ProviderResponseError` join the Stable core errors. `GatewayConfig.stream_idle_timeout_ms` is an optional additive field on the Stable gateway configuration. `FinishReason` keeps its existing values; see [VERSIONING.md](./VERSIONING.md) for the corrected mappings.
+
+## Token usage breakdown
+
+The Stable `TokenUsage` type adds optional `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` fields. `TokenPricing` adds matching optional cache rates under its existing classification.

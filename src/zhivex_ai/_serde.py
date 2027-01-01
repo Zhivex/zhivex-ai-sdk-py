@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
 from .schema import create_schema_adapter
+from ._usage import usage_details
 from .types import (
     AnyToolDefinition,
     CodeExecutionResultPart,
@@ -103,6 +104,7 @@ def serialize_token_usage(usage: TokenUsage | None) -> dict[str, Any] | None:
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,
         "total_tokens": usage.total_tokens,
+        **usage_details(usage),
     }
 
 
@@ -113,6 +115,7 @@ def deserialize_token_usage(payload: dict[str, Any] | None) -> TokenUsage | None
         input_tokens=payload.get("input_tokens"),
         output_tokens=payload.get("output_tokens"),
         total_tokens=payload.get("total_tokens"),
+        **usage_details(payload),
     )
 
 

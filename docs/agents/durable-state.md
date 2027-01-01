@@ -49,6 +49,29 @@ SQLite and Postgres enforce uniqueness for non-null idempotency keys. When openi
 
 Checkpoint records and checkpoint events omit remote/MCP credentials, sensitive URL credentials/query parameters, provider options, and raw provider responses. They still retain application content needed for diagnostics and continuation, so production deployments must apply tenant isolation, access control, and retention limits.
 
+Transcripts saved before tool results were interleaved with model responses need no migration. Loading a session moves each misplaced tool result back behind its call, and the next save persists that order. Reading a memory store directly returns the raw stored order.
+
+## Context window and summaries
+
+`SummaryConfig` controls how much stored history reaches the model:
+
+- Until the session exceeds `max_messages` (default 12), or its text exceeds twice `max_summary_chars`, the model receives the full history.
+- After that, the model receives the summary followed by the last `preserve_recent_messages` messages (default 8). If that window would begin with a tool result, it is extended back to the assistant message that made the call.
+- With `preserve_recent_messages=0`, no history is replayed verbatim and every message is summarized from the first turn.
+
+The built-in in-memory, SQLite, and Postgres stores summarize older messages as `role: text` lines. Each refresh rebuilds those lines from the transcript, keeps any text your application placed before them, and trims the oldest content to fit `max_summary_chars` (default 1200).
+
+```python
+from zhivex_ai import SummaryConfig, create_sqlite_agent_memory_store
+
+memory = create_sqlite_agent_memory_store(
+    "agent.sqlite3",
+    summary_config=SummaryConfig(max_messages=20, preserve_recent_messages=10, max_summary_chars=2000),
+)
+```
+
+The stored transcript itself is not trimmed. For long-lived sessions, apply your own retention by loading and saving a shorter `AgentMemoryState`, or implement `AgentMemory` with a custom `summarize(...)`.
+
 ## Local storage guarantees
 
 The InMemory/SQLite run stores and local memory/checkpoint factories are Stable. Construct them through `zhivex_ai`; implementation-module imports are unsupported.

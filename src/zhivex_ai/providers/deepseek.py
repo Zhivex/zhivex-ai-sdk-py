@@ -10,11 +10,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
-from ..messages import is_hosted_tool_definition, normalize_finish_reason, validate_message_parts
+from ..messages import _chat_finish_reason, _resolve_finish_reason, is_hosted_tool_definition, validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
+from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
     GenerateResult,
@@ -524,11 +525,11 @@ def _parse_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("prompt_tokens"),
         output_tokens=usage.get("completion_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
 def _parse_tool_arguments(value: Any) -> Any:
@@ -616,7 +617,7 @@ async def _checked_fetch(
 class DeepSeekChatLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: DEEPSEEK_CHAT_CAPABILITIES)
@@ -660,7 +661,7 @@ class DeepSeekChatLanguageModel(LanguageModel):
         return GenerateResult(
             messages=[message],
             text="".join(part.text for part in message.parts if isinstance(part, TextPart)),
-            finish_reason=normalize_finish_reason(finish),
+            finish_reason=_chat_finish_reason(finish, message_payload, message.parts),
             provider_finish_reason=finish,
             usage=_parse_usage(payload),
             raw_response=payload,
@@ -686,9 +687,12 @@ class DeepSeekChatLanguageModel(LanguageModel):
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_call_accumulator: dict[int, dict[str, Any]] = {}
             finish_reason: str | None = None
+            refused = False
             usage_payload: dict[str, Any] | None = None
 
             async def terminal_events() -> AsyncIterable[StreamEvent]:
+                if finish_reason is None:
+                    raise truncated_stream_error(self.provider)
                 for current in tool_call_accumulator.values():
                     yield StreamToolCallEvent(tool_call=_parse_tool_call(current))
                 if usage_payload:
@@ -704,7 +708,7 @@ class DeepSeekChatLanguageModel(LanguageModel):
                     )
                 elif finish_reason is not None or usage_payload is not None:
                     yield StreamFinishEvent(
-                        finish_reason=normalize_finish_reason(finish_reason),
+                        finish_reason=_resolve_finish_reason(finish_reason, has_tool_calls=bool(tool_call_accumulator), refused=refused),
                         provider_finish_reason=finish_reason,
                         usage=_parse_usage({"usage": usage_payload or {}}),
                     )
@@ -714,7 +718,7 @@ class DeepSeekChatLanguageModel(LanguageModel):
                     async for terminal in terminal_events():
                         yield terminal
                     return
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 if isinstance(payload.get("usage"), dict):
                     usage_payload = dict(payload["usage"])
                 choices = payload.get("choices") or []
@@ -722,6 +726,7 @@ class DeepSeekChatLanguageModel(LanguageModel):
                     continue
                 choice = choices[0] or {}
                 delta = choice.get("delta") or {}
+                refused = refused or bool(delta.get("refusal"))
                 if "server_tool_event" in choice:
                     yield StreamProviderDataEvent(provider="deepseek", data={"server_tool_event": choice["server_tool_event"]})
                 for key in ("server_tool_calls", "annotations"):
