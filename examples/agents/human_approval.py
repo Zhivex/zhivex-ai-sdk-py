@@ -11,10 +11,14 @@ if str(SRC) not in sys.path:
 
 from zhivex_ai import (  # noqa: E402
     Agent,
+    ApprovalDecision,
     ModelMessage,
     ToolCall,
+    create_agent_session,
+    create_in_memory_agent_run_store,
     create_text_message,
     permission_allowlist_approval_policy,
+    resume_agent_run,
     run_agent,
     tool,
     tool_call_part,
@@ -22,8 +26,8 @@ from zhivex_ai import (  # noqa: E402
 from zhivex_ai.evals import GenerateResult, create_mock_language_model  # noqa: E402
 
 
-async def main() -> None:
-    model = create_mock_language_model(
+def lookup_model():
+    return create_mock_language_model(
         responses=[
             GenerateResult(
                 messages=[
@@ -37,9 +41,12 @@ async def main() -> None:
             GenerateResult(text="Approved lookup completed.", messages=[create_text_message("assistant", "Approved lookup completed.")]),
         ]
     )
+
+
+async def main() -> None:
     agent = Agent(
         name="assistant",
-        model=model,
+        model=lookup_model(),
         approval_policy=permission_allowlist_approval_policy("project:read"),
         tools={
             "lookup": tool(
@@ -55,6 +62,16 @@ async def main() -> None:
     result = await run_agent(agent=agent, prompt="Look up Apollo.")
     print(result.text)
     print([event.type for event in result.trace.events])
+
+    # Suspending for a person and resuming keeps the original session.
+    agent.model = lookup_model()
+    agent.run_store = create_in_memory_agent_run_store()
+    agent.approval_policy = lambda request: ApprovalDecision.require_human("Confirm the lookup.")
+    session = create_agent_session(state={"project": "apollo"})
+    suspended = await run_agent(agent=agent, session=session, prompt="Look up Apollo.")
+    resumed = await resume_agent_run(agent=agent, run_id=suspended.run_id, approved=True)
+    print(resumed.session.state)
+    print([message.role for message in resumed.session.messages])
 
 
 if __name__ == "__main__":

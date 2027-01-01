@@ -49,6 +49,8 @@ SQLite and Postgres enforce uniqueness for non-null idempotency keys. When openi
 
 Checkpoint records and checkpoint events omit remote/MCP credentials, sensitive URL credentials/query parameters, provider options, and raw provider responses. They still retain application content needed for diagnostics and continuation, so production deployments must apply tenant isolation, access control, and retention limits.
 
+Transcripts saved before tool results were interleaved with model responses need no migration. Loading a session moves each misplaced tool result back behind its call, and the next save persists that order. Reading a memory store directly returns the raw stored order.
+
 ## Local storage guarantees
 
 The InMemory/SQLite run stores and local memory/checkpoint factories are Stable. Construct them through `zhivex_ai`; implementation-module imports are unsupported.

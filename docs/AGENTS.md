@@ -179,6 +179,8 @@ Runtime middleware is outermost, then call middleware, then agent middleware. Mi
 
 `run_agent(...)` executes a complete loop and returns `AgentRunResult`. `stream_agent(...)` returns `AgentStreamResult`, which exposes the same loop as ordered events and can be collected into the final result. `resume_agent(...)` loads persisted session memory by `session_id`, attaches the latest checkpoint metadata when available, and appends new user input. `resume_agent_run(...)` resumes a suspended run after a pending tool approval is approved or denied.
 
+The session transcript keeps the chronological order of the run: each tool result follows the assistant message that requested it. Transcripts saved by earlier versions, which placed tool results after the final answer, are reordered when the session is loaded and written back in the corrected order on the next save.
+
 The app owns request identity, user identity, long-term storage policy, approval UI, audit retention, and compliance decisions. The SDK owns orchestration primitives and normalized runtime events.
 
 ## Tools And Handoffs

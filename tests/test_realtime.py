@@ -964,7 +964,9 @@ class LiveAgentTests(IsolatedAsyncioTestCase):
             },
         )
 
-        suspended = await stream_live_agent(agent=agent, idempotency_key="live:approval").collect()
+        history = [create_text_message("user", "hola"), create_text_message("assistant", "buenas")]
+        session = create_agent_session(id="live-session", messages=list(history), state={"k": 1})
+        suspended = await stream_live_agent(agent=agent, session=session, idempotency_key="live:approval").collect()
 
         self.assertEqual(suspended.state.status, "suspended")  # type: ignore[union-attr]
         self.assertEqual(len(suspended.state.pending_approvals), 1)  # type: ignore[union-attr]
@@ -987,6 +989,9 @@ class LiveAgentTests(IsolatedAsyncioTestCase):
         resumed = await resume_agent_run(agent=agent, run_id=suspended.run_id)
 
         self.assertEqual(resumed.text, "Aprobación resuelta")
+        self.assertEqual(resumed.session.messages[:2], history)
+        self.assertEqual(resumed.session.messages.count(history[0]), 1)
+        self.assertEqual(resumed.session.state, {"k": 1})
         self.assertEqual(executions, [{"city": "BA"}])
         final_state = await run_store.load(suspended.run_id)
         self.assertEqual(final_state.status, "completed")  # type: ignore[union-attr]

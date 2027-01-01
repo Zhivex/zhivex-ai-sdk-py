@@ -15,7 +15,10 @@ from ._agent_contracts import AgentHandoff as AgentHandoff
 from ._agent_contracts import AgentRunResult as AgentRunResult
 from ._agent_contracts import AgentSession as AgentSession
 from ._agent_contracts import AgentTrace as AgentTrace
+from ._agent_contracts import AgentMemory
+from ._agent_execution import SUMMARY_MARKER, _repair_tool_result_order
 from ._agent_execution import _int_from_json as _int_from_json
+from ._agent_memory import _restore_session_memory
 from ._agent_execution import _now_ms as _now_ms
 from ._agent_execution import _parse_agent_output as _parse_agent_output
 from ._agent_execution import _response_messages as _response_messages
@@ -36,7 +39,7 @@ from .agent_state import (
     _usage_from_payload,
 )
 from .errors import ToolExecutionSuspended
-from .messages import create_text_message
+from .messages import create_text_message, serialize_json_value
 from .types import (
     FinishReason,
     GenerateTextOutput,
@@ -288,6 +291,8 @@ def _agent_run_state_from_suspension(
     suspended_at_ms: int,
     suspended: ToolExecutionSuspended,
     orchestration_path: list[str],
+    session: AgentSession | None = None,
+    context_message_count: int | None = None,
 ) -> AgentRunState:
     steps = [
         AgentRunStep(
@@ -326,6 +331,11 @@ def _agent_run_state_from_suspension(
             "resume_messages": cast(
                 JsonValue,
                 serialize_messages(cast(list[ModelMessage], suspended.messages)),
+            ),
+            **(
+                {"resume_session": _resume_session_snapshot(session, context_message_count)}
+                if session is not None and context_message_count is not None
+                else {}
             ),
         },
     )
@@ -398,9 +408,9 @@ def _agent_run_result_from_state(
     )
     raw_session_messages = state.metadata.get("session_messages")
     if isinstance(raw_session_messages, list):
-        session_messages = deserialize_messages(
+        session_messages = _repair_tool_result_order(deserialize_messages(
             cast(list[dict[str, Any]], raw_session_messages)
-        )
+        ))
     else:
         session_messages = [
             message for step in state.steps for message in step.messages
@@ -425,3 +435,79 @@ def _agent_run_result_from_state(
         if state.status == "completed"
         else None,
     )
+
+
+def _json_safe_mapping(values: dict[str, Any]) -> dict[str, Any]:
+    safe: dict[str, Any] = {}
+    for key, value in values.items():
+        try:
+            safe[str(key)] = serialize_json_value(value)
+        except (TypeError, ValueError, RecursionError):
+            continue
+    return safe
+
+
+def _resume_session_snapshot(session: AgentSession, context_message_count: int) -> JsonValue:
+    return cast(JsonValue, {
+        "context_message_count": context_message_count,
+        "messages": serialize_messages(session.messages),
+        "summary": session.summary,
+        "state": _json_safe_mapping(session.state),
+        "metadata": _json_safe_mapping(
+            {key: value for key, value in session.metadata.items() if key != "state"}
+        ),
+    })
+
+
+def _is_runtime_system_message(message: ModelMessage, instructions: Any) -> bool:
+    if message.role != "system":
+        return False
+    text = _text_from_message(message)
+    return (
+        (isinstance(instructions, str) and bool(instructions) and text == instructions)
+        or text.startswith((SUMMARY_MARKER, "[Active skill: ", "Structured output name: ", "Structured output description: "))
+        or text.startswith("Return only valid JSON matching this JSON Schema:\n")
+    )
+
+
+async def _restore_resume_session(
+    state: AgentRunState,
+    resume_messages: list[ModelMessage],
+    *,
+    agent: Agent,
+    metadata: dict[str, Any],
+) -> tuple[AgentSession, list[ModelMessage]]:
+    """Rebuild the suspended session and return only the messages it does not hold yet."""
+    session = create_agent_session(id=state.session_id, metadata=metadata)
+    memory: AgentMemory | None = agent.memory
+    if memory is not None:
+        await _restore_session_memory(session, memory)
+    stored = _repair_tool_result_order(list(session.messages))
+    snapshot = state.metadata.get("resume_session")
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("context_message_count"), int):
+        raw = cast(dict[str, Any], snapshot)
+        history = deserialize_messages(raw.get("messages") or [])
+        advanced = len(stored) > len(history) and stored[: len(history)] == history
+        if advanced:
+            session.state = {**dict(raw.get("state") or {}), **session.state}
+            session.metadata = {**dict(raw.get("metadata") or {}), **session.metadata}
+        else:
+            session.messages = history
+            session.summary = raw.get("summary")
+            session.state = dict(raw.get("state") or {})
+            session.metadata = {**session.metadata, **dict(raw.get("metadata") or {}), **metadata}
+        session.messages = _repair_tool_result_order(session.messages)
+        return session, list(resume_messages[raw["context_message_count"]:])
+
+    # Suspensions recorded before the snapshot existed carry no boundary.
+    start = 0
+    while start < len(resume_messages) and _is_runtime_system_message(resume_messages[start], agent.instructions):
+        start += 1
+    remaining = resume_messages[start:]
+    remaining = _repair_tool_result_order(remaining)
+    for size in range(min(len(stored), len(remaining)), 0, -1):
+        if stored[-size:] == remaining[:size]:
+            remaining = remaining[size:]
+            break
+    session.messages = stored
+    return session, remaining

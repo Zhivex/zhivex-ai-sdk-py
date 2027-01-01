@@ -19,6 +19,11 @@ Related documents:
 
 ## Unreleased
 
+### Fixed
+
+- Agent sessions now store each tool result directly after the assistant message that called it. Previously all results were appended after the final answer, so the next turn sent an invalid history to providers. `AgentRunResult.messages` uses the same order. Sessions saved by earlier versions are repaired automatically when loaded, and the repaired order is written back on the next save. No migration is required.
+- `resume_agent_run(...)` now continues the original session and keeps its full history, summary, state, and metadata. Previously it replaced stored memory with the model context, which dropped older messages and state, duplicated instructions, and saved runtime system messages into the transcript. Suspended runs record a session snapshot in `AgentRunState.metadata["resume_session"]` until they are resumed. Runs suspended before this change reload memory on resume. Applications that compensated for the old behavior should stop re-adding history or stripping instructions after resume.
+
 ## 0.32.0 — 2026-12-16
 
 ### Changed

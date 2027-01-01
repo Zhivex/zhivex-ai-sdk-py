@@ -16,6 +16,8 @@ from ._agent_budget import enter_budget_scope, exit_budget_scope
 from ._agent_guardrail_messages import _GuardrailMessages
 from ._agent_memory import InMemoryAgentMemory as InMemoryAgentMemory, InMemoryAgentCheckpointStore as InMemoryAgentCheckpointStore
 from ._agent_memory import _restore_session_memory
+from ._agent_execution import _interleave_tool_results, _repair_tool_result_order
+from ._agent_run_state import _restore_resume_session
 from .runtime import ExecutionBudget, budgeted, execution_scope
 from ._agent_run_state import (
     _detect_handoff as _detect_handoff,
@@ -438,6 +440,7 @@ async def load_agent_session(agent: Agent, session_id: str, *, metadata: dict[st
     session = AgentSession(id=session_id, metadata=dict(metadata or {}))
     if agent.memory is not None:
         await _restore_session_memory(session, agent.memory)
+        session.messages = _repair_tool_result_order(session.messages)
     return session
 
 
@@ -763,6 +766,7 @@ class AgentRuntime:
         resolved_session = session or create_agent_session()
         if agent.memory is not None and not resolved_session.messages and resolved_session.summary is None:
             await _restore_session_memory(resolved_session, agent.memory)
+        resolved_session.messages = _repair_tool_result_order(resolved_session.messages)
 
         run_id = _new_id("run")
         started_at_ms = _now_ms()
@@ -1065,6 +1069,8 @@ class AgentRuntime:
                 suspended_at_ms=suspended_at_ms,
                 suspended=suspended,
                 orchestration_path=list(trace.orchestration_path),
+                session=resolved_session,
+                context_message_count=getattr(suspended, "_context_message_count", None),
             )
             suspended_result: AgentRunResult[Any] = AgentRunResult(
                 run_id=run_id,
@@ -1476,6 +1482,7 @@ class AgentRuntime:
         accumulated_steps: list[GenerateTextStep] = []
         accumulated_tool_results: list[ToolExecutionResult] = []
         conversation_messages = list(built_messages)
+        context_message_count = len(built_messages) - len(transcript_input)
         persisted_run_messages: list[ModelMessage] = []
         remaining_steps = _effective_max_steps(agent.run_limits, max_steps)
         resolved_tool_execution = tool_execution if tool_execution is not None else agent.tool_execution
@@ -1616,17 +1623,10 @@ class AgentRuntime:
                 if remaining_steps is not None:
                     remaining_steps -= max(1, len(result.steps))
 
-                new_response_messages: list[ModelMessage] = []
-                for step in result.steps:
-                    response_messages = _response_messages(step)
-                    if response_messages:
-                        new_response_messages.extend(response_messages)
-                        conversation_messages.extend(response_messages)
-                        persisted_run_messages.extend(response_messages)
-                for tool_result in result.tool_results:
-                    tool_message = ModelMessage(role="tool", parts=[tool_result_part(tool_result)])
-                    conversation_messages.append(tool_message)
-                    persisted_run_messages.append(tool_message)
+                new_response_messages = [message for step in result.steps for message in _response_messages(step)]
+                ordered_messages = _interleave_tool_results(result.steps, result.tool_results)
+                conversation_messages.extend(ordered_messages)
+                persisted_run_messages.extend(ordered_messages)
 
                 for message in new_response_messages:
                     for part in message.parts:
@@ -1645,6 +1645,9 @@ class AgentRuntime:
                     persisted_run_messages.extend(pending_provider_responses)
                     continue
                 break
+        except ToolExecutionSuspended as suspended:
+            setattr(suspended, "_context_message_count", context_message_count)
+            raise
         except Exception as error:
             self._finish_span(span, error=error)
             raise
@@ -2646,6 +2649,15 @@ def resume_agent_run(
             raise ValidationError(f'Pending approval "{selected_pending.id}" was not found on run "{run_id}" after claiming it.')
 
         async def resume_claimed_run() -> AgentRunResult[AgentOutputT]:
+            session, resume_messages = await _restore_resume_session(
+                suspended_state,
+                _resume_messages_from_state(suspended_state),
+                agent=resume_agent_instance,
+                metadata={
+                    "resumed_from_run_id": run_id,
+                    "resolved_approval_id": pending.id,
+                },
+            )
             approval_hooks = [*resolved_runtime._hooks, *list(hooks or []), *resume_agent_instance.hooks]
             approval_result = await _execute_resolved_approval_tool(
                 agent=resume_agent_instance,
@@ -2664,17 +2676,7 @@ def resume_agent_run(
                     f'Tool "{approval_result.tool_name}" failed: '
                     f'{approval_result.error.message if approval_result.error else "Unknown tool error."}'
                 )
-            resume_messages = _resume_messages_from_state(suspended_state)
             resume_messages.append(ModelMessage(role="tool", parts=[tool_result_part(approval_result)]))
-            session = create_agent_session(
-                id=suspended_state.session_id,
-                messages=[],
-                summary="",
-                metadata={
-                    "resumed_from_run_id": run_id,
-                    "resolved_approval_id": pending.id,
-                },
-            )
             result = await resolved_runtime.run(
                 agent=resume_agent_instance,
                 session=session,
@@ -2713,6 +2715,7 @@ def resume_agent_run(
                 suspended_state.child_runs.append(agent_child_run_from_state(result.state))
             resolved_metadata = dict(suspended_state.metadata)
             resolved_metadata.pop("resume_claim", None)
+            resolved_metadata.pop("resume_session", None)
             suspended_state.metadata = {
                 **resolved_metadata,
                 "resumed_by_run_id": result.run_id,
