@@ -241,7 +241,8 @@ class RedactionPolicy:
                     ))
                 elif (
                     isinstance(part, ProviderDataPart) and isinstance(part.data, dict)
-                    and ("reasoning_content" in part.data
+                    and ("reasoning_content" in part.data or "reasoning_details" in part.data
+                         or isinstance(part.data.get("reasoning"), str)
                          or part.data.get("type") in {"reasoning", "openai_multi_agent_item"})
                 ):
                     parts.append(replace(part, data=self._redact_provider_value(part.data)))

@@ -13,7 +13,8 @@ from zhivex_ai import ReasoningConfig, aclose_default_clients, create_anthropic,
 
 async def main() -> None:
     # API version 2026-10-21 removes temperature, top_p and top_k.
-    provider = create_anthropic(anthropic_version="2026-10-21")
+    # "error" fails loudly if earlier history changes; use "drop_block" to recover.
+    provider = create_anthropic(anthropic_version="2026-10-21", prefix_mismatch_behavior="error")
     try:
         opus = await generate_text(
             model=provider("claude-opus-5-5"),

@@ -230,10 +230,10 @@ class DeepSeekProviderTests(IsolatedAsyncioTestCase):
             [(item["thinking"], item.get("reasoning_effort")) for item in requests],
             [
                 ({"type": "disabled"}, None),
+                ({"type": "enabled"}, "low"),
                 ({"type": "enabled"}, "high"),
                 ({"type": "enabled"}, "high"),
                 ({"type": "enabled"}, "high"),
-                ({"type": "enabled"}, "max"),
                 ({"type": "enabled"}, "max"),
             ],
         )
@@ -316,7 +316,7 @@ class DeepSeekProviderTests(IsolatedAsyncioTestCase):
             await generate_text(
                 model=model,
                 prompt="hello",
-                reasoning=ReasoningConfig(effort="minimal"),
+                reasoning=ReasoningConfig(budget_tokens=100),
             )
         with self.assertRaises(UnsupportedFeatureError):
             await generate_text(

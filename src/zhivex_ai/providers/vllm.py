@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import os
 
-from .._http import Fetcher
+from .._http import Fetcher, default_fetch
 from ..realtime import RealtimeConnectionFactory
 from ..types import AgentCapabilities, PortableSupport
+from ._vllm_realtime import VllmRealtimeModel
 from .base import ProviderBundle, create_provider_bundle
 from ._decisions import decision_model_factory
 from .openai_compat import create_openai_compatible_provider
@@ -30,9 +31,10 @@ def create_vllm(
         base_url=resolved_base_url,
         fetch=fetch,
         supports_transcription=True,
-        supports_realtime=True,
-        realtime_url=realtime_url,
-        realtime_connection_factory=realtime_connection_factory,
+    )
+    native.realtime_model_factory = lambda model_id: VllmRealtimeModel(
+        provider="vllm", model_id=model_id, api_key=resolved_key, base_url=resolved_base_url,
+        fetch=fetch or default_fetch, realtime_url=realtime_url, connection_factory=realtime_connection_factory,
     )
     native._decision_model_factory = decision_model_factory("vllm", resolved_base_url, fetch, api_key=resolved_key)
     return create_provider_bundle(

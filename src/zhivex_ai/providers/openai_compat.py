@@ -109,6 +109,12 @@ from ..types import (
     TranscriptionOutput,
     UploadsClient,
 )
+from ._gpt6_limits import (
+    AZURE_EARLY_GPT6,
+    validate_azure_early_gpt6,
+    validate_gpt6_output_limit,
+    with_encrypted_reasoning,
+)
 from ._model_families import GPT6_CYBER, gpt6_base, gpt6_kind, is_gpt6_family
 from ._openai_astra63 import ASTRA_63, astra_media_input, validate_astra_options
 from ._openai_responses_normalization import (
@@ -129,6 +135,13 @@ from ._openai_responses_normalization import (
 from ._payload import drop_none
 from ._qwen4 import is_qwen4, qwen4_part_options, qwen4_video_content
 from ._qwen_omni import is_qwen_omni, omni_file_content, validate_omni_input
+from ._responses_replay import (
+    StreamReplay,
+    needs_ordered_replay,
+    ordered_items,
+    uses_developer_instructions,
+    with_developer_instructions,
+)
 from ._responses_stream_items import ResponsesStreamItems
 from .base import ProviderAdapter
 
@@ -376,6 +389,11 @@ def _serialize_provider_data_input(message: ModelMessage, provider_name: str) ->
     return items
 
 
+def _responses_call_item(part: ToolCallPart) -> dict[str, Any]:
+    # Reuse the standard mapping for a single call.
+    return _to_responses_input([ModelMessage(role="assistant", parts=[part])], "openai")[0]
+
+
 def _to_responses_input(messages: list[ModelMessage], provider_name: str, model_id: str = "") -> list[dict[str, Any]]:
     astra63 = provider_name == "openai" and gpt6_base(model_id) == ASTRA_63 and gpt6_kind(model_id) == "general"
     items: list[dict[str, Any]] = []
@@ -409,6 +427,15 @@ def _to_responses_input(messages: list[ModelMessage], provider_name: str, model_
                         payload["caller"] = deepcopy(caller)
                     items.append(payload)
             items.extend(_serialize_provider_data_input(message, provider_name))
+            continue
+
+        if needs_ordered_replay(message, provider_name):
+            items.extend(ordered_items(
+                message, provider_name,
+                content=lambda parts: _map_message_content(ModelMessage(role="assistant", parts=parts), astra63=astra63),
+                call=_responses_call_item,
+                other=lambda part: _serialize_provider_data_input(ModelMessage(role="assistant", parts=[part]), provider_name),
+            ))
             continue
 
         if provider_name == "openai" and message.role == "assistant":
@@ -479,12 +506,18 @@ def _to_qwen_responses_input(messages: list[ModelMessage], model_id: str = "") -
                     )
             items.extend(_serialize_provider_data_input(message, "qwen"))
             continue
-        if is_qwen4(model_id) and message.role == "assistant":
-            items.extend(
-                deepcopy(part.data) for part in message.parts
-                if isinstance(part, ProviderDataPart) and part.provider == "qwen"
-                and isinstance(part.data, dict) and part.data.get("type") == "reasoning"
-            )
+        if needs_ordered_replay(message, "qwen", verbatim=is_qwen4(model_id)):
+            items.extend(ordered_items(
+                message, "qwen", verbatim=is_qwen4(model_id),
+                content=lambda parts: _map_qwen_responses_message_content(ModelMessage(role="assistant", parts=parts), model_id),
+                message_item=lambda body: {"role": "assistant", "content": body},
+                call=lambda part: {
+                    "type": "function_call", "call_id": part.tool_call.id, "name": part.tool_call.name,
+                    "arguments": json.dumps(part.tool_call.input),
+                },
+                other=lambda part: _serialize_provider_data_input(ModelMessage(role="assistant", parts=[part]), "qwen"),
+            ))
+            continue
         content = _map_qwen_responses_message_content(message, model_id)
         if content:
             items.append(
@@ -710,8 +743,6 @@ def _map_tool_choice(
     if tool_choice is None:
         return None
     if isinstance(tool_choice, str):
-        if provider_name == "openrouter" and tool_choice == "required":
-            raise UnsupportedFeatureError('Provider "openrouter" does not support "tool_choice=\\"required\\"" in Responses API.')
         return tool_choice
     if provider_name == "qwen":
         return {
@@ -742,6 +773,8 @@ def _map_reasoning(input: ModelGenerateInput, provider_name: str) -> dict[str, A
     if input.reasoning is None:
         return None
     if input.reasoning.budget_tokens is not None:
+        if provider_name == "vllm":
+            return {"effort": input.reasoning.effort} if input.reasoning.effort is not None else None
         raise UnsupportedFeatureError(f'Provider "{provider_name}" does not support "reasoning.budgetTokens".')
     return {"effort": input.reasoning.effort}
 
@@ -816,6 +849,7 @@ def _gpt6_responses_options(input: ModelGenerateInput | GroundedModelGenerateInp
 def _validate_azure_gpt6(body: dict[str, Any]) -> None:
     # Only apply to exact model IDs. Custom deployment names are opaque.
     if body.get("model") not in _AZURE_GPT6_PROFILES:
+        validate_azure_early_gpt6(body)
         return
     for message in body.get("input") or []:
         if isinstance(message, dict) and isinstance(message.get("content"), list):
@@ -853,6 +887,7 @@ def _validate_openai_response_body(body: dict[str, Any]) -> None:
             unsupported.add("prompt_cache_retention; use prompt_cache_options.ttl")
         if unsupported:
             raise UnsupportedFeatureError(f'{family} does not support: ' + ", ".join(sorted(unsupported)))
+    validate_gpt6_output_limit(body)
     multi_agent = body.get("multi_agent")
     if multi_agent is None:
         return
@@ -888,17 +923,37 @@ def _responses_body(model_id: str, provider_name: str, input: ModelGenerateInput
         _validate_qwen_responses_tools(model_id, input, merged_tools)
     if provider_name == "qwen" and input.tool_choice == "required" and len(merged_tools) != 1:
         raise UnsupportedFeatureError('Provider "qwen" only supports `tool_choice="required"` when exactly one tool is available.')
+    tool_choice = _map_tool_choice(input.tool_choice, provider_name=provider_name)
+    parallel_tool_calls = None if provider_name == "qwen" else True if merged_tools else None
+    if provider_name == "ollama":
+        # Ollama ignores tool_choice and parallel_tool_calls.
+        parallel_tool_calls = None
+        if tool_choice == "none":
+            merged_tools = []
+        elif tool_choice not in (None, "auto"):
+            raise UnsupportedFeatureError('Provider "ollama" does not support required or named tool_choice.')
+        tool_choice = None
+    developer = uses_developer_instructions(provider_name, model_id, provider_options)
+    if developer:
+        responses_input = with_developer_instructions(
+            input.messages, lambda messages: _to_responses_input(messages, provider_name, model_id),
+        )
+    elif provider_name == "qwen":
+        responses_input = _to_qwen_responses_input(input.messages, model_id)
+    else:
+        responses_input = _to_responses_input(input.messages, provider_name, model_id)
     body = {
         "model": model_id,
-        "instructions": _system_instructions(input.messages),
-        "input": _to_qwen_responses_input(input.messages, model_id) if provider_name == "qwen" else _to_responses_input(input.messages, provider_name, model_id),
+        "instructions": None if developer else _system_instructions(input.messages),
+        "input": responses_input,
         "tools": merged_tools or None,
-        "tool_choice": _map_tool_choice(input.tool_choice, provider_name=provider_name),
+        "tool_choice": tool_choice,
         "text": _map_structured_output(input),
         "temperature": input.temperature,
         "max_output_tokens": input.max_tokens,
         "reasoning": None if provider_name == "qwen" else _map_reasoning(input, provider_name),
-        "parallel_tool_calls": None if provider_name == "qwen" else True if merged_tools else None,
+        "parallel_tool_calls": parallel_tool_calls,
+        "thinking_token_budget": input.reasoning.budget_tokens if provider_name == "vllm" and input.reasoning else None,
         **provider_options,
         **(_qwen_reasoning_options(model_id, input) if provider_name == "qwen" else {}),
         "stream": True if stream else None,
@@ -909,6 +964,10 @@ def _responses_body(model_id: str, provider_name: str, input: ModelGenerateInput
         if body.get("model") != model_id:
             raise ValidationError("Azure deployment is selected by the model.")
         _validate_azure_gpt6(body)
+    if provider_name == "azure-openai" and model_id in AZURE_EARLY_GPT6:
+        body = drop_none(body)
+        validate_azure_early_gpt6(body)
+        body = with_encrypted_reasoning(body)
     if provider_name == "azure-openai" and model_id.startswith("gpt-6-astra"):
         unsupported = {key for key in ("temperature", "top_p", "top_logprobs", "prompt_cache_retention") if body.get(key) is not None}
         if "message.output_text.logprobs" in (body.get("include") or []):
@@ -1347,6 +1406,11 @@ class OpenAICompatibleImagesClient(ImagesClient):
                     ),
                 )
             )
+        if isinstance((extra_body or {}).get("markup"), (bytes, bytearray, memoryview)):
+            if mask is not None:
+                raise ValidationError("Image edits cannot combine markup with mask.")
+            extra_body = dict(extra_body or {})
+            files_payload.append(("markup", ("markup.png", _normalize_binary(extra_body.pop("markup")), "image/png")))
         response = await self.fetch(
             f"{self.base_url}/images/edits",
             headers=self._headers(json_content=False),
@@ -2918,6 +2982,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             computer_requested = any(item.get("type") == "computer" for item in body.get("tools", []))
             attributed_items: dict[Any, dict[str, Any]] = {}
             multi_agent = self.provider == "openai" and bool((body.get("multi_agent") or {}).get("enabled"))
+            replay = StreamReplay("" if multi_agent else self.provider, verbatim=self.provider == "qwen" and is_qwen4(self.model_id))
             lines = response.iter_lines()
             try:
                 async for event in parse_sse(lines):
@@ -2928,6 +2993,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                             raise truncated_stream_error(self.provider)
                         return
                     payload = decode_sse_json(event.data)
+                    if not attributed_items:
+                        replay.observe(payload)
                     if payload.get("type") == "error":
                         raise ZhivexAIError("Responses stream reported an error.")
                     if payload.get("type") == "response.output_text.delta":
@@ -2946,6 +3013,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     if payload.get("type") in {
                         "response.reasoning_summary_text.delta",
                         "response.reasoning_summary_text.done",
+                        "response.reasoning_text.delta",
+                        "response.reasoning_text.done",
                     }:
                         yield StreamProviderDataEvent(provider=self.provider, data=deepcopy(payload))
                         continue
@@ -3009,6 +3078,11 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     if payload.get("type") in {"response.completed", "response.incomplete", "response.failed"}:
                         terminal = True
                         response_payload = payload.get("response") or {}
+                        if attributed_items:
+                            replay.enabled = False
+                        if stream_items is None and payload["type"] != "response.failed":
+                            for replay_event in replay.finish(response_payload):
+                                yield replay_event
                         if stream_items is not None:
                             if response_payload.get("status") != payload["type"].removeprefix("response.") or payload["type"] == "response.failed":
                                 raise ZhivexAIError(f"{self.provider} Responses stream failed or returned an inconsistent terminal status.")
@@ -3018,6 +3092,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                                         yield StreamToolCallEvent(tool_call=part.tool_call)
                                     elif isinstance(part, ProviderDataPart):
                                         yield StreamProviderDataEvent(provider=part.provider, data=part.data)
+                            for replay_event in replay.finish(response_payload, emit_reasoning=False):
+                                yield replay_event
                         computer_calls = [item for item in response_payload.get("output", []) if isinstance(item, dict) and item.get("type") == "computer_call"]
                         if computer_seen or computer_calls:
                             if payload["type"] != "response.completed" or response_payload.get("status") != "completed" or not computer_calls:
@@ -3261,8 +3337,12 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
             "max_output_tokens": input.max_tokens,
             **provider_options,
         }
+        if uses_developer_instructions(self.provider, self.model_id, provider_options):
+            body["input"] = with_developer_instructions(
+                input.messages, lambda messages: _to_responses_input(messages, self.provider, self.model_id),
+            )
         if self.provider == "openai" and is_gpt6_family(self.model_id):
-            if gpt6_kind(self.model_id) == "restricted":
+            if gpt6_kind(self.model_id) == "restricted" and not getattr(self, "_declared_web_search", False):
                 raise UnsupportedFeatureError(f'OpenAI model "{self.model_id}" does not declare web search support.')
             if body.get("model") != self.model_id or body.pop("api_mode", "responses") != "responses":
                 raise ValidationError("GPT-6 grounding requires the selected model on the Responses API.")

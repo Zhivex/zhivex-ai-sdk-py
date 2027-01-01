@@ -355,3 +355,83 @@ async def test_redaction_and_truncation_follow_shared_contracts():
     with pytest.raises(ZhivexAIError) as error:
         await stream_text(model=provider("muse-ember-1.1"), prompt="q").collect()
     assert is_truncated_stream_error(error.value)
+
+
+def declared(fetch, target, base):
+    from zhivex_ai.model_profiles import with_model_profiles
+
+    return with_model_profiles(vertex(fetch), {target: base})
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("base,target,path,wire", [
+    ("anthropic/claude-opus-5-6", "anthropic/claude-next@1", "publishers/anthropic/models/claude-next@1:", None),
+    ("claude-opus-5-6", "claude-next", "publishers/anthropic/models/claude-next:", None),
+    ("claude-opus-5-6", "publishers/anthropic/models/tuned", "publishers/anthropic/models/tuned:", None),
+    ("meta/muse-spark-1.3", "meta/muse-next", "publishers/meta/v1/responses", "muse-next"),
+    ("muse-spark-1.3", "tuned", "publishers/meta/v1/responses", "tuned"),
+    ("openai/gpt-6.2-sol", "gpt-6.4-astra-pro", "publishers/openai/v1/responses", "gpt-6.4-astra-pro"),
+    ("xai/grok-4.7", "grok-9", "endpoints/openapi/chat/completions", "xai/grok-9"),
+    ("xai/grok-4.7", "xai/grok-9", "endpoints/openapi/chat/completions", "xai/grok-9"),
+    ("deepseek-v4.1-flash-maas", "deepseek-v5-maas", "endpoints/openapi/chat/completions", "deepseek-ai/deepseek-v5-maas"),
+    ("zai-org/glm-5.2-maas", "glm-9-maas", "endpoints/openapi/chat/completions", "zai-org/glm-9-maas"),
+    ("mistralai/codestral-2", "codestral-3", "publishers/mistralai/models/codestral-3:", "codestral-3"),
+    ("gemini-4-neon", "google/tuned", "publishers/google/models/tuned:", None),
+    ("google/gemini-4-neon", "models/tuned", "publishers/google/models/tuned:", None),
+])
+async def test_base_model_sends_the_declared_id(base, target, path, wire, streaming):
+    if "anthropic" in path:
+        response = claude_stream("end_turn", {"type": "text", "text": "ok"}) if streaming else claude()
+    elif "responses" in path:
+        response = reply(streaming=streaming)
+    elif "google" in path:
+        response = sse(segment("ok", "STOP")) if streaming else json_response(segment("ok", "STOP"))
+    elif streaming:
+        response = sse({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})
+    else:
+        response = chat()
+    fetch = AsyncMock(return_value=response)
+    model = declared(fetch, target, base)(target)
+    assert model.model_id == target
+    assert (await run(streaming, model=model, prompt="q")).text == "ok"
+    assert f"/{path}" in url(fetch)
+    assert body(fetch).get("model") == wire
+
+
+async def test_base_model_keeps_contract_and_grounding():
+    fetch = AsyncMock(return_value=claude())
+    provider = declared(fetch, "claude-next", "claude-opus-5-6")
+    await generate_grounded_text(model=provider.grounded_language_model("claude-next"), prompt="q")
+    assert url(fetch).endswith("/publishers/anthropic/models/claude-next:rawPredict")
+    fetch.return_value = json_response(segment("ok", "STOP"))
+    provider = declared(fetch, "google/tuned", "gemini-4-neon")
+    await generate_grounded_text(model=provider.grounded_language_model("google/tuned"), prompt="q")
+    assert "/publishers/google/models/tuned:" in url(fetch)
+    with pytest.raises(ValidationError, match="128000"):
+        await generate_text(model=declared(fetch, "tuned", "gpt-6.2-sol")("tuned"), prompt="q", max_tokens=200_000)
+
+
+@pytest.mark.parametrize("base,target", [
+    ("claude-opus-5-6", "xai/grok-9"), ("muse-spark-1.3", "gpt-6.2-sol"), ("xai/grok-4.7", "claude-next"),
+    ("xai/grok-4.7", "xai/../x"), ("gemini-4-neon", "claude-next"), ("zai-org/glm-5.2-maas", "claude-next"),
+])
+def test_base_model_rejects_targets_on_other_routes(base, target):
+    with pytest.raises(ConfigurationError):
+        declared(AsyncMock(), target, base)(target)
+
+
+async def test_declared_tools_on_unprofiled_maas():
+    from zhivex_ai.model_profiles import ModelProfile, with_model_profiles
+
+    fetch = AsyncMock(return_value=chat())
+    profile = ModelProfile(capabilities={"tools": True})
+    model = with_model_profiles(vertex(fetch), {"vendor/future-maas": profile})("vendor/future-maas")
+    await generate_text(model=model, prompt="q", tools=lookup_tools([]))
+    assert body(fetch)["tools"] and body(fetch)["model"] == "vendor/future-maas"
+
+
+async def test_cyber_variants_skip_long_decode():
+    fetch = AsyncMock(return_value=json_response(segment("a", "CONTINUATION", "next")))
+    await generate_text(model=vertex(fetch)("gemini-4-neon-cyber-permissive"), prompt="q", max_tokens=100_000)
+    assert fetch.await_count == 1
+    assert default_model_catalog.find("vertex", "gemini-4-neon-cyber-permissive") is not None

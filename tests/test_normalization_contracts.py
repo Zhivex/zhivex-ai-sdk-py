@@ -49,6 +49,8 @@ ARGS = {"city": "Rosario"}
 def _family(case, url):
     if url.endswith("/chat/completions"):
         return "chat"
+    if url.endswith("/responses"):
+        return "openai"
     return case.response_family
 
 

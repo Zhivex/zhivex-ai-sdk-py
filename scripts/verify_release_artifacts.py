@@ -202,6 +202,7 @@ def _smoke_code(expected_version: str) -> str:
         from zhivex_ai.decisions import PredicateQuestion, create_decision_model
         from zhivex_ai.integrations.protocols import A2AAgentExecutor, ProtocolLimits, create_a2a_agent_card
         from zhivex_ai.integrations.responses import InMemoryResponsesEventStore, ResponsesAgentHost
+        from zhivex_ai.model_profiles import ModelProfile, with_model_profiles
         from zhivex_ai.providers.base import ProviderAdapter
         from zhivex_ai.workflows import (
             SequentialAgent,
@@ -260,6 +261,7 @@ def _smoke_code(expected_version: str) -> str:
         assert create_decision_model(create_openai(api_key="smoke")).model_id == "gpt-6-luna"
         assert PredicateQuestion("ok?").type == "predicate"
         assert "stream_live_agent" in STABLE_EXPORTS
+        assert with_model_profiles(create_openai(api_key="smoke"), dict(smoke=ModelProfile(base_model="gpt-6.2-sol")))("smoke").model_id == "smoke"
         assert resources.files("zhivex_ai").joinpath("py.typed").is_file()
         assert resources.files("zhivex_ai").joinpath("__init__.pyi").is_file()
         deepseek = create_deepseek(api_key="artifact-smoke-key")

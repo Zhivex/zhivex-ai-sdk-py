@@ -221,6 +221,7 @@ class ReleaseArtifactToolingTests(TestCase):
             "zhivex_ai.experimental",
             "zhivex_ai.integrations.protocols",
             "zhivex_ai.integrations.responses",
+            "zhivex_ai.model_profiles",
             "zhivex_ai.workflows",
         ]:
             self.assertIn(f"from {namespace} import", smoke)

@@ -75,7 +75,7 @@ from ._agent_streams import LiveAgentStreamResult
 from ._agent_tools import ToolRegistry as ToolRegistry
 from ._streaming import DEFAULT_STREAM_BUFFER_SIZE, Broadcast
 from .agent_state import AgentRunState, PendingApproval
-from .errors import AgentRunCancelled, ToolExecutionSuspended, ValidationError
+from .errors import AgentRunCancelled, ToolExecutionSuspended, UnsupportedFeatureError, ValidationError
 from .messages import create_text_message, is_callable_tool_definition, tool_result_part
 from .runtime import current_execution_budget, execution_scope
 from .skills import SkillRegistry, SkillSet
@@ -137,6 +137,9 @@ def stream_live_agent_impl(
         raise ValidationError(
             "stream_live_agent() requires an agent.model that supports realtime sessions."
         )
+    unsupported = getattr(agent.model, "_live_agent_unsupported", None)
+    if isinstance(unsupported, str):
+        raise UnsupportedFeatureError(unsupported)
 
     assert runtime is not None
     resolved_runtime = runtime

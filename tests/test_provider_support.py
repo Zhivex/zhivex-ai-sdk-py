@@ -129,7 +129,7 @@ class ProviderSupportTests(TestCase):
         self.assertTrue(native["vllm"].transcription)
         self.assertFalse(native["kimi"].responses)
         self.assertFalse(native["deepseek"].embeddings)
-        self.assertFalse(native["deepseek"].files)
+        self.assertTrue(native["deepseek"].files)
         self.assertTrue(native["openai"].images)
         self.assertTrue(native["openai"].uploads)
         self.assertTrue(native["openai"].moderations)

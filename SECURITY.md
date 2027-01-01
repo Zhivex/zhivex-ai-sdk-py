@@ -35,6 +35,8 @@ The SDK does not decide how long to retain prompts, tool inputs, generated text,
 
 Use summaries or redacted trace artifacts when full prompt retention is not required for support.
 
+`create_gemini()` sends `store=false` so the Gemini API does not log Generate Content requests. See [Gemini request storage](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage). Conversation history can contain encrypted reasoning items from the provider; protect it like the rest of the prompt.
+
 ## Tool Execution
 
 Local tools run inside your application process. A tool can read data, write data, call networks, delete records, or trigger external side effects if you give it that capability. Secure defaults for production:

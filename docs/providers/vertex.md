@@ -1,6 +1,6 @@
 # Google Gemini Enterprise Agent Platform (formerly Vertex AI)
 
-For [0.32.0](../releases/0.32.0.md), use `gemini-4-carbon` with `global`, `us` or `eu` on a project with access. The SDK follows continuation tokens in foreground generation, streaming and native Interactions. Use `gemini-nano-banana-3` with `native.images()` and `gemini-omni-1.2-flash` with `native.interactions()`. The 1.1 Preview instructions below apply to the older route.
+For [0.32.0](../releases/0.32.0.md), use `gemini-4-carbon` with `global`, `us` or `eu` on a project with access. The SDK follows continuation tokens in foreground generation, streaming and native Interactions. Use `gemini-nano-banana-3` with `native.images()` and `gemini-omni-1.2-flash` with `native.videos()` or `native.interactions()` (see the [media guide](media.md#gemini-and-vertex-media-beta)). The 1.1 Preview instructions below apply to the older route.
 
 The SDK retains `create_vertex` and provider ID `vertex` for compatibility.
 The Google platform's new product name does not change those imports or the

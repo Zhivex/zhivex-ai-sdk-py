@@ -82,7 +82,22 @@ async def generate_speech(
 
     resolved_config = config or PortableSpeechConfig(voice=voice)
     resolved_provider_options = dict(provider_options or {})
-    if resolved_config.audio_format is not None:
+    retry = RetryOptions(timeout_ms=timeout_ms, max_retries=max_retries, retry_backoff_ms=retry_backoff_ms)
+    translate = getattr(model, "_format_options", None)
+    format_options = (
+        translate(resolved_config.audio_format)
+        if resolved_config.audio_format is not None and callable(translate) else None
+    )
+    if isinstance(format_options, dict):
+        formatted = getattr(model, "_generate_formatted_speech", None)
+        if callable(formatted):
+            result = await formatted(
+                input=input, voice=resolved_config.voice, format_options=format_options, options=retry
+            )
+            result.input = input
+            return result
+        resolved_provider_options.update(format_options)
+    elif resolved_config.audio_format is not None:
         if getattr(model, "provider", "") in {"openai", "azure-openai"}:
             resolved_provider_options["format"] = resolved_config.audio_format
         elif getattr(model, "provider", "") == "openrouter":
@@ -94,11 +109,7 @@ async def generate_speech(
         input=input,
         voice=resolved_config.voice,
         provider_options=resolved_provider_options or None,
-        options=RetryOptions(
-            timeout_ms=timeout_ms,
-            max_retries=max_retries,
-            retry_backoff_ms=retry_backoff_ms,
-        ),
+        options=retry,
     )
     result.input = input
     return result
