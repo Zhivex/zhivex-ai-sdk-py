@@ -126,7 +126,7 @@ decision = result.output
 
 Instructions may be a string or a sync/async callable accepting `AgentContext`; two-argument callables can also accept the current `Agent`. They resolve once per agent segment, after session memory and dependencies are available. The resolved system message is not retained in the session transcript.
 
-`output_mode="auto"` selects native structured output when the current model advertises it and a prompted JSON Schema fallback otherwise. Set `"native"` to fail closed on models without native support, or `"prompted"` to force the fallback. Output guardrails run before parsing. Invalid JSON or schema values fail the run; suspended and stopped-on-handoff results have `output=None`. Raw `result.text` remains available.
+`output_mode="auto"` selects native structured output when the current model advertises it and a prompted JSON Schema fallback otherwise. Set `"native"` to fail closed on models without native support, or `"prompted"` to force the fallback. Output guardrails run before parsing. Invalid JSON fails the run with `ParseError` and schema mismatches fail it with `ValidationError`, including values that a redaction policy changed outside an `enum` or length constraint; suspended and stopped-on-handoff results have `output=None`. Raw `result.text` remains available.
 
 The root agent owns the output contract for the full run. A terminal agent reached through direct handoff is instructed and validated against the root `output_type`. Pass that same root agent to `resume_agent_run(...)` after an approval suspension; its `output_type`, `output_mode`, `output_name`, and `output_description` also govern the continuation. All direct-handoff agents share the same dependency type for that run. A native subagent invoked as a tool starts a child run whose own agent defines its output contract.
 
@@ -179,6 +179,8 @@ Runtime middleware is outermost, then call middleware, then agent middleware. Mi
 
 `run_agent(...)` executes a complete loop and returns `AgentRunResult`. `stream_agent(...)` returns `AgentStreamResult`, which exposes the same loop as ordered events and can be collected into the final result. `resume_agent(...)` loads persisted session memory by `session_id`, attaches the latest checkpoint metadata when available, and appends new user input. `resume_agent_run(...)` resumes a suspended run after a pending tool approval is approved or denied.
 
+The session transcript keeps the chronological order of the run: each tool result follows the assistant message that requested it. Transcripts saved by earlier versions, which placed tool results after the final answer, are reordered when the session is loaded and written back in the corrected order on the next save.
+
 The app owns request identity, user identity, long-term storage policy, approval UI, audit retention, and compliance decisions. The SDK owns orchestration primitives and normalized runtime events.
 
 ## Tools And Handoffs
@@ -209,7 +211,7 @@ For multi-agent work, use `handoff_to(...)` from a tool result or `create_subage
 
 ## Human Approval
 
-Local tools can set `requires_approval=True` and optional `permissions=[...]`. Attach an `approval_policy` to the agent, such as `permission_allowlist_approval_policy(...)`, or provide an app-owned async policy. Required approvals fail closed when no policy is configured. Return `ApprovalDecision.require_human(...)` to persist `AgentRunState(status="suspended")` with a `PendingApproval`; call `get_pending_agent_approvals(...)` and `resume_agent_run(...)` when the user responds. Built-in run stores atomically claim a pending approval before resume, so concurrent workers cannot execute the same approved tool twice.
+Local tools can set `requires_approval=True` and optional `permissions=[...]`. Attach an `approval_policy` to the agent, such as `permission_allowlist_approval_policy(...)`, or provide an app-owned async policy. Required approvals fail closed when no policy is configured, and the allowlist policy denies them when the tool declares no permissions. Policies can read `request.tool_metadata["requires_approval"]`. Return `ApprovalDecision.require_human(...)` to persist `AgentRunState(status="suspended")` with a `PendingApproval`; call `get_pending_agent_approvals(...)` and `resume_agent_run(...)` when the user responds. Built-in run stores atomically claim a pending approval before resume, so concurrent workers cannot execute the same approved tool twice.
 
 Pending approvals also store a fingerprint of the tool schema, permissions, metadata, remote configuration, callable code, and captured public state. Resume fails closed if the registered tool changed. When one model response requests several tools and any call can suspend, the runtime executes that batch in order, preserves earlier results, and does not start later side effects past the approval boundary.
 
@@ -221,7 +223,7 @@ Provider-managed approvals are beta and currently integrated for OpenAI and Azur
 
 Attach memory, checkpoint, and run stores independently:
 
-- memory stores preserve session transcript/summary
+- memory stores preserve session transcript/summary (see [context window and summaries](./agents/durable-state.md#context-window-and-summaries))
 - checkpoint stores preserve per-step checkpoint records and expose the latest checkpoint metadata through `resume_agent(...)`
 - run stores support idempotency, replay, snapshots, cancellation tree helpers, and pending approvals
 
@@ -229,7 +231,9 @@ Built-in run stores claim `idempotency_key` atomically. A concurrent duplicate r
 
 Input guardrails receive the assembled model messages, including runtime context and caller input. Per-message edits, caller-only slice replacements, additions and reordering preserve which messages belong in the session transcript. When assigning a new `request.messages` list, retain the existing context messages (unchanged clones also work) so caller replacements remain identifiable. An ambiguous wholesale rewrite spanning both context and caller input fails with `ValidationError` before model dispatch rather than guessing a transcript boundary. To intentionally replace the entire request with new caller input, clear the message list and append the new messages.
 
-When a redaction safety policy is attached, guarded prompt/messages and full retained history feed the session, memory, summaries, run-store session snapshot and checkpoints. Runtime instructions, skill instructions and injected summaries stay outside the saved session transcript; caller-owned system messages remain part of it. Redaction follows the configured rules for normalized message content; opaque provider data and application metadata still need an application-owned retention and redaction policy.
+When a redaction safety policy is attached, guarded prompt/messages, tool results, and full retained history feed the session, memory, summaries, run-store session snapshot and checkpoints. Runtime instructions, skill instructions and injected summaries stay outside the saved session transcript; caller-owned system messages remain part of it. Redaction follows the configured rules for normalized message content, including tool results and errors, generated code, and tool events. The default rules match credential assignments in any letter case (`API_KEY=...`, `"access_token": "..."`, `password=...`), `Bearer` and `Basic` credentials, and `sk-` keys. In structured values they also redact strings stored under credential key names.
+
+Copies of content in provider metadata, such as OpenAI output text and raw tool-call payloads, and plaintext reasoning content are redacted too. Signed or encrypted provider data (thinking blocks, thought signatures), other opaque provider data, `raw_response` on in-memory results, pending approval arguments, lifecycle hook payloads, and application metadata are not redacted and still need an application-owned retention and redaction policy.
 
 Checkpoint persistence removes remote/MCP credentials, sensitive URL credentials/query values, provider options, and raw provider responses. Checkpoints can still contain prompts, generated text, and non-secret tool data; apply your retention and tenant-isolation policy accordingly.
 

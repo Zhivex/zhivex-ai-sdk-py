@@ -118,6 +118,10 @@ aggregate input text. Streaming emits the Responses lifecycle from
 `sequence_number`, SSE `id`, typed events, `Cache-Control: no-cache,
 no-transform`, and disabled proxy buffering.
 
+The OpenAPI document of apps created by `create_responses_app` and
+`create_agent_playground_app` reports the installed `zhivex-ai-sdk` version in
+`info.version`, or `0+unknown` when package metadata is unavailable.
+
 When a `ResponsesEventStore` is configured, completed/failed response objects
 are available at `GET /v1/responses/{response_id}` and events at
 `GET /v1/responses/{response_id}/events`. `after_sequence` or `Last-Event-ID`

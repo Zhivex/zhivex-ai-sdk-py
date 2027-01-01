@@ -8,7 +8,7 @@ from typing import Any
 from unittest import IsolatedAsyncioTestCase
 
 import pytest
-from pydantic import BaseModel, ValidationError as PydanticValidationError
+from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -412,6 +412,7 @@ class RealtimeProviderTests(IsolatedAsyncioTestCase):
 
         self.assertIn("access_token=authTokens%2Fephemeral", seen[0]["url"])
         self.assertNotIn("key=server-key", seen[0]["url"])
+        self.assertNotIn("x-goog-api-key", seen[0]["headers"])
 
     async def test_gemini_live_translate_setup_and_events_are_supported(self) -> None:
         connections: list[FakeRealtimeConnection] = []
@@ -711,7 +712,7 @@ class LiveAgentTests(IsolatedAsyncioTestCase):
                     self.assertIsInstance(result.output, Answer)
                     self.assertEqual(result.output.count, 7)
                 else:
-                    with self.assertRaises(PydanticValidationError):
+                    with self.assertRaises(ValidationError):
                         await stream.collect()
                 state = await store.find_by_idempotency_key("typed")
                 self.assertEqual(state.status, "completed" if valid else "failed")
@@ -964,7 +965,9 @@ class LiveAgentTests(IsolatedAsyncioTestCase):
             },
         )
 
-        suspended = await stream_live_agent(agent=agent, idempotency_key="live:approval").collect()
+        history = [create_text_message("user", "hola"), create_text_message("assistant", "buenas")]
+        session = create_agent_session(id="live-session", messages=list(history), state={"k": 1})
+        suspended = await stream_live_agent(agent=agent, session=session, idempotency_key="live:approval").collect()
 
         self.assertEqual(suspended.state.status, "suspended")  # type: ignore[union-attr]
         self.assertEqual(len(suspended.state.pending_approvals), 1)  # type: ignore[union-attr]
@@ -987,6 +990,9 @@ class LiveAgentTests(IsolatedAsyncioTestCase):
         resumed = await resume_agent_run(agent=agent, run_id=suspended.run_id)
 
         self.assertEqual(resumed.text, "Aprobación resuelta")
+        self.assertEqual(resumed.session.messages[:2], history)
+        self.assertEqual(resumed.session.messages.count(history[0]), 1)
+        self.assertEqual(resumed.session.state, {"k": 1})
         self.assertEqual(executions, [{"city": "BA"}])
         final_state = await run_store.load(suspended.run_id)
         self.assertEqual(final_state.status, "completed")  # type: ignore[union-attr]

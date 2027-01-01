@@ -11,18 +11,20 @@ from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
-from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from .._sse import decode_sse_json, mark_truncated, parse_sse, truncated_stream_error
+from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import (
     hosted_tool,
     is_hosted_tool_definition,
-    normalize_finish_reason,
+    _chat_finish_reason,
+    _resolve_finish_reason,
     validate_file_part,
     validate_message_parts,
 )
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..realtime import RealtimeConnectionFactory
 from ..schema import create_schema_adapter
+from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
     AudioInput,
@@ -501,11 +503,11 @@ def _qwen_chat_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("prompt_tokens") or usage.get("input_tokens"),
         output_tokens=usage.get("completion_tokens") or usage.get("output_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
 def _qwen_chat_tool_call(value: dict[str, Any]) -> ToolCall:
@@ -551,7 +553,7 @@ def _qwen_chat_message(payload: dict[str, Any], model_id: str) -> ModelMessage:
 class QwenChatLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities
@@ -577,7 +579,7 @@ class QwenChatLanguageModel(LanguageModel):
                 elif isinstance(event, StreamFinishEvent):
                     terminal = event
             if terminal is None or terminal.finish_reason is None:
-                raise ValidationError("Qwen Omni search stream ended without a terminal finish reason.")
+                raise mark_truncated(ValidationError("Qwen Omni search stream ended without a terminal finish reason."))
             text = "".join(text_chunks)
             message = ModelMessage(role="assistant", parts=[TextPart(text=text), *calls])
             if reasoning_chunks:
@@ -597,7 +599,7 @@ class QwenChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         choice = ((payload.get("choices") or [{}])[0] or {})
         message = _qwen_chat_message(choice.get("message") or {}, self.model_id)
@@ -607,7 +609,7 @@ class QwenChatLanguageModel(LanguageModel):
         return GenerateResult(
             messages=[message],
             text="".join(part.text for part in message.parts if isinstance(part, TextPart)),
-            finish_reason=normalize_finish_reason(finish_reason),
+            finish_reason=_chat_finish_reason(finish_reason, choice.get("message"), message.parts),
             provider_finish_reason=finish_reason,
             usage=_qwen_chat_usage(payload),
             raw_response=payload,
@@ -628,24 +630,29 @@ class QwenChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_calls: dict[int, dict[str, Any]] = {}
             finish_reason: str | None = None
+            refused = False
             usage: dict[str, Any] | None = None
 
             async def terminal_events() -> AsyncIterable[StreamEvent]:
                 calls = [_qwen_chat_tool_call(item) for item in tool_calls.values()]
                 if is_qwen4(self.model_id):
                     if not finish_reason or finish_reason == "null":
-                        raise ValidationError("Qwen4 Chat stream ended without a terminal finish reason.")
+                        raise mark_truncated(ValidationError("Qwen4 Chat stream ended without a terminal finish reason."))
                     check_qwen4_chat_calls(calls, finish_reason)
+                elif finish_reason in (None, "null"):
+                    if is_qwen_omni(self.model_id) and body.get("enable_search") and body.get("thinking_budget"):
+                        raise mark_truncated(ValidationError("Qwen Omni search stream ended without a terminal finish reason."))
+                    raise truncated_stream_error(self.provider)
                 for call in calls:
                     yield StreamToolCallEvent(tool_call=call)
                 if finish_reason is not None or usage is not None:
                     yield StreamFinishEvent(
-                        finish_reason=normalize_finish_reason(finish_reason),
+                        finish_reason=_resolve_finish_reason(finish_reason, has_tool_calls=bool(calls), refused=refused),
                         provider_finish_reason=finish_reason,
                         usage=_qwen_chat_usage({"usage": usage or {}}),
                     )
@@ -655,7 +662,7 @@ class QwenChatLanguageModel(LanguageModel):
                     async for terminal in terminal_events():
                         yield terminal
                     return
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 if isinstance(payload.get("usage"), dict):
                     usage = dict(payload["usage"])
                 choices = payload.get("choices") or []
@@ -663,6 +670,7 @@ class QwenChatLanguageModel(LanguageModel):
                     continue
                 choice = choices[0] or {}
                 delta = choice.get("delta") or {}
+                refused = refused or bool(delta.get("refusal"))
                 if delta.get("content"):
                     yield StreamTextDeltaEvent(text_delta=str(delta["content"]))
                 if delta.get("reasoning_content") is not None:
@@ -821,7 +829,7 @@ def _qwen_asr_audio_data(audio: AudioInput) -> str:
 class QwenTranscriptionModel(TranscriptionModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: OPENAI_COMPAT_TRANSCRIPTION_CAPABILITIES)
@@ -879,6 +887,7 @@ class QwenTranscriptionModel(TranscriptionModel):
                 f'Provider "{self.provider}" transcription request failed with status {response.status_code}.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         message = (((payload.get("choices") or [{}])[0]).get("message") or {})
@@ -889,7 +898,7 @@ class QwenTranscriptionModel(TranscriptionModel):
 class QwenSpeechModel(SpeechModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: OPENAI_COMPAT_SPEECH_CAPABILITIES)
@@ -931,6 +940,7 @@ class QwenSpeechModel(SpeechModel):
                 f'Provider "{self.provider}" request failed with status {response.status_code}.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
 
         payload = await response.json()
@@ -958,6 +968,7 @@ class QwenSpeechModel(SpeechModel):
                     f'Provider "{self.provider}" audio download failed with status {audio_response.status_code}.',
                     audio_response.status_code,
                     response_body=await audio_response.text(),
+                    response_headers=_response_headers(audio_response),
                 )
             return SpeechOutput(
                 audio=await audio_response.read(),

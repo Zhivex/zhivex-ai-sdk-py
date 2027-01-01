@@ -11,7 +11,12 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import Any, ParamSpec, TypeVar
 
-from .errors import ProviderHTTPError, ValidationError
+from .errors import (
+    ProviderConnectionError,
+    ProviderHTTPError,
+    ValidationError,
+    _response_headers,
+)
 
 T = TypeVar("T")
 P = ParamSpec("P")
@@ -121,8 +126,21 @@ async def sleep(ms: int | float) -> None:
     await asyncio.sleep(ms / 1000)
 
 
+# Longest automatic wait between attempts. A provider asking for more than this
+# is not retried early; the caller receives the error and its retry_after_ms.
+MAX_RETRY_DELAY_MS = 60_000
+
+
 def is_retryable_error(error: Exception) -> bool:
-    return isinstance(error, ProviderHTTPError) and error.retryable
+    return isinstance(error, (ProviderHTTPError, ProviderConnectionError)) and error.retryable
+
+
+def retry_after_exceeds_limit(error: Exception) -> bool:
+    return (
+        isinstance(error, ProviderHTTPError)
+        and error.retry_after_ms is not None
+        and error.retry_after_ms > MAX_RETRY_DELAY_MS
+    )
 
 
 def retry_delay_ms(
@@ -137,9 +155,10 @@ def retry_delay_ms(
     _validate_retry_jitter(jitter)
     # Retry-After is a minimum requested by the provider: never jitter it downward.
     if isinstance(error, ProviderHTTPError) and error.retry_after_ms is not None:
-        return max(error.retry_after_ms, 0)
-    base = max(retry_backoff_ms, 0) * (2**attempt if exponential else attempt + 1)
-    return round(base * random.uniform(1 - jitter, 1 + jitter)) if jitter else base
+        return min(max(error.retry_after_ms, 0), MAX_RETRY_DELAY_MS)
+    base = max(retry_backoff_ms, 0) * (2 ** min(attempt, 32) if exponential else attempt + 1)
+    delay = round(base * random.uniform(1 - jitter, 1 + jitter)) if jitter else base
+    return min(delay, MAX_RETRY_DELAY_MS)
 
 
 async def retry_sleep(delay_ms: int) -> None:
@@ -173,7 +192,7 @@ async def with_retry(
             try:
                 return await operation()
             except Exception as error:
-                if attempt >= max_retries or not is_retryable_error(error):
+                if attempt >= max_retries or not is_retryable_error(error) or retry_after_exceeds_limit(error):
                     raise
                 await retry_sleep(
                     retry_delay_ms(
@@ -181,6 +200,40 @@ async def with_retry(
                     )
                 )
     raise RuntimeError("Retry loop exited without a result.")
+
+
+async def _with_response_retry(
+    operation: Callable[[], Awaitable[T]],
+    max_retries: int = 0,
+    retry_backoff_ms: int = 250,
+) -> T:
+    """Retry transient HTTP responses that adapters check after this call returns.
+
+    The final response is returned unchanged so each adapter keeps raising its
+    own error.
+    """
+    if max_retries <= 0:
+        return await with_retry(operation, max_retries, retry_backoff_ms)
+    attempts = 0
+
+    async def attempt() -> T:
+        nonlocal attempts
+        attempts += 1
+        response = await operation()
+        status = getattr(response, "status_code", None)
+        if attempts <= max_retries and isinstance(status, int) and status >= 400:
+            error = ProviderHTTPError(
+                f"Provider request failed with status {status}.", status,
+                response_headers=_response_headers(response),
+            )
+            if is_retryable_error(error) and not retry_after_exceeds_limit(error):
+                close = getattr(response, "aclose", None) or getattr(response, "_close", None)
+                if callable(close):
+                    await close()
+                raise error
+        return response
+
+    return await with_retry(attempt, max_retries, retry_backoff_ms)
 
 
 # Retained for callers/tests of the former internal helper.

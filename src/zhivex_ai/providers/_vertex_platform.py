@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from .._http import Fetcher
-from ..errors import ProviderHTTPError, ValidationError
+from ..errors import ProviderHTTPError, ValidationError, _response_headers
 from ..types import RetryOptions, ModelCapabilities
 from ._vertex_chat import (
     VertexChatLanguageModel,
@@ -205,6 +205,7 @@ class VertexAgentRuntimeClient(VertexResourceClient):
                 f"Vertex request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return response
 
@@ -402,6 +403,7 @@ class VertexModelGardenClient:
                 raise ProviderHTTPError(
                     f"Vertex request failed with status {response.status_code}.",
                     response.status_code, response_body=await response.text(),
+                    response_headers=_response_headers(response),
                 )
             return response
 
@@ -496,6 +498,7 @@ class VertexModelGardenClient:
                 f"Vertex request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return response
 
@@ -602,6 +605,7 @@ class VertexModelGardenClient:
                 f"Vertex request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return response
 
