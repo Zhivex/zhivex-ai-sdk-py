@@ -422,7 +422,11 @@ class HTTPDecisionModel:
                     "Vertex decision headers accept X-Goog-User-Project and X-Vertex-AI-LLM-Shared-Request-Type."
                 )
             headers.update({k.lower(): str(v) for k, v in extra.items()})
-        reserved = {"model", "questions", "input" if self.api == "decisions" else "state"}
+        reserved = {"model", "questions"}
+        if self.api == "decisions":
+            reserved.add("input")
+        else:
+            reserved |= {"state", "image", "images", "assets", "audio", "videos"}
         if reserved & options.keys():
             raise ValidationError(f"provider_options cannot override {', '.join(sorted(reserved & options.keys()))}.")
         body.update(options)

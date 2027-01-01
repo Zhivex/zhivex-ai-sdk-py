@@ -319,8 +319,12 @@ async def test_provider_options():
     for options in ({"headers": {"authorization": "x"}}, {"model": "y"}):
         with pytest.raises(ValidationError):
             await decide(model=model, input="x", questions=ONE, provider_options=options)
-    with pytest.raises(ValidationError):
-        await decide(model=PROVIDERS["ollama"](fetch), input="x", questions=ONE, provider_options={"state": "y"})
+    for name in ("qwen", "ollama", "vllm"):
+        for key in ("state", "image", "images", "assets", "audio", "videos"):
+            with pytest.raises(ValidationError, match=key):
+                await decide(model=PROVIDERS[name](fetch), input=["x", IMAGE], questions=ONE,
+                             provider_options={key: []})
+    assert fetch.await_count == 1
 
 
 async def test_configuration(monkeypatch):

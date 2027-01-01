@@ -66,7 +66,7 @@ Qwen and Ollama need text or JSON alongside media.
 
 ## Provider options
 
-`provider_options` adds top-level fields to the request body, such as `prompt_cache_key` on OpenAI, `keep_alive` on Ollama, or `chat_template_kwargs` on vLLM. It cannot replace the model, input or questions. The shared contract leaves out OpenAI conversation and tool-call history, per-question media, and media resolution settings.
+`provider_options` adds top-level fields to the request body, such as `prompt_cache_key` on OpenAI, `keep_alive` on Ollama, or `chat_template_kwargs` on vLLM. It cannot replace the model, input, media fields or questions. The shared contract leaves out OpenAI conversation and tool-call history, per-question media, and media resolution settings.
 
 ## Catalog
 
