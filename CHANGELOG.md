@@ -19,6 +19,27 @@ Related documents:
 
 ## Unreleased
 
+### Added
+
+- `zhivex serve` requires a bearer token when `ZHIVEX_SERVE_TOKEN` is set. `--auth-token-env` selects another environment variable.
+- UI message parsers accept `allowed_roles`, and UI message streams accept `error_mapper`.
+
+### Changed
+
+- `parse_ui_message_request(...)`, `deserialize_ui_message(...)`, `from_ui_message(...)` and `from_ui_messages(...)` reject `system` and unknown roles. Add system instructions on the server, or pass `allowed_roles` for trusted input.
+- Malformed UI messages raise `ParseError`, and `from_ui_message(...)` raises `ValidationError` for rejected roles. Catch these in place of `JSONDecodeError`, `ValueError`, `KeyError` and `TypeError`.
+- `to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` send a generic error message to clients. Use `error_mapper` to choose a client-safe message and log the original error on the server.
+- `zhivex serve` refuses a non-loopback `--host` without a bearer token. Set `ZHIVEX_SERVE_TOKEN`, or pass `--allow-unauthenticated` behind an authenticating proxy.
+- `wrap_language_model(...)` applies middleware to streams. Cache hits are replayed as stream events and stream failures count toward the circuit breaker.
+- `create_circuit_breaker_middleware(...)` keeps separate state per provider and model. An open circuit raises `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError`.
+
+### Fixed
+
+- `create_file_generate_cache(...)` restores messages, content parts and token usage as typed objects. Existing cache entries remain readable.
+- Wrapped portable models keep rejecting hosted tools and `provider_options`.
+- SSE and NDJSON parsing keep U+2028 and other Unicode separators inside JSON strings.
+- `collect_ui_message(...)` returns the latest assistant message of the turn when the last step ended with tool results.
+
 ## 0.32.0 — 2026-12-16
 
 ### Changed

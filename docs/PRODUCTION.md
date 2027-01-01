@@ -52,7 +52,7 @@ For production gateway routes, set `GatewayConfig(fail_on_missing_adapter=True)`
 
 Gateway routes do not fall back on provider refusals by default. A result with `finish_reason="refusal"` or `provider_finish_reason="refusal"` is recorded as an attempt and returned from the selected target; set `GatewayConfig(fallback_on_refusal=True)` when an application should explicitly retry refusals on fallback targets.
 
-Use `create_circuit_breaker_middleware(...)` around provider calls that should fail fast during an outage. Log state changes with request id, provider, model, failure count, and breaker status.
+Use `create_circuit_breaker_middleware(...)` around provider calls that should fail fast during an outage. Log state changes with request id, provider, model, failure count, and breaker status. State is kept per provider and model and covers streaming calls.
 
 ## Provider Error Normalization
 

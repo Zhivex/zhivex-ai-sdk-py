@@ -88,6 +88,20 @@ The SDK already exposes transport helpers that map cleanly to FastAPI:
 
 The streaming example adapts those helpers into `fastapi.responses.StreamingResponse` so the API layer stays thin.
 
+UI stream error chunks contain a generic message. To log the cause and choose what clients see, pass `error_mapper`:
+
+```python
+def client_error(error):
+    logger.error("stream failed", exc_info=error)
+    return "The assistant is unavailable. Try again."
+
+response = to_ui_message_stream_response(result, error_mapper=client_error)
+```
+
+### Client-supplied UI messages
+
+Parse request bodies with `parse_ui_message_request(...)` and map `ParseError` to HTTP 400. The parser rejects `system` messages, so add instructions on the server. Clients can still forge `assistant` and `tool` history, `provider-data` parts and `provider_metadata`. For untrusted clients, store history on the server, accept only `allowed_roles=["user"]`, and check the part types you expect.
+
 ### Stream and HTTP shutdown
 
 For request-owned streams, use `async with stream_text(..., stream_buffer_size=4096) as result`, or call `await result.aclose()` in the response generator's `finally` block. Closing only `result.text_stream()` or `result.event_stream()` does not stop shared production. The same explicit ownership applies to `stream_object` and `stream_agent`. Finite retention bounds event count; enforce model token/output limits separately. Consumers falling behind the retained history receive `ValidationError`; use durable application storage for unlimited replay.

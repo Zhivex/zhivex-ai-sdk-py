@@ -30,7 +30,7 @@ secrets. An unknown outcome is not a retry instruction. See
 
 ## Foundation Telemetry
 
-`create_telemetry_middleware(...)` emits lifecycle events around model calls. The event payload includes model identity, input, start time, finish time, latency, output, or error.
+`create_telemetry_middleware(...)` emits lifecycle events around generated and streamed model calls. For streams, latency covers the whole stream and `output` is the aggregated result. The event payload includes model identity, input, start time, finish time, latency, output, or error.
 
 The telemetry middleware is a Beta API. It is suitable for evaluated production adoption behind an application-owned observability boundary, but its exact event ergonomics may change between minor releases with changelog coverage.
 
