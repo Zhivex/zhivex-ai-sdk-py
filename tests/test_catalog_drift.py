@@ -85,6 +85,38 @@ def test_openrouter_maps_direct_hosts_and_new_releases():
     }
 
 
+def test_openrouter_media_routes_compare_recorded_terms():
+    catalog = ModelCatalog([
+        entry("openrouter", "acme/image", api_surface="image", pricing=price(2, 30)),
+        entry("openrouter", "acme/song", api_surface="media", pricing=price(None, None, per_request=0.1)),
+        entry("openrouter", "acme/video", api_surface="video"),
+        entry("openrouter", "acme/gone", api_surface="speech"),
+    ])
+    media = {"architecture": {"output_modalities": ["text", "image"]}, "supported_parameters": []}
+    speech = {"architecture": {"output_modalities": ["speech"]}}
+    findings = openrouter(
+        catalog,
+        route("acme/image", pricing={"prompt": "0.000002", "completion": "0.00001", "image_output": "0.00003"}, **media),
+        route("acme/song", pricing={"prompt": "0", "completion": "0", "request": "0.2"}, **media),
+        route("acme/video", expiration_date="2027-03-01", **media), route("acme/voice", **speech),
+    )
+    assert summary(findings) == {
+        ("price-drift", "openrouter", "acme/song", "per_request"),
+        ("lifecycle-drift", "openrouter", "acme/video", "retirement_date"),
+        ("removed-upstream", "openrouter", "acme/gone", None),
+    }
+
+
+def test_typescript_bare_vertex_ids_match_publisher_routes():
+    catalog = ModelCatalog([entry("vertex", "anthropic/claude-x", context_window_tokens=1000)])
+    rows = [{"provider": "vertex", "modelId": "claude-x", "contextWindowTokens": 900},
+            {"provider": "vertex", "modelId": "claude-y"}]
+    assert summary(drift.typescript_findings(catalog, rows, as_of=TODAY)) == {
+        ("limit-drift", "vertex", "anthropic/claude-x", "context_window_tokens"),
+        ("new-model", "vertex", "claude-y", None),
+    }
+
+
 def test_anthropic_lifecycle_limits_and_capabilities():
     catalog = ModelCatalog([
         entry("anthropic", "a", context_window_tokens=1000, max_output_tokens=100),
@@ -211,6 +243,10 @@ def test_baseline_and_workflow_are_valid():
     baseline = json.loads(drift.ACKNOWLEDGED_PATH.read_text())
     date.fromisoformat(baseline["openrouter_since"])
     assert all(key.split(" ")[0] in (*drift.SOURCES, "catalog") for key in baseline["findings"])
+    for key in baseline["findings"]:
+        _, kind, provider, model_id, *_ = key.split(" ")
+        known = drift._ts_entry(drift.default_model_catalog, provider, [model_id]) is not None
+        assert known == (kind != "new-model"), f"{key} no longer matches the catalog"
     workflow = (drift.ROOT / ".github/workflows/catalog-drift.yml").read_text()
     assert "schedule:" in workflow and "contents: read" in workflow and "pull_request_target" not in workflow
     assert "github.ref == 'refs/heads/main' && secrets.ZHIVEX_CATALOG_ANTHROPIC_API_KEY" in workflow

@@ -622,14 +622,12 @@
       "required_operations": [
         "generation",
         "streaming",
+        "structured-output",
         "agent-tool"
       ],
       "stability": "experimental",
       "surface": "standard",
-      "tier1": false,
-      "unsupported_operations": [
-        "structured-output"
-      ]
+      "tier1": false
     },
     {
       "expected_model": "openai/gpt-6.3-astra",

@@ -50,7 +50,7 @@ contract coverage and live certification remain separate evidence.
 
 | Source | Access | What it reports |
 | --- | --- | --- |
-| [OpenRouter models](https://openrouter.ai/api/v1/models) | Public | Prices, limits, expiry, capabilities and removal for cataloged routes. New releases since `openrouter_since`. Price differences for closed models from OpenAI, Anthropic, Gemini, Kimi and Meta. |
+| [OpenRouter models](https://openrouter.ai/api/v1/models) | Public | Prices, limits, expiry, capabilities and removal for cataloged routes. Media routes compare only recorded prices and limits, plus expiry and removal. New releases since `openrouter_since`. Price differences for closed models from OpenAI, Anthropic, Gemini, Kimi and Meta. |
 | [Anthropic Models API](https://platform.claude.com/docs/en/api/models/list) | `ANTHROPIC_API_KEY` | New models, lifecycle, retirement dates, limits and capabilities. Skipped without a key. |
 | [TypeScript SDK catalog](https://github.com/Zhivex/zhivex-ai-sdk/tree/main/packages/sdk/src/catalog/providers) | `--typescript-root` | Models missing here, and differences in prices, limits and lifecycle for shared providers. |
 | Bundled catalog | Offline | Prices and retirements due within 14 days or already past. |
@@ -72,7 +72,9 @@ Treat each finding as a prompt to check the provider's own documentation. OpenRo
 
 ### Limits
 
-- OpenRouter's default listing covers text output, so most new media and embedding models appear only through the TypeScript catalog.
+- The check reads every OpenRouter modality to find cataloged routes, but reports new releases only for routes that output text. Most new media and embedding models appear only through the TypeScript catalog.
+- Image routes on OpenRouter compare `output_per_1m_tokens` with the `image_output` rate. Zero token rates are ignored for models priced only per unit.
+- Bare Vertex IDs in the TypeScript catalog, such as `claude-opus-5-6`, match the `anthropic/` route recorded here. Bedrock `us.*` and unprefixed IDs stay separate from `global.*` profiles.
 - The TypeScript reader understands object literals, constants and simple helpers. It fails when an entry is built in another way, and skips spread expressions.
 - A TypeScript price matches when it equals today's window or the window in effect when it was captured.
 - Providers outside the bundled catalog, such as xAI, are not compared.

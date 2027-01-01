@@ -61,7 +61,7 @@ The current policy also lists 48 targets for language models reviewed on January
 gh workflow run provider-certification.yml --ref main -f provider=anthropic -f target=anthropic-model-claude-opus-5-6
 ```
 
-Each run executes generation, streaming, structured output and an agent tool loop with a 4,096-token limit, a 120-second timeout and no temperature override. Direct and Azure GPT-6.2/6.3 targets use low reasoning effort. `chat-latest`, older Azure targets, OpenRouter and Ollama keep the host default. `openai/gpt-6.2-sol` on OpenRouter and the Ollama cloud models mark structured output unsupported.
+Each run executes generation, streaming, structured output and an agent tool loop with a 4,096-token limit, a 120-second timeout and no temperature override. Direct and Azure GPT-6.2/6.3 targets use low reasoning effort. `chat-latest`, older Azure targets, OpenRouter and Ollama keep the host default. The Ollama cloud models mark structured output unsupported.
 
 - Azure deployments must be named after the model ID.
 - Vertex targets need `global`, the workflow default.

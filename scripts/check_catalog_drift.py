@@ -28,6 +28,8 @@ from zhivex_ai.catalog import ModelCatalog, ModelCatalogEntry, ModelPricing, def
 
 ACKNOWLEDGED_PATH = ROOT / "docs/catalog-drift-acknowledged.json"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
+# The default listing omits speech and transcription routes.
+OPENROUTER_ALL_URL = f"{OPENROUTER_URL}?output_modalities=all"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/models"
 TS_CATALOG = Path("packages/sdk/src/catalog/providers")
 SOURCES = ("openrouter", "anthropic", "typescript")
@@ -48,6 +50,8 @@ _OPENROUTER_RATES = {
     "input_per_1m_tokens": "prompt", "output_per_1m_tokens": "completion",
     "cached_input_per_1m_tokens": "input_cache_read", "cache_write_per_1m_tokens": "input_cache_write",
 }
+# Bare Vertex partner IDs that select a publisher route.
+_VERTEX_PUBLISHERS = {"claude-": "anthropic", "grok-": "xai", "muse-": "meta", "gpt-": "openai"}
 _TS_RATES = {
     "input_per_1m_tokens": "inputCostPer1kTokens", "output_per_1m_tokens": "outputCostPer1kTokens",
     "cached_input_per_1m_tokens": "cachedInputCostPer1kTokens",
@@ -118,7 +122,11 @@ def _compare_rates(
             yield _finding(source, "price-missing", entry.provider, entry.model_id,
                            field="input_per_1m_tokens", catalog=None, upstream=upstream["input_per_1m_tokens"])
         return
+    # Zero token rates are placeholders on models billed per unit.
+    unit_only = price.input_per_1m_tokens is None and price.output_per_1m_tokens is None
     for field, value in upstream.items():
+        if unit_only and value == 0 and field.endswith("_per_1m_tokens"):
+            continue
         yield from _compare(source, entry, "price-drift", field, getattr(price, field), value,
                             report_missing=report_missing)
 
@@ -171,16 +179,24 @@ def openrouter_findings(catalog: ModelCatalog, payload: Any, *, as_of: date, sin
         if model is None:
             findings.append(_finding(source, "removed-upstream", entry.provider, entry.model_id))
             continue
-        findings += _compare_rates(source, entry, _active_price(entry, as_of),
-                                   _openrouter_rates(model.get("pricing") or {}), report_missing=True)
+        # Media routes reuse token fields for other units and list chat parameters
+        # that the media clients do not expose, so compare only what is recorded.
+        language = entry.api_surface == "language"
+        pricing = model.get("pricing") or {}
+        rates = _openrouter_rates(pricing)
+        if not language:
+            if entry.api_surface == "image" and pricing.get("image_output") is not None:
+                rates["output_per_1m_tokens"] = _number(pricing["image_output"], 1_000_000)
+            rates["per_request"] = _number(pricing.get("request"))
+        findings += _compare_rates(source, entry, _active_price(entry, as_of), rates, report_missing=language)
         findings += _compare(source, entry, "limit-drift", "context_window_tokens",
-                             entry.context_window_tokens, model.get("context_length"))
+                             entry.context_window_tokens, model.get("context_length"), report_missing=language)
         findings += _compare(source, entry, "limit-drift", "max_output_tokens", entry.max_output_tokens,
                              (model.get("top_provider") or {}).get("max_completion_tokens"), report_missing=False)
         findings += _compare(source, entry, "lifecycle-drift", "retirement_date",
                              entry.retirement_date, _day(model.get("expiration_date")))
         parameters = model.get("supported_parameters")
-        if entry.capabilities is not None and isinstance(parameters, list):
+        if language and entry.capabilities is not None and isinstance(parameters, list):
             for field, parameter in (("tools", "tools"), ("structured_output", "structured_outputs"),
                                      ("reasoning", "reasoning")):
                 findings += _compare(source, entry, "capability-drift", field,
@@ -190,7 +206,10 @@ def openrouter_findings(catalog: ModelCatalog, payload: Any, *, as_of: date, sin
         if ":" in route or route.startswith("~") or route.startswith("openrouter/"):
             continue
         provider, name, entry = _direct_entry(catalog, route)
-        text_only = (model.get("architecture") or {}).get("output_modalities") == ["text"]
+        outputs = (model.get("architecture") or {}).get("output_modalities") or ["text"]
+        if "text" not in outputs:
+            continue  # Discovery covers the default listing only.
+        text_only = outputs == ["text"]
         if entry is not None:
             if (text_only and entry.api_surface == "language" and entry.availability in ("stable", "preview")
                     and provider not in _NO_DIRECT_PRICE and not model.get("is_open_weight")):
@@ -432,6 +451,17 @@ def _ts_price_findings(
                 for window in windows), key=len)
 
 
+def _ts_entry(catalog: ModelCatalog, provider: str, names: Iterable[str]) -> ModelCatalogEntry | None:
+    for name in names:
+        if (found := catalog.find(provider, name)) is not None:
+            return found
+        if provider == "vertex":
+            for prefix, publisher in _VERTEX_PUBLISHERS.items():
+                if name.startswith(prefix) and (found := catalog.find(provider, f"{publisher}/{name}")):
+                    return found
+    return None
+
+
 def typescript_findings(catalog: ModelCatalog, rows: Iterable[dict[str, Any]], *, as_of: date) -> list[Finding]:
     source = "typescript"
     findings: list[Finding] = []
@@ -441,7 +471,7 @@ def typescript_findings(catalog: ModelCatalog, rows: Iterable[dict[str, Any]], *
         retired, deprecated = _day(lifecycle.get("retiredAt")), _day(lifecycle.get("deprecatedAt"))
         gone = retired is not None and retired <= as_of.isoformat()
         aliases = [alias for alias in row.get("aliases") or () if isinstance(alias, str)]
-        entry = next((found for name in (model_id, *aliases) if (found := catalog.find(provider, name))), None)
+        entry = _ts_entry(catalog, provider, (model_id, *aliases))
         if entry is None:
             if not gone and not deprecated:
                 findings.append(_finding(source, "new-model", provider, model_id))
@@ -488,7 +518,7 @@ def fetch_json(url: str, headers: dict[str, str]) -> Any:
 
 def fetch_openrouter(fetch: Fetch = fetch_json) -> dict[str, Any]:
     models: list[Any] = []
-    url: str | None = OPENROUTER_URL
+    url: str | None = OPENROUTER_ALL_URL
     for _ in range(20):
         page = fetch(url or OPENROUTER_URL, {})
         models += _models(page, "openrouter")
