@@ -66,6 +66,7 @@ def media_catalog_entries() -> Iterable[ModelCatalogEntry]:
         "live": (("audio", "realtime", "tools"), voice),
         "image": (("vision",), _IMAGE),
         "video": (("vision",), _VIDEO),
+        "media": (("vision",), _IMAGE),
     }
 
     def group(provider: str, surface: str, source: str, *model_ids: str, **options: Any) -> Iterable[ModelCatalogEntry]:
@@ -78,3 +79,10 @@ def media_catalog_entries() -> Iterable[ModelCatalogEntry]:
         for model_id in model_ids:
             regions = ("us",) if model_id == "happywan-prime-us" else ()
             yield from group("qwen", surface, _QWEN + path, model_id, regions=regions)
+
+    meta = "https://dev.meta.ai/docs/"
+    yield from group("meta", "image", meta + "muse-image", "muse-image-2.0", "muse-image-1.0")
+    yield from group("meta", "video", meta + "muse-video", "muse-video-2.0")
+    yield from group("meta", "transcription", meta + "speech-to-text", "muse-voice-transcribe-1.0")
+    yield from group("meta", "realtime", meta + "muse-realtime-voice", "muse-realtime-voice-1.0")
+    yield from group("meta", "media", meta + "sam/overview", "sam-3.1")

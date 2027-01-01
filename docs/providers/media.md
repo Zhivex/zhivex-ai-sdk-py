@@ -115,3 +115,72 @@ Both take 16 kHz mono PCM16 and return 24 kHz audio. `provider_options` are merg
 For `videos()`, `config` is sent as `parameters` and `extra_body` as `input` fields such as `media`. The result URL is in `raw_response["generated_media"]`.
 
 Sources: [TTS](https://docs.qwencloud.com/api-reference/speech-synthesis/qwen-audio-tts/http-api), [ASR](https://docs.qwencloud.com/api-reference/speech-recognition/qwen-audio-asr/http-api), [streaming ASR](https://docs.qwencloud.com/api-reference/speech-recognition/qwen-audio-asr-streaming/websocket-api), [realtime](https://docs.qwencloud.com/api-reference/qwen-audio-realtime/websocket-access), [Live](https://docs.qwencloud.com/api-reference/qwen-audio-live/client-events), [Qwen-Image](https://docs.qwencloud.com/api-reference/image-generation/qwen-text-to-image), [HappyWan](https://docs.qwencloud.com/api-reference/video-generation/happywan-video/create-task).
+
+## Meta media (Beta)
+
+```python
+from zhivex_ai import create_meta, transcribe_audio
+from zhivex_ai.experimental.media import meta_segmentation
+
+meta = create_meta().native
+image = await meta.images().generate(prompt="A paper map", output_format="png")
+job = await meta.videos().generate(prompt="A paper boat", model="muse-video-2.0", config={"duration": 5})
+job = await meta.videos().wait_operation(job.name)
+clip = await meta.videos().download(job.name)
+transcript = await transcribe_audio(model=meta.transcription_model("muse-voice-transcribe-1.0"), audio=audio)
+found = await meta_segmentation(meta).segment("bus", image=photo, include_confidence=True)
+```
+
+### Images, video and segmentation
+
+`images()` defaults to `muse-image-2.0`. `edit()` accepts bytes, data URLs and HTTP(S) URLs. Pass `n`, `reasoning_strength` and other fields in `extra_body`. Meta ignores `quality` and `background`, so the client rejects them, along with masks and variations.
+
+For `videos()`, `config` and `extra_body` are request fields such as `duration`, `ratio` and `reference_images`. `download()` takes a job ID or the content URL in `raw_response["generated_media"]`.
+
+`segment()` takes one of `image`, `video` or `video_file_id` and returns boxes in source pixels. Masks stay encoded; decode the original `text` with Meta's `meta-sam-parser`.
+
+### Transcription
+
+`muse-voice-transcribe-1.0` accepts mono 16 or 24 kHz WAV and Ogg Opus. `language` becomes `languageBias`. Use `provider_options["keywords"]` in place of `prompt`.
+
+The same ID on `realtime_model()` streams PCM16. Pace audio at about real time. Call `finish()` or send a final frame, then read until the session ends. Partial transcripts replace each other by default. With `provider_options["mode"]` set to `ENDPOINTING` or `DIARIZATION`, each turn ends with one final transcript. Custom connections need a `send_bytes()` method.
+
+### Realtime voice
+
+`muse-realtime-voice-1.0` uses 24 kHz mono PCM16. Keep sending audio, including silence. `provider_options` are merged into the session. Tools run on a backend model, so set `provider_options={"delegation": {"type": "RESPONSES", "responses": {"model": "muse-ember-1.1"}}}`. Results are sent in call order. For client delegation, read events from `native_event_stream()` and answer with `send_delegation_result()`. `send_text()` adds a developer instruction and asks for a reply. `stream_live_agent()` rejects both Meta realtime models.
+
+Sources: [Muse Image](https://dev.meta.ai/docs/muse-image), [Muse Video](https://dev.meta.ai/docs/muse-video), [speech to text](https://dev.meta.ai/docs/speech-to-text), [realtime voice](https://dev.meta.ai/docs/muse-realtime-voice), [segmentation](https://dev.meta.ai/docs/sam/reading-segmentation).
+
+## DeepSeek Responses and tools (Beta)
+
+```python
+from zhivex_ai import create_deepseek, generate_object
+from zhivex_ai.experimental.media import deepseek_tools
+
+deepseek = create_deepseek(api_mode="responses")
+result = await generate_object(model=deepseek("deepseek-flash"), schema=Forecast, prompt="Forecast for today")
+
+tools = deepseek_tools(deepseek)
+hits = await tools.search("DeepSeek release notes", count=5)
+page = await tools.fetch("https://api-docs.deepseek.com/")
+document = await tools.ocr(pdf_bytes, filename="report.pdf")
+speech = await tools.generate_speech("Your order has shipped.", voice="tide")
+```
+
+### Responses
+
+Chat Completions remains the default. With `api_mode="responses"`, `generate_object` sends a native JSON Schema and `deepseek-v4-pro` accepts `hosted_tool(type="web_search")`. Reasoning and sampling follow the same rules as Chat Completions, and reasoning text carries over between turns on either route. `web_search_call` items are replayed on the Responses route.
+
+The API is stateless. Options DeepSeek would ignore, such as `previous_response_id` and `store=True`, raise `UnsupportedFeatureError`, as do strict tools, prefix completion and Chat-only options. `provider.responses().create()` sends a raw body; the other methods of that client are unsupported.
+
+### Standalone tools
+
+These APIs take no model ID, so they live on `deepseek_tools()`.
+
+- `search()` runs text search. Pass `type="text_to_image"` or an `image` for image search.
+- `fetch()` returns a page title and Markdown content.
+- `ocr()` reads PDF, Word, PowerPoint and image files. Failures reported inside a successful response raise `ProviderHTTPError`.
+- `transcribe()` accepts up to 120 seconds of 16-bit WAV or Ogg Opus and detects the language.
+- `generate_speech()` returns WAV or 24 kHz PCM. `stream_speech()` synthesizes text chunks over WebSocket and needs the `realtime` extra, or a custom connection with `recv()`.
+
+Sources: [Responses](https://api-docs.deepseek.com/guides/responses_api), [Search](https://api-docs.deepseek.com/guides/search), [Fetch](https://api-docs.deepseek.com/guides/fetch), [OCR](https://api-docs.deepseek.com/guides/ocr), [ASR](https://api-docs.deepseek.com/guides/asr), [TTS](https://api-docs.deepseek.com/guides/tts).

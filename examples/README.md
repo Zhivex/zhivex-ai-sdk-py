@@ -244,8 +244,8 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 | `agents/small_business_loan_agent.py` | offline | dev env | `.venv/bin/python examples/agents/small_business_loan_agent.py` | `make test-examples` |
 | `agents/hr_candidate_selection_agent.py` | offline | dev env | `.venv/bin/python examples/agents/hr_candidate_selection_agent.py` | `make test-examples` |
 | `text/tier1_providers.py` | live optional | one tier-1 provider credential and model env | `.venv/bin/python examples/text/tier1_providers.py` | `ZHIVEX_SMOKE_PROVIDERS=openai make smoke` |
-| `text/deepseek_native.py` | live optional | `DEEPSEEK_API_KEY`; optional `DEEPSEEK_MODEL` | `.venv/bin/python examples/text/deepseek_native.py` | `ZHIVEX_SMOKE_PROVIDERS=deepseek make smoke` |
-| `text/meta_text.py` | live optional | `MODEL_API_KEY`; optional `ZHIVEX_EXAMPLE_META_MODEL` | `.venv/bin/python examples/text/meta_text.py` | `ZHIVEX_SMOKE_PROVIDERS=meta make smoke` |
+| `text/deepseek_native.py` | live optional | `DEEPSEEK_API_KEY`; optional `DEEPSEEK_MODEL`, `DEEPSEEK_API_MODE`, `DEEPSEEK_SEARCH` | `.venv/bin/python examples/text/deepseek_native.py` | `ZHIVEX_SMOKE_PROVIDERS=deepseek make smoke` |
+| `text/meta_text.py` | live optional | `MODEL_API_KEY`; optional `ZHIVEX_EXAMPLE_META_MODEL`, `ZHIVEX_EXAMPLE_META_IMAGE` | `.venv/bin/python examples/text/meta_text.py` | `ZHIVEX_SMOKE_PROVIDERS=meta make smoke` |
 | `integrations/fastapi_chat_api.py` | live optional | `zhivex-ai-sdk[api]` and provider env | `uvicorn examples.integrations.fastapi_chat_api:app --reload` | manual HTTP smoke |
 | `integrations/fastapi_streaming_api.py` | live optional | `zhivex-ai-sdk[api]` and provider env | `uvicorn examples.integrations.fastapi_streaming_api:app --reload` | manual streaming smoke |
 | `integrations/fastapi_gateway_api.py` | live optional | `zhivex-ai-sdk[api]` and provider env | `uvicorn examples.integrations.fastapi_gateway_api:app --reload` | manual HTTP smoke |
@@ -262,7 +262,7 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 - `ollama_text.py` shows the recommended local path for Ollama: `create_ollama(...)` plus `provider.native.language_model(...)`.
 - `vllm_text.py` shows the recommended local path for vLLM's OpenAI-compatible server: `create_vllm(...)` plus the portable `provider("model-id")` path.
 - `kimi_native.py` shows the native Kimi/Moonshot Chat Completions path plus Files, Batch, token estimation, and image/video input examples. Kimi also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `MOONSHOT_API_KEY` or `KIMI_API_KEY`.
-- `deepseek_native.py` shows current DeepSeek V4 reasoning and JSON structured output through the dedicated Chat Completions adapter. DeepSeek also participates in the portable tier-1 text/tool contract and expects `DEEPSEEK_API_KEY`.
+- `deepseek_native.py` shows current DeepSeek V4 reasoning and JSON structured output through the dedicated Chat Completions adapter, with optional Responses routing and standalone search. DeepSeek also participates in the portable tier-1 text/tool contract and expects `DEEPSEEK_API_KEY`.
 - `qwen_native.py` shows GA Qwen3.8 Max text/reasoning, JSON Schema output, optional video input, hosted web search, embeddings, optional Qwen Audio transcription, and optional Qwen Audio speech. Qwen also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `DASHSCOPE_API_KEY` or `QWEN_API_KEY`.
 - The new agent runtime is provider-agnostic, but it works best with models that support tools and streaming.
 - `small_business_loan_agent.py` is an offline reference app for regulated, multi-step workflows: the SDK handles orchestration, repair/resume, approvals, traces, and replay, while the example keeps credit rules, pricing, persistence, and approval UI as application-owned components behind replaceable interfaces.

@@ -346,12 +346,12 @@ async def send_bytes(connection: RealtimeConnection, data: bytes) -> None:
 async def receive_event(connection: RealtimeConnection, provider: str) -> dict[str, Any]:
     try:
         payload = await connection.recv_json()
-    except (ConnectionError, EOFError):
-        payload = None
+    except (ConnectionError, EOFError) as error:
+        raise ConnectionError(f"{provider} closed the connection.") from error
     except Exception as error:
         if not type(error).__name__.startswith("ConnectionClosed"):
             raise
-        payload = None
+        raise ConnectionError(f"{provider} closed the connection.") from error
     if payload is None:
         raise ConnectionError(f"{provider} closed the connection.")
     if not isinstance(payload, dict):

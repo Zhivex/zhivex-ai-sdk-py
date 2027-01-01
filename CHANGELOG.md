@@ -38,6 +38,9 @@ Related documents:
 - OpenAI `images().edit()` uploads PNG bytes passed as `extra_body["markup"]`.
 - Qwen Audio 3.x and 4 speech, transcription, streaming recognition, realtime and Live support through the DashScope APIs, with catalog entries. See the [media guide](docs/providers/media.md#qwen-media-beta).
 - Qwen `images()` and `videos()` clients for Qwen-Image, HappyWan and Wan 3.0, and the Beta `qwen_tasks()` client for asynchronous media tasks.
+- Meta `images()`, `videos()`, transcription and realtime support for Muse Image, Muse Video, Muse Voice Transcribe and Muse Realtime Voice, plus the Beta `meta_segmentation()` client. See the [media guide](docs/providers/media.md#meta-media-beta).
+- Opt-in DeepSeek Responses route through `create_deepseek(api_mode="responses")`, with native JSON Schema output, and a raw `responses()` client.
+- Beta `deepseek_tools()` client for DeepSeek Search, Fetch, OCR, ASR and TTS.
 
 ### Changed
 

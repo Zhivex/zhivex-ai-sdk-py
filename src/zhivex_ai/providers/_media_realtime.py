@@ -87,6 +87,11 @@ class MediaRealtimeSession:
 
     _close_timeout = 5.0
     _closing = False
+    _ended_input = False
+
+    def _clean_close(self, error: ConnectionError) -> bool:
+        """Whether a transport close after the closing payload is a normal end."""
+        return False
 
     def _close_payload(self) -> dict[str, Any] | None:
         return None
@@ -124,7 +129,10 @@ class MediaRealtimeSession:
                         self._calls.add(event.tool_call.id)
                     await self._events.publish(event)
         except Exception as error:
-            await self._end(RealtimeSessionEndedEvent(reason="error", provider_metadata={"message": str(error)}))
+            if (self._closing or self._ended_input) and isinstance(error, ConnectionError) and self._clean_close(error):
+                await self._end(RealtimeSessionEndedEvent(reason="completed"))
+            else:
+                await self._end(RealtimeSessionEndedEvent(reason="error", provider_metadata={"message": str(error)}))
         finally:
             await self._events.close()
             await self._native.close()
@@ -175,6 +183,7 @@ class MediaRealtimeSession:
                 try:
                     async with asyncio.timeout(self._close_timeout):
                         if not self._closing:
+                            self._ended_input = True
                             await self._connection.send_json(closing)
                         await asyncio.shield(reader)
                 except Exception:
