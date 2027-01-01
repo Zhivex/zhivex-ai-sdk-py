@@ -62,7 +62,7 @@ make catalog-drift-check CATALOG_DRIFT_FLAGS="--typescript-root /tmp/zhivex-ai-s
 
 Exit status 0 means no new findings, 1 means new findings, and 2 means a source failed. `--source` limits the check, and `--openrouter-file` and `--anthropic-file` read saved responses.
 
-The `Catalog drift` workflow runs every Monday at 09:17 UTC on `main` and can be started manually. It writes the report to the job summary and to the `catalog-drift` artifact. Add the repository secret `ZHIVEX_CATALOG_ANTHROPIC_API_KEY` to include Anthropic. The check only lists models, so prefer a dedicated key in a workspace with a low spend limit.
+The `Catalog drift` workflow runs every Monday at 09:17 UTC on `main` and can be started manually. Pull requests that change the check run it without the key and fail only when a source cannot be read. It writes the report to the job summary and to the `catalog-drift` artifact. Add the repository secret `ZHIVEX_CATALOG_ANTHROPIC_API_KEY` to include Anthropic. The check only lists models, so prefer a dedicated key in a workspace with a low spend limit.
 
 ### Reviewing findings
 

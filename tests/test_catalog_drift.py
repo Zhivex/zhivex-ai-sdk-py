@@ -212,5 +212,6 @@ def test_baseline_and_workflow_are_valid():
     date.fromisoformat(baseline["openrouter_since"])
     assert all(key.split(" ")[0] in (*drift.SOURCES, "catalog") for key in baseline["findings"])
     workflow = (drift.ROOT / ".github/workflows/catalog-drift.yml").read_text()
-    assert "schedule:" in workflow and "contents: read" in workflow and "pull_request" not in workflow
+    assert "schedule:" in workflow and "contents: read" in workflow and "pull_request_target" not in workflow
+    assert "github.ref == 'refs/heads/main' && secrets.ZHIVEX_CATALOG_ANTHROPIC_API_KEY" in workflow
     assert all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in re.findall(r"uses:\s+[^@\s]+@(\S+)", workflow))

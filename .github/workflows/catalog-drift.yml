@@ -2,8 +2,13 @@ name: Catalog drift
 
 on:
   schedule:
+    # Weekly on Monday at 09:17 UTC.
     - cron: "17 9 * * 1"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/catalog-drift.yml
+      - scripts/check_catalog_drift.py
 
 permissions:
   contents: read
@@ -14,7 +19,6 @@ concurrency:
 
 jobs:
   drift:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -41,12 +45,16 @@ jobs:
 
       - name: Compare the catalog with upstream sources
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ZHIVEX_CATALOG_ANTHROPIC_API_KEY }}
-        run: >-
-          .venv/bin/python scripts/check_catalog_drift.py
-          --typescript-root .typescript-sdk
-          --output drift/catalog-drift.json
-          --markdown drift/catalog-drift.md
+          ANTHROPIC_API_KEY: ${{ github.ref == 'refs/heads/main' && secrets.ZHIVEX_CATALOG_ANTHROPIC_API_KEY || '' }}
+        run: |
+          status=0
+          .venv/bin/python scripts/check_catalog_drift.py \
+            --typescript-root .typescript-sdk \
+            --output drift/catalog-drift.json \
+            --markdown drift/catalog-drift.md || status=$?
+          # Pull requests only verify that every source can be read.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$status" = "1" ]; then status=0; fi
+          exit "$status"
 
       - name: Publish the summary
         if: ${{ always() }}
