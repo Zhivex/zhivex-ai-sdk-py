@@ -64,6 +64,9 @@ def _content(content: Any) -> Any:
             image = obj(block.get("image_url"))
             parts.append({"type": "input_image", "image_url": image.get("url"),
                           **({"detail": image["detail"]} if image.get("detail") else {})})
+        elif block.get("type") == "file" and block.get("file_data"):
+            # input_file only takes a file_id here, and inline data is always an image.
+            parts.append({"type": "input_image", "image_url": block["file_data"]})
         elif block.get("file_id"):
             parts.append({"type": "input_file", "file_id": block["file_id"]})
         else:

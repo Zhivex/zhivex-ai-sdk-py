@@ -169,7 +169,7 @@ speech = await tools.generate_speech("Your order has shipped.", voice="tide")
 
 ### Responses
 
-Chat Completions remains the default. With `api_mode="responses"`, `generate_object` sends a native JSON Schema and `deepseek-v4-pro` accepts `hosted_tool(type="web_search")`. Reasoning and sampling follow the same rules as Chat Completions, and reasoning text carries over between turns on either route. `web_search_call` items are replayed on the Responses route.
+Chat Completions remains the default. With `api_mode="responses"`, `generate_object` sends a native JSON Schema and `deepseek-v4-pro` accepts `hosted_tool(type="web_search")`. Reasoning and sampling follow the same rules as Chat Completions, and reasoning text carries over between turns on either route. `web_search_call` items are replayed on the Responses route. `FilePart(file_id=...)` is sent as `input_file`; inline image files are sent as `input_image`, because `input_file` only accepts a `file_id`.
 
 The API is stateless. Options DeepSeek would ignore, such as `previous_response_id` and `store=True`, raise `UnsupportedFeatureError`, as do strict tools, prefix completion and Chat-only options. `provider.responses().create()` sends a raw body; the other methods of that client are unsupported.
 
