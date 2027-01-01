@@ -58,6 +58,8 @@ The examples in this repository use the following default mapping:
 
 - `ValidationError`, `ParseError`, `UnsupportedFeatureError` -> `400`
 - `ProviderHTTPError` -> `503` when retryable, otherwise `502`
+- `ProviderConnectionError` -> `504` on timeout, `503` when retryable, otherwise `502` (shown in `examples/integrations/fastapi_chat_api.py`)
+- `ProviderResponseError` -> `502` (shown in the same example)
 - `ConfigurationError` -> `500`
 - any unexpected exception -> `500`
 

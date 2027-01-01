@@ -1,7 +1,22 @@
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterable
 from dataclasses import dataclass
+from typing import Any
+
+from .errors import ProviderResponseError, _provider_json_error
+
+
+class _SSEEventTooLargeError(ProviderResponseError, ValueError):
+    pass
+
+
+def decode_sse_json(data: str) -> Any:
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError as error:
+        raise _provider_json_error(error) from error
 
 
 @dataclass(slots=True)
@@ -38,7 +53,7 @@ async def parse_sse(lines: AsyncIterable[str], *, max_event_bytes: int = DEFAULT
             data = line.removeprefix("data:").strip()
             data_bytes += len(data.encode("utf-8")) + 1
             if data_bytes > max_event_bytes:
-                raise ValueError(f"SSE event exceeded maximum size of {max_event_bytes} bytes.")
+                raise _SSEEventTooLargeError(f"SSE event exceeded maximum size of {max_event_bytes} bytes.")
             data_lines.append(data)
 
     if data_lines:

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
-from .errors import UnsupportedFeatureError, ValidationError
+from .errors import UnsupportedFeatureError, ValidationError, _CompatValidationError
 from .types import (
     AgentCapabilities,
     AgentSupportTier,
@@ -310,7 +310,7 @@ def _tool_from_callable(
 
     resolved_name = name or str(getattr(execute, "__name__", execute.__class__.__name__))
     if not resolved_name:
-        raise ValueError("Tool callables require a non-empty name.")
+        raise _CompatValidationError("Tool callables require a non-empty name.")
     resolved_description = description
     if resolved_description is None:
         resolved_description = inspect.getdoc(execute) or None
@@ -480,7 +480,7 @@ def tool(
         return definition
     if definition is not None:
         if source != "local" or remote_config is not None or mcp_config is not None:
-            raise ValueError("@tool only supports local callable tools.")
+            raise _CompatValidationError("@tool only supports local callable tools.")
         return _tool_from_callable(
             definition,
             name=name,
@@ -526,11 +526,11 @@ def tool(
 
         return decorate
     if not name:
-        raise ValueError('Pass either an existing ToolDefinition or at least a "name".')
+        raise _CompatValidationError('Pass either an existing ToolDefinition or at least a "name".')
     if source == "remote" and remote_config is None:
-        raise ValueError('Remote tools require a "remote_config".')
+        raise _CompatValidationError('Remote tools require a "remote_config".')
     if source == "mcp" and mcp_config is None:
-        raise ValueError('MCP tools require an "mcp_config".')
+        raise _CompatValidationError('MCP tools require an "mcp_config".')
     resolved_requires_approval = requires_approval
     resolved_permissions = list(permissions or [])
     resolved_metadata = dict(metadata or {})

@@ -181,6 +181,7 @@ For production services:
 - treat SDK validation errors as application errors
 - preserve retryability so alerts distinguish bad requests from upstream instability
 - record `ProviderHTTPError.retryable` and `ProviderHTTPError.retry_after_ms`
+- record `ProviderConnectionError.retryable` and `ProviderConnectionError.timed_out`
 - emit cost fields from `TokenUsage` where available
 - redact prompts, tool inputs, provider payloads, traces, and error bodies according to application policy
 

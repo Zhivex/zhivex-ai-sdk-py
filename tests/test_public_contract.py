@@ -210,7 +210,9 @@ DOCUMENTED_STABLE_EXPORTS = {
     "GatewayObjectResponse",
     "GatewayResponse",
     "create_gateway",
+    "ProviderConnectionError",
     "ProviderHTTPError",
+    "ProviderResponseError",
     "ToolExecutionOutcomeUnknown",
     "ConfigurationError",
     "ValidationError",
@@ -237,7 +239,7 @@ WORKFLOW_STABLE_EXPORTS = {
 }
 DOCUMENTED_STABLE_EXPORTS |= WORKFLOW_STABLE_EXPORTS | {"JsonValue"}
 
-COMPATIBILITY_ROOT_EXPORTS_SHA256 = "4821040f56026b228b1c6424ad9dc95a571525fd6a783a6af646d3aa1587cb5e"
+COMPATIBILITY_ROOT_EXPORTS_SHA256 = "a16ae7562d5804ec42e9022534992caa5ce78df57903ad113e8fd1e2978626f7"
 
 
 class PublicContractTests(TestCase):

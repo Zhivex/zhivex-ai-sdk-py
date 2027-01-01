@@ -8,10 +8,10 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
-from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from .._sse import decode_sse_json, parse_sse
+from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import hosted_tool, is_callable_tool_definition, normalize_finish_reason, serialize_json_value, validate_file_part, validate_message_parts
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
 from ..types import (
     AgentCapabilities,
@@ -339,6 +339,7 @@ def _parse_response_error(provider: str, response: Any) -> ProviderHTTPError:
         f'Provider "{provider}" request failed with status {response.status_code}.',
         response.status_code,
         response_body="",
+        response_headers=_response_headers(response),
     )
 
 
@@ -1364,6 +1365,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_anthropic_file(await response.json())
 
@@ -1380,6 +1382,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return [_normalize_anthropic_file(dict(item)) for item in payload.get("data") or []]
@@ -1397,6 +1400,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_anthropic_file(await response.json())
 
@@ -1413,6 +1417,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return await response.read()
 
@@ -1429,6 +1434,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         deleted_type = str(payload.get("type") or "")
@@ -1548,6 +1554,7 @@ class AnthropicCountTokensClient(_AnthropicBase, CountTokensClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return CountTokensResult(
@@ -1633,6 +1640,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                 "Anthropic request failed.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         assistant_message = _parse_assistant_message(payload)
@@ -1710,6 +1718,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                 "Anthropic request failed.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
 
         async def generator() -> AsyncIterable[StreamEvent]:
@@ -1722,7 +1731,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
             async for event in parse_sse(response.iter_lines()):
                 if not event.data:
                     continue
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 transformations = payload.get("input_transformations")
                 if transformations is None and isinstance(payload.get("message"), dict):
                     transformations = payload["message"].get("input_transformations")
@@ -1908,6 +1917,7 @@ class AnthropicGroundedLanguageModel(_AnthropicBase, GroundedLanguageModel):
                 "Anthropic request failed.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         assistant_message = _parse_assistant_message(payload)

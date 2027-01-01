@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from typing import Any
 
 from ._http import ResponseLike
-from .errors import ParseError, ProviderHTTPError
+from .errors import ParseError, ProviderHTTPError, _response_headers
 from .types import UIMessage, UIMessageChunk
 from .ui import (
     deserialize_ui_message,
@@ -33,6 +33,7 @@ async def stream_sse(response: ResponseLike):
             f"Streaming request failed with status {response.status_code}.",
             response.status_code,
             response_body=await response.text(),
+            response_headers=_response_headers(response),
         )
 
     async for event in _parse_sse_events(response.iter_lines()):

@@ -9,7 +9,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import _chat_finish_reason, _resolve_finish_reason, hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
 from ..runtime import with_retry
@@ -667,7 +667,7 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
             async for item in terminal():
                 yield item
             return
-        payload = json.loads(event.data)
+        payload = decode_sse_json(event.data)
         if isinstance(payload.get("usage"), dict):
             usage_payload = dict(payload["usage"])
         choice = ((payload.get("choices") or [{}])[0] or {})
@@ -737,7 +737,7 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
             async for tool in pending_tools():
                 yield tool
             return
-        payload = json.loads(event.data)
+        payload = decode_sse_json(event.data)
         event_type = str(payload.get("type") or "")
         if event_type == "response.output_text.delta":
             yield StreamTextDeltaEvent(text_delta=str(payload.get("delta") or ""))

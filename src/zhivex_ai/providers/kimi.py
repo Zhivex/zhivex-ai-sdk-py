@@ -8,10 +8,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse
 from ..errors import ConfigurationError, UnsupportedFeatureError, ValidationError
 from ..messages import _chat_finish_reason, _resolve_finish_reason, tool, validate_file_part, validate_message_parts
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
 from ..types import (
     AgentCapabilities,
@@ -462,7 +462,7 @@ class KimiChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _parse_generate_payload(await response.json())
 
     async def stream(self, input: ModelGenerateInput) -> AsyncIterable[StreamEvent]:
@@ -480,7 +480,7 @@ class KimiChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_call_accumulator: dict[int, dict[str, Any]] = {}
@@ -488,7 +488,7 @@ class KimiChatLanguageModel(LanguageModel):
             async for event in parse_sse(response.iter_lines()):
                 if event.data == "[DONE]":
                     return
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 choice = ((payload.get("choices") or [{}])[0] or {})
                 delta = choice.get("delta") or {}
                 refused = refused or bool(delta.get("refusal"))
@@ -548,7 +548,7 @@ class KimiFilesClient(OpenAICompatibleFilesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         from .openai_compat import _normalize_openai_file
 
         return _normalize_openai_file(await response.json(), provider=self.provider)
@@ -594,7 +594,7 @@ class KimiCountTokensClient:
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         total = payload.get("total_tokens") or payload.get("token_count") or (payload.get("data") or {}).get("total_tokens")
         details_payload = payload.get("details") or payload.get("data", {}).get("details") or []
@@ -631,7 +631,7 @@ class KimiFormulaClient:
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         tools = payload.get("tools") if isinstance(payload, dict) else None
         return [dict(item) for item in tools or [] if isinstance(item, dict)]
@@ -654,7 +654,7 @@ class KimiFormulaClient:
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         context = payload.get("context") if isinstance(payload, dict) else None
         if isinstance(context, dict) and ("output" in context or "encrypted_output" in context):

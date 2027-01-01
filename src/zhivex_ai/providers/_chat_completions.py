@@ -12,7 +12,7 @@ from copy import deepcopy
 from typing import Any
 
 from .._http import ResponseLike
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse
 from ..errors import ValidationError
 from ..messages import _resolve_finish_reason, normalize_finish_reason
 from ..types import (
@@ -210,7 +210,7 @@ class ChatCompletionsResultMixin(ABC):
                 async for event in parse_sse(lines):
                     if event.data == "[DONE]":
                         break
-                    payload = json.loads(event.data)
+                    payload = decode_sse_json(event.data)
                     if payload.get("error"):
                         raise ValidationError(
                             f"{self.provider} returned an error during Chat Completions streaming."

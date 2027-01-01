@@ -11,8 +11,8 @@ from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
-from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from .._sse import decode_sse_json, parse_sse
+from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import (
     hosted_tool,
     is_hosted_tool_definition,
@@ -21,7 +21,7 @@ from ..messages import (
     validate_file_part,
     validate_message_parts,
 )
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..realtime import RealtimeConnectionFactory
 from ..schema import create_schema_adapter
 from ..types import (
@@ -597,7 +597,7 @@ class QwenChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         choice = ((payload.get("choices") or [{}])[0] or {})
         message = _qwen_chat_message(choice.get("message") or {}, self.model_id)
@@ -628,7 +628,7 @@ class QwenChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_calls: dict[int, dict[str, Any]] = {}
@@ -656,7 +656,7 @@ class QwenChatLanguageModel(LanguageModel):
                     async for terminal in terminal_events():
                         yield terminal
                     return
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 if isinstance(payload.get("usage"), dict):
                     usage = dict(payload["usage"])
                 choices = payload.get("choices") or []
@@ -881,6 +881,7 @@ class QwenTranscriptionModel(TranscriptionModel):
                 f'Provider "{self.provider}" transcription request failed with status {response.status_code}.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         message = (((payload.get("choices") or [{}])[0]).get("message") or {})
@@ -933,6 +934,7 @@ class QwenSpeechModel(SpeechModel):
                 f'Provider "{self.provider}" request failed with status {response.status_code}.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
 
         payload = await response.json()
@@ -960,6 +962,7 @@ class QwenSpeechModel(SpeechModel):
                     f'Provider "{self.provider}" audio download failed with status {audio_response.status_code}.',
                     audio_response.status_code,
                     response_body=await audio_response.text(),
+                    response_headers=_response_headers(audio_response),
                 )
             return SpeechOutput(
                 audio=await audio_response.read(),

@@ -10,9 +10,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
-from ..messages import _chat_finish_reason, _resolve_finish_reason, is_hosted_tool_definition,  validate_message_parts
+from ..messages import _chat_finish_reason, _resolve_finish_reason, is_hosted_tool_definition, validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
 from ..types import (
@@ -715,7 +715,7 @@ class DeepSeekChatLanguageModel(LanguageModel):
                     async for terminal in terminal_events():
                         yield terminal
                     return
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 if isinstance(payload.get("usage"), dict):
                     usage_payload = dict(payload["usage"])
                 choices = payload.get("choices") or []

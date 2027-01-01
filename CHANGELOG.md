@@ -19,8 +19,24 @@ Related documents:
 
 ## Unreleased
 
+### Added
+
+- `ProviderConnectionError` reports network failures and transport timeouts from the built-in HTTP transport, with `retryable` and `timed_out` flags. `ProviderResponseError` reports undecodable response bodies and oversized SSE events. Both are Stable root exports and still match handlers for the original `httpx` exception or `json.JSONDecodeError`.
+- `GatewayConfig.stream_idle_timeout_ms` optionally bounds the gap between stream events after the first one. It defaults to `None`.
+
+### Changed
+
+- `finish_reason` now means the same thing across providers; `provider_finish_reason` keeps the raw value. A successful turn that calls a tool reports `"tool-calls"` on OpenAI Responses, Gemini, Vertex and chat-completions adapters, where it could previously be `"stop"`. OpenAI and chat-completions refusals report `"refusal"`. Gemini safety and recitation stops, Gemini blocked prompts and Bedrock guardrail stops report `"content-filter"`. Anthropic `stop_sequence` reports `"stop"` and `pause_turn` reports `"length"`. Malformed Gemini and Bedrock output reports `"error"`, so affected agent runs now end as failed. OpenAI grounded generation reports `"stop"` for completed responses. Update checks that expect the previous values, or read `provider_finish_reason`.
+- The gateway treats `finish_reason="content-filter"` like `"refusal"`: the attempt is recorded with `reason="provider_refusal"`, and `fallback_on_refusal=True` moves to the next target.
+- Automatic retry waits are capped at 60 seconds. When `Retry-After` asks for longer, adapters raise the error immediately and the gateway moves to the next target. `ProviderHTTPError.retry_after_ms` still holds the full requested value.
+
 ### Fixed
 
+- `max_retries` now retries 408, 429 and 5xx responses on OpenAI, Azure OpenAI, vLLM, Anthropic, Gemini, Vertex, Kimi and Qwen, and retries connection failures on every HTTP adapter. Read and write timeouts are not retried automatically. Retries remain off by default.
+- Every HTTP adapter now fills `ProviderHTTPError.response_headers` and `retry_after_ms`. Non-finite `Retry-After` values such as `inf` are ignored.
+- With `fallback_on_refusal=True`, gateway streams hold provider metadata that arrives before any output, so OpenAI, Anthropic and DeepSeek refusals can fall back.
+- Without a catalog, the gateway accepts image input for DeepSeek Flash vision models and for Bedrock Claude models named in the `claude-sonnet-5` form.
+- The gateway no longer classifies untyped errors as retryable because their text contains a fragment such as `rate` inside `generate`.
 - Provider models and native clients no longer include API keys or tokens in `repr()`. The `api_key` attribute remains readable.
 - Gemini now sends its API key in the `x-goog-api-key` header on HTTP and Live WebSocket requests, so the key stays out of URLs and `httpx` logs. Custom `fetch` implementations, proxies and `realtime_connection_factory` hooks that read the `key` query parameter must read that header instead.
 

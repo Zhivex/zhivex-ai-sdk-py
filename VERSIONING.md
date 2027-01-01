@@ -165,3 +165,11 @@ remain Beta and do not promote partner models to the Stable Google contract.
 ## September 2026 model compatibility
 
 The latest-model refresh adds catalog entries, optional native support flags, optional stream metadata and long-context pricing fields without renaming root exports. Provider requests remain subject to each model's upstream contract. GPT-6 Sol/Luna reject `minimal` effort; Astra/GPT-6.1 Sol reject `none` and `minimal`. Sampling requires a model supporting effort `none`. Replace GPT-6 `prompt_cache_retention` with native `prompt_cache_options.ttl`. Claude 5.5 rejects manual thinking budgets and forced tool selection; Sonnet 5.5 maps normalized effort `none` to upstream `between_tools`. Invalid combinations now fail before HTTP dispatch. These checks do not change Azure or Bedrock adapter contracts.
+
+## Normalized finish reasons and transport errors
+
+`ProviderConnectionError` and `ProviderResponseError` are additive Stable root exports. They live beside `ProviderHTTPError` because Stable generation calls raise them. Errors from the built-in transport keep their former `httpx` or `json.JSONDecodeError` base class, so existing `except` clauses still match; code comparing `type(error).__name__` should switch to `isinstance`.
+
+The `FinishReason` values are unchanged, but several provider outcomes now map to a more accurate value. Tool-calling turns on OpenAI Responses and Gemini report `"tool-calls"` where they reported `"stop"`, OpenAI refusals report `"refusal"`, and outcomes that were `"unknown"` or `None` may now be `"stop"`, `"length"`, `"content-filter"` or `"error"`. Applications and evaluation expectations that compare exact values should accept the new mapping or compare `provider_finish_reason`, which is unchanged. Agent runs ending in a newly mapped `"error"` are recorded as failed.
+
+The gateway records `"content-filter"` results as refusals. `GatewayConfig.stream_idle_timeout_ms` is an additive trailing field that defaults to `None`. Opt-in `max_retries` now takes effect on adapters that ignored it, and waits requested by `Retry-After` above 60 seconds end retrying early.

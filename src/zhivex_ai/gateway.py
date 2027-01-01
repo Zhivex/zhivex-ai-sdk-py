@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -10,17 +11,33 @@ from typing import Any, Literal, TypeVar
 
 from ._streaming import Broadcast, OwnedStream
 from .catalog import ModelAvailability, ModelCatalog, ModelCatalogEntry, RecommendedUse
-from .errors import ProviderHTTPError, ZhivexAIError, redact_provider_error_body
+from .errors import (
+    ProviderConnectionError,
+    ProviderHTTPError,
+    ProviderResponseError,
+    ValidationError,
+    ZhivexAIError,
+    redact_provider_error_body,
+)
 from .generate_object import _object_events, generate_object, stream_object
 from .generate_text import generate_text, stream_text
+from .messages import normalize_finish_reason
 from .providers.base import resolve_provider_adapter
-from .runtime import current_execution_budget, execution_scope, retry_delay_ms, retry_sleep
+from .providers.deepseek import DEEPSEEK_VISION_MODELS
+from .runtime import (
+    current_execution_budget,
+    execution_scope,
+    retry_after_exceeds_limit,
+    retry_delay_ms,
+    retry_sleep,
+)
 from .types import (
     FinishReason,
     ModelMessage,
     StreamErrorEvent,
     StreamObjectCompleteEvent,
     StreamObjectPartialEvent,
+    StreamProviderDataEvent,
     StreamTextDeltaEvent,
     TokenUsage,
 )
@@ -169,6 +186,7 @@ class GatewayConfig:
     total_timeout_ms: int | None = None
     retry_jitter: float | None = None
     stream_buffer_size: int | None = None
+    stream_idle_timeout_ms: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,14 +205,18 @@ class GatewayError(ZhivexAIError):
         self.retryable = retryable
 
 
+# Claude 3 and later accept images, in both "claude-3-5-sonnet" and "claude-sonnet-5" forms.
+_BEDROCK_VISION_CLAUDE = re.compile(r"claude-(?:[a-z]+-)?(?:[3-9]|[1-9]\d)(?!\d)")
+
+
 def supports_vision_input(provider: GatewayProviderId, model_id: str) -> bool:
     model = model_id.lower()
     if provider == "gemini":
         return "embedding" not in model
     if provider == "bedrock":
-        return "nova" in model or "claude-3" in model or "claude-4" in model
+        return "nova" in model or _BEDROCK_VISION_CLAUDE.search(model) is not None
     if provider == "deepseek":
-        return False
+        return model in DEEPSEEK_VISION_MODELS
     return True
 
 
@@ -579,11 +601,16 @@ def _normalize_usage(
 
 
 def _is_refusal_result(result: Any) -> bool:
-    finish_reason = str(getattr(result, "finish_reason", "") or "").lower()
-    provider_finish_reason = str(
-        getattr(result, "provider_finish_reason", "") or ""
-    ).lower()
-    return finish_reason == "refusal" or provider_finish_reason == "refusal"
+    # Providers express a declined answer as either a refusal or a content filter.
+    return any(
+        normalize_finish_reason(str(getattr(result, name, "") or "")) in ("refusal", "content-filter")
+        for name in ("finish_reason", "provider_finish_reason")
+    )
+
+
+_TRANSIENT_ERROR_TEXT = re.compile(
+    r"timed out|\b(?:429|503)\b|\brate[\s_-]?limit|\b(?:re|dis)?connect|econnrefused"
+)
 
 
 def _normalize_error(error: Exception) -> GatewayError:
@@ -593,13 +620,15 @@ def _normalize_error(error: Exception) -> GatewayError:
         return GatewayError("Gateway attempt timed out.", True)
     if isinstance(error, ProviderHTTPError):
         return GatewayError(str(error), error.retryable)
+    if isinstance(error, ProviderConnectionError):
+        # A timed-out read is not retried by adapters, but the gateway treats
+        # every attempt timeout as transient.
+        return GatewayError(str(error), error.retryable or error.timed_out)
+    if isinstance(error, ProviderResponseError):
+        return GatewayError(str(error), False)
     if isinstance(error, OSError):
         return GatewayError(str(error), True)
-    message = str(error).lower()
-    if any(
-        token in message
-        for token in ("timed out", "429", "rate", "connect", "econnrefused", "503")
-    ):
+    if _TRANSIENT_ERROR_TEXT.search(str(error).lower()):
         return GatewayError(str(error), True)
     return GatewayError(str(error), False)
 
@@ -674,6 +703,8 @@ def _attempt_error_type(error: Exception) -> _GatewayAttemptErrorType:
         return "timeout"
     if isinstance(error, ProviderHTTPError):
         return "provider_http_error"
+    if isinstance(error, ProviderConnectionError):
+        return "timeout" if error.timed_out else "transport_error"
     if isinstance(error, OSError):
         return "transport_error"
     if isinstance(error, GatewayError):
@@ -694,7 +725,7 @@ def _safe_attempt_error_message(
             redact_provider_error_body(str(error))
             or f"Provider request failed with status {error.status}."
         )
-    if isinstance(error, OSError):
+    if isinstance(error, (OSError, ProviderConnectionError)):
         return f'Gateway transport error for "{target.provider}/{target.model_id}".'
     if isinstance(error, GatewayError):
         return redact_provider_error_body(str(normalized)) or "Gateway attempt failed."
@@ -723,7 +754,7 @@ class _GatewayStreamResult(OwnedStream[_ResponseT]):
     ) -> _ResponseT:
         try:
             response = await route(self)
-            if not self.committed and _is_refusal_result(response):
+            if not self.committed:
                 for event in self._refusal_events:
                     await self._broadcast.publish(event)
             if isinstance(response, GatewayObjectResponse):
@@ -741,22 +772,33 @@ class _GatewayStreamResult(OwnedStream[_ResponseT]):
         *,
         first_event_timeout: asyncio.Timeout,
         fallback_on_refusal: bool,
+        idle_timeout_ms: int | None = None,
     ) -> Any:
         # Forward directly from the producer. An internal replay subscriber
         # could miss an entire burst before getting scheduled.
         held_refusal: list[Any] = []
+        refused = False
 
         async def forward(event: Any) -> None:
+            nonlocal refused
             if isinstance(event, StreamErrorEvent):
                 raise event.error or GatewayError("Provider stream returned an error.", False)
-            if first_event_timeout.when() is not None:
+            if idle_timeout_ms is not None:
+                if not first_event_timeout.expired():
+                    first_event_timeout.reschedule(asyncio.get_running_loop().time() + idle_timeout_ms / 1000)
+            elif first_event_timeout.when() is not None:
                 first_event_timeout.reschedule(None)
-            if not self.committed and fallback_on_refusal and (
-                held_refusal or _is_refusal_result(event)
-            ):
-                held_refusal.append(event)
-                return
+            if not self.committed and fallback_on_refusal:
+                refused = refused or _is_refusal_result(event)
+                # Metadata such as a response reference precedes the finish
+                # event, so it must not commit the stream before the outcome is known.
+                if refused or isinstance(event, StreamProviderDataEvent):
+                    held_refusal.append(event)
+                    return
             self.committed = True
+            for held in held_refusal:
+                await self._broadcast.publish(held)
+            held_refusal.clear()
             await self._broadcast.publish(event)
 
         upstream = open_stream(on_event=forward, stream_buffer_size=1)
@@ -802,6 +844,12 @@ _StreamT = TypeVar("_StreamT", bound=_GatewayStreamResult[Any])
 
 
 def create_gateway(config: GatewayConfig):
+    idle_timeout_ms = config.stream_idle_timeout_ms
+    if idle_timeout_ms is not None and (
+        isinstance(idle_timeout_ms, bool) or not isinstance(idle_timeout_ms, int) or idle_timeout_ms <= 0
+    ):
+        raise ValidationError('The "stream_idle_timeout_ms" field must be a positive integer.')
+
     class Gateway:
         async def _run_generate(
             self,
@@ -962,6 +1010,7 @@ def create_gateway(config: GatewayConfig):
                                         operation,
                                         first_event_timeout=attempt_timeout,
                                         fallback_on_refusal=config.fallback_on_refusal,
+                                        idle_timeout_ms=config.stream_idle_timeout_ms,
                                     )
                             if budget is not None:
                                 budget.remaining_seconds()
@@ -1044,6 +1093,14 @@ def create_gateway(config: GatewayConfig):
                             error_message = _safe_attempt_error_message(
                                 error, normalized, target, timeout_ms
                             )
+                            if (
+                                stream is not None and stream.committed and idle_timeout_ms is not None
+                                and isinstance(error, asyncio.TimeoutError)
+                            ):
+                                error_message = (
+                                    f'Gateway stream for "{target.provider}/{target.model_id}" '
+                                    f"was idle for more than {idle_timeout_ms} ms."
+                                )
                             attempts.append(
                                 GatewayAttempt(
                                     provider=target.provider,
@@ -1062,7 +1119,11 @@ def create_gateway(config: GatewayConfig):
                                 budget.remaining_seconds()
                             if stream is not None and stream.committed:
                                 raise
-                            if retry < max(0, config.max_retries) and normalized.retryable:
+                            if (
+                                retry < max(0, config.max_retries)
+                                and normalized.retryable
+                                and not retry_after_exceeds_limit(error)
+                            ):
                                 await retry_sleep(retry_delay_ms(
                                     error, attempt=retry, retry_backoff_ms=config.retry_backoff_ms,
                                     exponential=False,

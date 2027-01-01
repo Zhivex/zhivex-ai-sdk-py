@@ -44,13 +44,13 @@ For synchronous policies, return an `ApprovalDecision` or bool from `approval_po
 
 Set endpoint-level timeout budgets in the API layer and pass them into `run_agent(...)`, `stream_agent(...)`, or the underlying model calls. Treat provider retries as upstream resilience, not as a substitute for API request budgets.
 
-Retry only transient provider or network failures. `ProviderHTTPError.retryable` is the application-facing signal for upstream retryability, and `ProviderHTTPError.retry_after_ms` should be honored when present. Do not retry `ValidationError`, `UnsupportedFeatureError`, policy denials, malformed prompts, or authentication/configuration failures.
+Retry only transient provider or network failures. `ProviderHTTPError.retryable` is the application-facing signal for upstream retryability, and `ProviderHTTPError.retry_after_ms` should be honored when present. `ProviderConnectionError.retryable` gives the same signal for network failures. Do not retry `ValidationError`, `UnsupportedFeatureError`, policy denials, malformed prompts, or authentication/configuration failures.
 
 Gateway calls expose `max_retries`, `retry_backoff_ms`, retry number, target rank, and retryability through `GatewayConfig(on_attempt=...)`. Pair gateway retries with an application idempotency key when the user action can be submitted more than once.
 
 For production gateway routes, set `GatewayConfig(fail_on_missing_adapter=True)` when every configured provider target is expected to have an adapter at startup. This prevents an accidentally missing primary adapter from being hidden by a successful fallback. Skipped targets now emit `on_attempt` payloads, so missing adapters, capability skips, vision skips, and cost-budget skips can be correlated with request logs.
 
-Gateway routes do not fall back on provider refusals by default. A result with `finish_reason="refusal"` or `provider_finish_reason="refusal"` is recorded as an attempt and returned from the selected target; set `GatewayConfig(fallback_on_refusal=True)` when an application should explicitly retry refusals on fallback targets.
+Gateway routes do not fall back on provider refusals by default. A result with `finish_reason="refusal"` or `"content-filter"` is recorded as an attempt and returned from the selected target; set `GatewayConfig(fallback_on_refusal=True)` when an application should explicitly retry refusals on fallback targets.
 
 Use `create_circuit_breaker_middleware(...)` around provider calls that should fail fast during an outage. Log state changes with request id, provider, model, failure count, and breaker status.
 
@@ -63,6 +63,8 @@ At the API boundary, map SDK errors consistently:
 - `ConfigurationError` -> deployment/configuration failure
 - `ProviderHTTPError(retryable=True)` -> retryable upstream failure
 - `ProviderHTTPError(retryable=False)` -> non-retryable upstream failure
+- `ProviderConnectionError` -> upstream timeout or unavailable upstream
+- `ProviderResponseError` -> invalid upstream response
 
 Never return raw provider response bodies to users. Redact error bodies before support logs or traces.
 
