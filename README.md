@@ -1695,6 +1695,8 @@ Use the file cache only on an application-owned local filesystem whose same-dire
 
 `create_circuit_breaker_middleware(...)` tracks failures separately for each provider and model. While a circuit is open, calls raise a `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError` and includes `retry_after_ms`. Catch `ZhivexAIError` to handle it.
 
+Pass `observer=create_otel_agent_observer()` to `generate_text(...)` or `stream_text(...)` to emit an OpenTelemetry span for that call.
+
 For production logging, request correlation, gateway attempt tracing, and OpenTelemetry guidance, see [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
 
 ## UI And Transport
@@ -1747,6 +1749,7 @@ The stable agent slice covers the run/result/stream lifecycle, local tools, dire
 - `create_postgres_agent_run_store(...)`
 - `create_otel_agent_observer()`
 - `create_agent_trace_artifact(...)`
+- `create_agent_trace_collector(...)`
 - `summarize_agent_trace(...)`
 - `create_agent_run_snapshot(...)`
 - `replay_agent_run(...)`

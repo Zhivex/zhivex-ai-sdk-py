@@ -11,6 +11,7 @@ from ._agent_contracts import GuardrailTripwireTriggered
 from ._tool_execution import _invoke_tool_callable_async, tool_idempotency_key
 from ._streaming import Broadcast, DEFAULT_STREAM_BUFFER_SIZE, OwnedStream
 from ._computer_execution import computer_effect_scope
+from ._tracing import traced_generate, traced_stream
 from .errors import (
     ParseError,
     ToolExecutionOutcomeUnknown,
@@ -499,6 +500,7 @@ def _validate_computer_replay(messages: list[ModelMessage]) -> None:
             seen.add(part.tool_call.id)
 
 
+@traced_generate
 @budgeted
 async def generate_text(
     *,
@@ -521,6 +523,7 @@ async def generate_text(
     retry_jitter: float | None = None,
     max_retries: int | None = None,
     retry_backoff_ms: int | None = None,
+    observer: Any = None,
 ) -> GenerateTextOutput:
     steps_limit = max(1, max_steps or 1)
     all_messages = normalize_messages(prompt=prompt, messages=messages, system=system)
@@ -618,6 +621,7 @@ class _StreamTextResult(OwnedStream[GenerateTextOutput]):
         return await self._runner
 
 
+@traced_stream
 def stream_text(
     *,
     model: LanguageModel,
@@ -641,6 +645,7 @@ def stream_text(
     retry_backoff_ms: int | None = None,
     stream_buffer_size: int | None = DEFAULT_STREAM_BUFFER_SIZE,
     on_event: Callable[[StreamEvent], Awaitable[None]] | None = None,
+    observer: Any = None,
 ) -> _StreamTextResult:
     validate_execution_options(total_timeout_ms, retry_jitter)
     base_messages = normalize_messages(prompt=prompt, messages=messages, system=system)

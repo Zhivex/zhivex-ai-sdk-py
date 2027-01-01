@@ -129,7 +129,7 @@ Record:
 - approval ids
 - tool names and permission tags
 
-Use `create_otel_agent_observer(...)` for OpenTelemetry spans, and `create_agent_trace_artifact(...)` / `summarize_agent_trace(...)` for persisted run-state analysis.
+Use `create_otel_agent_observer(...)` for OpenTelemetry spans on agent runs and on `generate_text(..., observer=...)` or `stream_text(..., observer=...)` calls, and `create_agent_trace_artifact(...)` / `summarize_agent_trace(...)` for persisted run-state analysis.
 
 ## Recovery
 

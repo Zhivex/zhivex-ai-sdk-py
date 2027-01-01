@@ -44,9 +44,40 @@ Recommended log fields:
 
 Do not log raw prompts, tool inputs, provider payloads, or response bodies unless your application has redacted and classified them.
 
+### Generation spans
+
+Pass an observer to trace one `generate_text(...)` or `stream_text(...)` call, including all of its tool steps:
+
+```python
+from zhivex_ai import create_otel_agent_observer, generate_text, stream_text
+
+observer = create_otel_agent_observer(tracer_name="zhivex_ai.generation")
+result = await generate_text(model=model, prompt="Hello", observer=observer)
+
+async with stream_text(model=model, prompt="Hello", observer=observer) as stream:
+    result = await stream.collect()
+```
+
+The `zhivex.generate_text` and `zhivex.stream_text` spans record provider, model, duration, status, finish reason and token usage. Failures record only the exception class. The span is current while the provider and tools run, so spans they create become its children. A stream span ends when generation finishes, fails or is cancelled. Observer failures are ignored. Tracing is off unless `observer` is given; agent runs keep their own `zhivex.agent.*` spans. Put request and session IDs on a parent application span.
+
 ## Retained agent events
 
 `Agent(trace_event_limit=4096, ...)` retains only the latest trace events and supplies the default agent stream replay limit. `trace.events_dropped` reports evictions; run IDs, session IDs and event payloads retain their existing shapes. Stream consumers exceeding retained history fail explicitly. Export complete histories incrementally through observer/emit hooks; a retained trace is not an audit archive. Final text/messages and individual payload sizes require their own application limits.
+
+### Collecting events in memory
+
+The Beta `create_agent_trace_collector(...)` groups agent events by run. Pass it as `emit` to `AgentRuntime.run(...)`, where concurrent runs stay separate, or feed it the events of one stream:
+
+```python
+collector = create_agent_trace_collector(max_runs=100, max_events_per_run=4096)
+async with stream_agent(agent=agent, prompt="Hello") as stream:
+    async for event in stream.event_stream():
+        await collector(event)
+    result = await stream.collect()
+events = collector.get_events(result.run_id)
+```
+
+Most events have no `run_id`. Outside `AgentRuntime.run(...)`, the collector assigns them to the latest run it saw, so use one collector per concurrent stream or pin a group with `run_id=`. Events seen before any run go to `"unknown"`. The oldest events and least recently used runs are evicted at the limits, and `events_dropped` counts them. `None` disables a limit. Collected events contain raw prompts, text and tool payloads.
 
 ## OpenTelemetry
 
@@ -112,7 +143,7 @@ Useful correlation fields:
 - `agent.name`
 - provider and model
 
-Use `create_agent_trace_artifact(...)`, `summarize_agent_trace(...)`, and `replay_agent_run(...)` for persisted run-state analysis without re-running providers.
+Use `create_agent_trace_artifact(...)`, `summarize_agent_trace(...)`, and `replay_agent_run(...)` for persisted run-state analysis without re-running providers. Artifacts record `tool_errors`, so a summary of an artifact matches a summary of the run state. For artifacts saved without that field, each failed step that called tools counts as one tool error.
 
 ## Durable Workflow Transitions
 
@@ -209,7 +240,7 @@ and [Tempo Collector guide](https://grafana.com/docs/tempo/latest/set-up-for-tra
 The Beta observer now exports only allowlisted attributes and exception class;
 it omits raw exception messages, stack traces, arbitrary metadata and idempotency
 keys. Caller-supplied names/IDs must already be approved and non-sensitive. Strings
-longer than 128 characters are dropped. Request correlation belongs on a parent
+longer than 128 characters are dropped. `gen_ai.response.finish_reasons` is the only list attribute and keeps at most 16 reasons. Request correlation belongs on a parent
 application span; run/session identifiers belong on spans, never metric labels.
 The in-memory metric regression permits only operation (generation/gateway/agent)
 and outcome (ok/error): at most six combinations. The example's meter has no

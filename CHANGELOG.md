@@ -21,11 +21,14 @@ Related documents:
 
 ### Added
 
+- `generate_text(...)` and `stream_text(...)` accept an optional `observer` and emit `zhivex.generate_text` and `zhivex.stream_text` spans.
+- `create_agent_trace_collector(...)` accepts `max_runs`, `max_events_per_run` and `run_id`, and reports `events_dropped`. `AgentTraceArtifact` records `tool_errors`.
 - `zhivex serve` requires a bearer token when `ZHIVEX_SERVE_TOKEN` is set. `--auth-token-env` selects another environment variable.
 - UI message parsers accept `allowed_roles`, and UI message streams accept `error_mapper`.
 
 ### Changed
 
+- `AgentTraceCollector` keeps the 100 most recent runs and 4096 events per run by default. Pass `None` for unlimited retention. Events without a `run_id` are grouped under their run.
 - `parse_ui_message_request(...)`, `deserialize_ui_message(...)`, `from_ui_message(...)` and `from_ui_messages(...)` reject `system` and unknown roles. Add system instructions on the server, or pass `allowed_roles` for trusted input.
 - Malformed UI messages raise `ParseError`, and `from_ui_message(...)` raises `ValidationError` for rejected roles. Catch these in place of `JSONDecodeError`, `ValueError`, `KeyError` and `TypeError`.
 - `to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` send a generic error message to clients. Use `error_mapper` to choose a client-safe message and log the original error on the server.
@@ -35,6 +38,8 @@ Related documents:
 
 ### Fixed
 
+- OTel spans export `gen_ai.response.finish_reasons`.
+- `summarize_agent_trace(...)` reports tool errors for trace artifacts.
 - `create_file_generate_cache(...)` restores messages, content parts and token usage as typed objects. Existing cache entries remain readable.
 - Wrapped portable models keep rejecting hosted tools and `provider_options`.
 - SSE and NDJSON parsing keep U+2028 and other Unicode separators inside JSON strings.

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from ._agent_budget import enter_budget_scope, exit_budget_scope
 from ._agent_guardrail_messages import _GuardrailMessages
+from ._tracing import emit_for_run
 from ._agent_memory import InMemoryAgentMemory as InMemoryAgentMemory, InMemoryAgentCheckpointStore as InMemoryAgentCheckpointStore
 from ._agent_memory import _restore_session_memory
 from .runtime import ExecutionBudget, budgeted, execution_scope
@@ -807,7 +808,7 @@ class AgentRuntime:
             _record_trace_event(trace, event, agent.trace_event_limit)
             if emit is not None:
                 try:
-                    await emit(event)
+                    await emit_for_run(run_id, emit, event)
                 except Exception as error:
                     raise AgentEventDeliveryError(
                         run_id,
