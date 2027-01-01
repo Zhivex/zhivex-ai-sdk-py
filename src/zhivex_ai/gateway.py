@@ -286,7 +286,7 @@ def _target_supports_vision(
     if declared is not None:
         if "vision" in declared.capabilities:
             return capabilities.vision
-        if declared.base_model is not None and catalog_entry is None:
+        if declared.base_model is not None:
             target = replace(target, model_id=declared.base_model)
             catalog_entry = _find_catalog_entry(config, target)
     if catalog_entry is not None:
@@ -536,17 +536,20 @@ def _supports_required_capabilities(
     if not required:
         return True
     catalog_entry = _find_catalog_entry(config, target)
+    declared = None
+    if config.model_catalog is not None:
+        model = resolve_provider_adapter(adapter).language_model(target.model_id)
+        declared = getattr(model, "_declared_profile", None)
+        if declared is not None and declared.base_model is not None:
+            catalog_entry = _find_catalog_entry(config, replace(target, model_id=declared.base_model))
     catalog_capabilities = (
         _catalog_capabilities(catalog_entry) if catalog_entry is not None else None
     )
-    if catalog_capabilities is not None:
-        model = resolve_provider_adapter(adapter).language_model(target.model_id)
-        declared = getattr(model, "_declared_profile", None)
-        if declared is not None:
-            names = set(declared.capabilities)
-            if "tools" in names:
-                names.update(("tool_choice", "parallel_tool_calls"))
-            catalog_capabilities.update({name: getattr(model.capabilities, name) for name in names})
+    if catalog_capabilities is not None and declared is not None:
+        names = set(declared.capabilities)
+        if "tools" in names:
+            names.update(("tool_choice", "parallel_tool_calls"))
+        catalog_capabilities.update({name: getattr(model.capabilities, name) for name in names})
     required_names = [
         _CAPABILITY_ALIASES.get(key, key)
         for key, value in required.items()

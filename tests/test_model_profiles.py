@@ -243,6 +243,12 @@ def test_gateway_honors_declared_profiles():
         assert not _supports_required_capabilities(
             provider, GatewayModelTarget("deepseek", "deepseek-flash"), {"tools": True}, config)
 
+    openai = with_model_profiles(create_openai(api_key="k"), {"gpt-6.2-cyber": "gpt-6.3-astra"})
+    config = GatewayConfig(adapters={"openai": openai}, model_catalog=default_model_catalog)
+    target = GatewayModelTarget("openai", "gpt-6.2-cyber")
+    assert _target_supports_vision(openai, target, config)
+    assert _supports_required_capabilities(openai, target, {"tools": True}, config)
+
 
 @pytest.mark.parametrize("options", [
     {"base_model": ""}, {"capabilities": {"telepathy": True}}, {"capabilities": {"tools": "yes"}},

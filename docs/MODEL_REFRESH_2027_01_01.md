@@ -135,7 +135,7 @@ An unprofiled GPT-6.2 or later ID with a two-word suffix, such as `gpt-6.4-astra
 
 Enabling a capability lets the request through the SDK's checks. The adapter must still know how to encode it, and the provider has the final say, so prefer `base_model` when a related model exists. Declared limits check the portable arguments. They do not inspect raw `provider_options`, except that `provider_options["model"]` is rejected when a `base_model` is set.
 
-The gateway uses declared capabilities ahead of catalog entries and the vision heuristic. For an ID outside the catalog, it checks vision against the base model. Cost and lifecycle data still come from the catalog entry of the declared ID. Embeddings, media, realtime and raw clients such as `responses()` ignore profiles.
+The gateway uses declared capabilities ahead of catalog entries and the vision heuristic. When a `base_model` is set, capability checks use that model, even if the declared ID has its own catalog entry. Cost, scoring and lifecycle data still come from the catalog entry of the declared ID. Embeddings, media, realtime and raw clients such as `responses()` ignore profiles.
 
 ## Retirement dates
 
