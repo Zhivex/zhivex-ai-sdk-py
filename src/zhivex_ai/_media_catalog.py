@@ -86,3 +86,16 @@ def media_catalog_entries() -> Iterable[ModelCatalogEntry]:
     yield from group("meta", "transcription", meta + "speech-to-text", "muse-voice-transcribe-1.0")
     yield from group("meta", "realtime", meta + "muse-realtime-voice", "muse-realtime-voice-1.0")
     yield from group("meta", "media", meta + "sam/overview", "sam-3.1")
+
+    router = "https://openrouter.ai/"
+    for surface, model_id in (
+        ("image", "google/gemini-nano-banana-3"), ("video", "google/gemini-omni-1.2-flash"),
+        ("speech", "google/gemini-3.8-flash-tts"), ("transcription", "openai/gpt-transcribe"),
+    ):
+        yield from group("openrouter", surface, router + model_id, model_id)
+    yield entry("openrouter", "google/lyria-4", router + "google/lyria-4", api_surface="media",
+                recommended_for=("audio",), capabilities=_SPEECH)
+    yield from group("ollama", "speech", "https://docs.ollama.com/capabilities/speech", "phonon")
+    yield from group("azure-openai", "image",
+                     "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule",
+                     "gpt-image-2.6-sunburst", retirement_date="2027-11-04")

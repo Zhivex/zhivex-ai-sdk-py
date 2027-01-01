@@ -217,3 +217,5 @@ OpenAI `gpt-realtime-*` IDs passed to `speech_model()` now use the Realtime API,
 `qwen-audio-3*` and later IDs now use the DashScope media APIs, whose `provider_options` differ from Qwen3-TTS and Qwen3-ASR. Older IDs keep their routes.
 
 DeepSeek keeps Chat Completions by default. `create_deepseek(api_mode="responses")` opts into the Responses route, which rejects strict tools, prefix completion and Chat-only options such as `stop`.
+
+OpenRouter speech for dedicated TTS models now uses `/audio/speech` and defaults to PCM; replace `provider_options["audio"]["format"]` with `response_format`. `openai/*` and `google/lyria*` keep the previous route. Later Gemini media IDs inherit their family contract, so a live-only ID such as `gemini-live-2` is rejected on text routes.

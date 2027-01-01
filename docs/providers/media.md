@@ -184,3 +184,124 @@ These APIs take no model ID, so they live on `deepseek_tools()`.
 - `generate_speech()` returns WAV or 24 kHz PCM. `stream_speech()` synthesizes text chunks over WebSocket and needs the `realtime` extra, or a custom connection with `recv()`.
 
 Sources: [Responses](https://api-docs.deepseek.com/guides/responses_api), [Search](https://api-docs.deepseek.com/guides/search), [Fetch](https://api-docs.deepseek.com/guides/fetch), [OCR](https://api-docs.deepseek.com/guides/ocr), [ASR](https://api-docs.deepseek.com/guides/asr), [TTS](https://api-docs.deepseek.com/guides/tts).
+
+## Gemini and Vertex media (Beta)
+
+### Live video frames
+
+Sessions from Gemini and Vertex `realtime_model(...).connect()` are `GeminiLiveSession` instances. Send camera or screen frames with `send_image()`, at most one per second:
+
+```python
+session = await gemini.realtime_model("gemini-live-1").connect()
+try:
+    await session.send_image(jpeg_bytes)  # bytes, base64 text or a data URL
+    await session.send_text("What do you see?")
+finally:
+    await session.aclose()
+```
+
+Bidi sessions accept JPEG and PNG. `gemini-live-duplex-1` accepts JPEG only and now reports `vision=True`; Google bills Duplex video at a higher rate. Transcription and translation models reject frames.
+
+### Omni video
+
+`videos().generate()` sends `gemini-omni-*` models to the Interactions API. Other IDs keep the Veo route.
+
+```python
+videos = gemini.native.videos()
+job = await videos.generate(prompt="A paper boat on a river", model="gemini-omni-1.2-flash",
+                            config={"aspect_ratio": "16:9", "duration": 5, "delivery": "uri"})
+clip = await videos.download(job.raw_response["generated_media"][0].url)
+```
+
+- `config` accepts `aspect_ratio`, `resolution`, `duration` (seconds or `"5s"`), `delivery`, `gcs_uri` and `task`. The Veo names `aspectRatio`, `durationSeconds` and `storageUri` also work.
+- `extra_body` holds Interactions fields such as `previous_interaction_id`, `store` and `background`. Put reference media in `extra_body["input"]` as `ImagePart`, `FilePart` or raw content objects.
+- Requests are synchronous by default. With `background=True`, call `wait_operation(job.name)`.
+- Inline results are in `b64_data`. Google recommends `delivery="uri"` above 4 MB. Gemini file results appear as `files/<id>`, and `download()` waits until the file is ready. `download(job.name)` works only for stored interactions.
+- On Vertex, use `location="global"` and pass `gcs_uri` for Cloud Storage output. Express Mode is unsupported.
+
+### Lyria editing
+
+`generate_music()` keeps using generateContent. Pass `provider_options={"api_mode": "interactions"}` to start a stored interaction, then edit it:
+
+```python
+media = gemini.native.media()
+first = await media.generate_music(prompt="Slow jazz trio", model="lyria-4",
+                                   provider_options={"api_mode": "interactions"})
+second = await media.generate_music(
+    prompt="Add brushed drums", model="lyria-4",
+    provider_options={"previous_interaction_id": first.media[0].metadata["interaction_id"]},
+)
+```
+
+`previous_interaction_id` and `response_format` (for example `{"type": "audio", "mime_type": "audio/wav"}`) also select this route. On `lyria-4`, `parts` takes one instrumental clip as a `FilePart`; earlier Lyria models take images and a single turn. Google retains stored interactions for 55 days. This route is available on the Gemini Developer API only.
+
+### Later model IDs
+
+New IDs in a known family use the contract of its latest profiled model, while requests keep the ID you pass:
+
+| Family | Contract |
+|---|---|
+| `gemini-live-N` | `gemini-live-1` |
+| `gemini-N-live` | `gemini-4-live` |
+| `gemini-N-live-translate`, `gemini-live-translate-N` | `gemini-4-live-translate` |
+| `gemini-live-duplex-N` | `gemini-live-duplex-1` |
+| `gemini-transcribe-N`, `gemini-transcribe-live-N` | `gemini-transcribe-1`, `gemini-transcribe-live-1` |
+| `gemini-N-*-tts` from 3.8, `gemini-tts-N` | Gemini 3.8 TTS voices |
+| `lyria-N` from 4 | `lyria-4` |
+| `gemini-nano-banana-N` from 3 | `gemini-nano-banana-3` |
+| `gemini-embedding-N` from 2 | `gemini-embedding-2` |
+
+Vertex applies only the last two rows. As with profiled IDs, a live-only ID raises `UnsupportedFeatureError` on text routes.
+
+Sources: [Live capabilities](https://aistudio.google.com/docs/live-api/capabilities), [Live Interactions](https://aistudio.google.com/docs/live-api/live-interactions), [Omni](https://aistudio.google.com/docs/omni), [Omni on Vertex](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/generate-videos-from-text), [music](https://aistudio.google.com/docs/music-generation).
+
+## Azure OpenAI images (Beta)
+
+```python
+azure = create_azure_openai()
+result = await azure.images().generate(prompt="A paper map", model="my-image-deployment", size="1024x1024")
+```
+
+`model` is required and names the deployment. `generate()` and `edit()` call `/openai/v1/images/*?api-version=preview`, the route Microsoft documents for these operations. API key and Entra ID authentication both work. Pass `n` and other fields in `extra_body`. Variations and streaming are unsupported. The catalog adds `gpt-image-2.6-sunburst`.
+
+Source: [Azure image generation](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/dall-e).
+
+## OpenRouter media (Experimental)
+
+```python
+from zhivex_ai import generate_speech, transcribe_audio
+from zhivex_ai.experimental import create_openrouter
+
+router = create_openrouter().native
+image = await router.images().generate(prompt="A paper map", model="google/gemini-nano-banana-3")
+job = await router.videos().generate(prompt="A paper boat", model="google/gemini-omni-1.2-flash")
+job = await router.videos().wait_operation(job.name, poll_interval_ms=30_000)
+clip = await router.videos().download(job.name)
+song = await router.media().generate_music(prompt="Slow jazz trio")
+speech = await generate_speech(model=router.speech_model("google/gemini-3.8-flash-tts"), input="Hello", voice="Kore")
+transcript = await transcribe_audio(model=router.transcription_model("openai/gpt-transcribe"), audio=audio)
+```
+
+- `images()` uses `/images` and requires `model`. `edit()` sends images as `input_references`. Put `aspect_ratio`, `resolution`, `n` and `provider` in `extra_body`. OpenAI `moderation` goes in `extra_body["provider"]["options"]["openai"]`.
+- `videos()` takes request fields in `config` and `extra_body`. Models that work from media alone accept `prompt=""` with `input_references` or `frame_images`.
+- `generate_music()` defaults to `google/lyria-4`, takes text only and returns bytes in `media[0].data`.
+- `speech_model()` uses `/audio/speech`, which defaults to PCM. `PortableSpeechConfig.audio_format` sets `response_format`. Signed URL and timestamped responses are decoded for you. `openai/*` and `google/lyria*` models keep the Chat Completions audio route.
+- `transcription_model()` sends base64 JSON. Override the inferred format with `provider_options["format"]`.
+
+SSE speech, track separation, asynchronous speech jobs and the realtime alpha are not covered.
+
+Sources: [images](https://openrouter.ai/docs/guides/overview/multimodal/image-generation), [video](https://openrouter.ai/docs/guides/overview/multimodal/video-generation), [TTS](https://openrouter.ai/docs/guides/overview/multimodal/tts), [STT](https://openrouter.ai/docs/guides/overview/multimodal/stt), [music](https://openrouter.ai/docs/cookbook/gaming/2d-game-generator).
+
+## Ollama audio (Experimental)
+
+```python
+from zhivex_ai.experimental import create_ollama
+
+ollama = create_ollama().native
+speech = await generate_speech(model=ollama.speech_model("phonon"), input="Hello", voice="Zoey")
+transcript = await transcribe_audio(model=ollama.transcription_model("gemma4:e2b"), audio=audio)
+```
+
+Speech returns 24 kHz mono WAV, or `pcm` through `PortableSpeechConfig.audio_format`. The client fills in the length fields that Ollama leaves open in the WAV header. Transcription accepts WAV; `provider_options["response_format"]` can be `json`, `text` or `verbose_json`.
+
+Sources: [speech](https://docs.ollama.com/api/audio-speech), [transcription](https://docs.ollama.com/api/audio-transcriptions).

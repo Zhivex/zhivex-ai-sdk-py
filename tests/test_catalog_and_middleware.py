@@ -612,7 +612,7 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         self.assertEqual(len(entries), 266 + len(media))
         self.assertEqual(
             sum(e.support_evidence == "offline-contract" for e in entries),
-            97 + sum(e.support_evidence == "offline-contract" for e in media),
+            98 + sum(e.support_evidence == "offline-contract" for e in media),
         )
         self.assertFalse(any(e.support_evidence == "live-smoke" for e in entries))
         for entry in entries:

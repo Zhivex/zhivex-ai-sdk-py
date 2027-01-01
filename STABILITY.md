@@ -252,3 +252,5 @@ The Stable `TokenUsage` type adds optional `cached_input_tokens`, `cache_write_i
 Qwen Audio, Qwen-Image and Wan video access, `QwenTasksClient` and the Qwen realtime sessions are Beta.
 
 Meta media access, `MetaSegmentationClient`, the Meta realtime sessions, `DeepSeekToolsClient` and the DeepSeek Responses route are Beta.
+
+`GeminiLiveSession`, Omni video through `videos()`, Lyria editing and the Azure OpenAI `images()` client are Beta. The OpenRouter and Ollama media clients are Experimental, like their providers.

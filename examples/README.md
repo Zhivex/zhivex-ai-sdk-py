@@ -1,6 +1,6 @@
 # Examples
 
-For the [0.32.0 candidate](../docs/releases/0.32.0.md), run `audio/generate_speech.py` and then `TRANSCRIBE_PROVIDER=gemini python examples/audio/transcribe_audio.py` from the project root. Try `text/gemini_decisions.py` for Beta classification. The realtime example defaults to Live 1. Only select `GEMINI_LIVE_MODEL=gemini-live-duplex-1` for a billable session that sends silence during pauses.
+For the [0.32.0 candidate](../docs/releases/0.32.0.md), run `audio/generate_speech.py` and then `TRANSCRIBE_PROVIDER=gemini python examples/audio/transcribe_audio.py` from the project root. Try `text/gemini_decisions.py` for Beta classification. The realtime example defaults to Live 1. Only select `GEMINI_LIVE_MODEL=gemini-live-duplex-1` for a billable session that sends silence during pauses. Set `GEMINI_LIVE_FRAME=photo.jpg` to send one JPEG frame.
 
 This folder contains runnable Python examples for the core agent journey and the SDK's optional extensions. If you are new to the SDK, start with one portable agent; workflows, protocols, skills, and realtime are separate adoption choices.
 
@@ -258,8 +258,8 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 ## Notes
 
 - OpenAI and Azure OpenAI currently expose the richest Python feature surface for grounded text and realtime session bootstrap, including current GPT Realtime 2 model IDs where available.
-- Speech generation is currently available through OpenAI, Azure OpenAI, Gemini, Vertex, OpenRouter, and Qwen adapters in this repo. Qwen also exposes native Qwen Audio transcription through `provider.native.transcription_model("qwen-audio-4-asr")`; vLLM exposes transcription and realtime ASR when served with compatible ASR models.
-- `ollama_text.py` shows the recommended local path for Ollama: `create_ollama(...)` plus `provider.native.language_model(...)`.
+- Speech generation is currently available through OpenAI, Azure OpenAI, Gemini, Vertex, OpenRouter, Qwen, and Ollama adapters in this repo. Qwen also exposes native Qwen Audio transcription through `provider.native.transcription_model("qwen-audio-4-asr")`; vLLM exposes transcription and realtime ASR when served with compatible ASR models.
+- `ollama_text.py` shows the recommended local path for Ollama: `create_ollama(...)` plus `provider.native.language_model(...)`. Set `OLLAMA_SPEECH_MODEL=phonon` to also synthesize speech and transcribe it back.
 - `vllm_text.py` shows the recommended local path for vLLM's OpenAI-compatible server: `create_vllm(...)` plus the portable `provider("model-id")` path.
 - `kimi_native.py` shows the native Kimi/Moonshot Chat Completions path plus Files, Batch, token estimation, and image/video input examples. Kimi also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `MOONSHOT_API_KEY` or `KIMI_API_KEY`.
 - `deepseek_native.py` shows current DeepSeek V4 reasoning and JSON structured output through the dedicated Chat Completions adapter, with optional Responses routing and standalone search. DeepSeek also participates in the portable tier-1 text/tool contract and expects `DEEPSEEK_API_KEY`.

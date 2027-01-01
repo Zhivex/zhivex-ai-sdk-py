@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..providers._deepseek_tools import (
     DeepSeekOCRPage, DeepSeekOCRResult, DeepSeekPage, DeepSeekSearchResult, DeepSeekToolsClient,
 )
+from ..providers._gemini_media import GeminiLiveSession
 from ..providers._media import resolve_client
 from ..providers._meta_media import MetaSegment, MetaSegmentation, MetaSegmentationClient
 from ..providers._meta_realtime import MetaTranscriptionSession, MetaVoiceSession
@@ -39,7 +40,7 @@ def deepseek_tools(provider: ProviderAdapter | ProviderBundle) -> DeepSeekToolsC
 
 __all__ = [
     "DeepSeekOCRPage", "DeepSeekOCRResult", "DeepSeekPage", "DeepSeekSearchResult", "DeepSeekToolsClient",
-    "MetaSegment", "MetaSegmentation", "MetaSegmentationClient", "MetaTranscriptionSession", "MetaVoiceSession",
+    "GeminiLiveSession", "MetaSegment", "MetaSegmentation", "MetaSegmentationClient", "MetaTranscriptionSession", "MetaVoiceSession",
     "deepseek_tools", "meta_segmentation",
     "OpenAILiveRealtimeSession", "OpenAIVoicesClient", "QwenAudioLiveSession", "QwenAudioRealtimeSession",
     "QwenStreamingASRSession", "QwenTask", "QwenTasksClient", "openai_voices", "qwen_tasks",

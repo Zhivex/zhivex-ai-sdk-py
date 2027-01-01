@@ -41,6 +41,11 @@ Related documents:
 - Meta `images()`, `videos()`, transcription and realtime support for Muse Image, Muse Video, Muse Voice Transcribe and Muse Realtime Voice, plus the Beta `meta_segmentation()` client. See the [media guide](docs/providers/media.md#meta-media-beta).
 - Opt-in DeepSeek Responses route through `create_deepseek(api_mode="responses")`, with native JSON Schema output, and a raw `responses()` client.
 - Beta `deepseek_tools()` client for DeepSeek Search, Fetch, OCR, ASR and TTS.
+- Gemini and Vertex live sessions accept video frames through the Beta `GeminiLiveSession.send_image()`. See the [media guide](docs/providers/media.md#gemini-and-vertex-media-beta).
+- `videos()` generates Gemini Omni video over the Interactions API on Gemini and Vertex.
+- Opt-in Interactions route for Gemini `generate_music()`, with multi-turn `lyria-4` editing through `previous_interaction_id`.
+- Beta Azure OpenAI `images()` client and a `gpt-image-2.6-sunburst` catalog entry.
+- Experimental OpenRouter image, video, music and transcription clients, and Ollama speech and transcription, with catalog entries.
 
 ### Changed
 
@@ -77,6 +82,9 @@ Related documents:
 - `create_circuit_breaker_middleware(...)` keeps separate state per provider and model. An open circuit raises `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError`.
 - `AgentTraceCollector` keeps the 100 most recent runs and 4096 events per run by default. Pass `None` for unlimited retention. Events without a `run_id` are grouped under their run.
 - `qwen-audio-3*` and later IDs passed to Qwen `speech_model()` and `transcription_model()` use their documented DashScope APIs. `qwen3-asr-flash` and `qwen3-tts-flash` now name their cataloged replacements.
+- Later Gemini media IDs, such as `gemini-live-2` or `gemini-transcribe-2`, inherit the contract of their family. Live-only IDs in those families now raise `UnsupportedFeatureError` on text routes.
+- `gemini-live-duplex-1` reports `vision=True`.
+- OpenRouter speech models outside `openai/*` and `google/lyria*` use `/audio/speech`, which defaults to PCM. Pass `response_format` in place of `provider_options["audio"]`.
 
 ### Fixed
 

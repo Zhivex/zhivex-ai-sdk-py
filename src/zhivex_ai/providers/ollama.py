@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .._http import Fetcher
 from ..types import AgentCapabilities, PortableSupport
+from ._gateway_media import install_ollama_media
 from .base import create_provider_bundle
 from .openai_compat import create_openai_compatible_provider
 
@@ -19,6 +20,7 @@ def create_ollama(
         base_url=base_url,
         fetch=fetch,
     )
+    install_ollama_media(native)
     return create_provider_bundle(
         name="ollama",
         native=native,
@@ -31,8 +33,8 @@ def create_ollama(
             embeddings=True,
             grounding=False,
             retrieval=True,
-            transcription=False,
-            speech=False,
+            transcription=True,
+            speech=True,
             portable_badge=False,
             tier="compatibility",
         ),

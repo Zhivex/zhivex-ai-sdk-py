@@ -274,3 +274,5 @@ OpenAI Realtime speech, `gpt-transcribe`, custom voices and normalized GPT-Live 
 Qwen Audio 3.x and 4, Qwen-Image, HappyWan and Wan 3.0 have offline contract coverage only. Availability depends on the region and workspace.
 
 Meta media models and the DeepSeek Responses and tools APIs have offline contract coverage only.
+
+Gemini live video, Omni video, Lyria editing and the Azure, OpenRouter and Ollama media clients have offline contract coverage only.

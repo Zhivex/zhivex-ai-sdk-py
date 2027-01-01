@@ -18,7 +18,7 @@ This refresh adds the models released in late December 2026, records announced r
 | [Qwen](https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b) | `qwen4-35b-a3b` | Uses the Qwen4 route. Regional pricing stays application-owned. |
 | [Meta](https://dev.meta.ai/docs/pricing-rate-limits) | `muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0` | Wonder is in preview. Ember 1.0 has long-context rates above 200K input tokens. |
 
-Catalog-only additions: OpenAI `text-embedding-3-small` and `text-embedding-3-large`, Gemini `gemini-embedding-2` and `gemini-embedding-001`, and Azure `gpt-image-2.6-flare`. The Gemini Embedding 2 rate covers text input.
+Catalog-only additions: OpenAI `text-embedding-3-small` and `text-embedding-3-large`, and Gemini `gemini-embedding-2` and `gemini-embedding-001`. Azure `gpt-image-2.6-flare` and `gpt-image-2.6-sunburst` work through the [Azure images client](providers/media.md#azure-openai-images-beta). The Gemini Embedding 2 rate covers text input.
 
 The GPT-6.2 Cyber model page lists structured outputs and prompt caching. The SDK also allows streaming and reasoning effort, and applies the GPT-6.2 effort and sampling checks. Use `native.responses()` to send raw requests outside this profile. Healthcare and law configurations have no catalog pricing because OpenAI publishes only promotional rates for them.
 

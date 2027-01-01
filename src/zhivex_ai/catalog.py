@@ -808,7 +808,7 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
                 realtime_tools=not translate,
                 web_search=not translate,
                 reasoning=not translate,
-                vision=not translate and not duplex,
+                vision=not translate,
                 realtime_browser_tokens=not duplex,
             ),
             source_urls=("https://aistudio.google.com/docs/live-api/duplex",) if duplex else ("https://aistudio.google.com/docs/live-api", *_GEMINI_MODELS),
@@ -884,7 +884,7 @@ def _january_model_refresh() -> Iterable[ModelCatalogEntry]:
         )
     yield entry(
         "azure-openai", "gpt-image-2.6-flare", api_surface="image", recommended_for=("vision",),
-        support_evidence="catalog-only", capabilities=_IMAGE, source_urls=_AZURE_MODELS,
+        capabilities=_IMAGE, source_urls=_AZURE_MODELS,
     )
     for page, input_rate, output_rate, cached, write in (
         ("opus-5-6", 4, 20, 0.20, 5), ("sonnet-5-6", 2, 10, 0.10, 2.5),
