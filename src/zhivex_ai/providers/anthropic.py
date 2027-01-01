@@ -9,6 +9,7 @@ from typing import Any, Literal, cast
 
 from .._http import Fetcher, default_fetch
 from .._sse import decode_sse_json, parse_sse, truncated_stream_error
+from .._streaming import stream_activity
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import hosted_tool, is_callable_tool_definition, normalize_finish_reason, serialize_json_value, validate_file_part, validate_message_parts
 from ..runtime import _with_response_retry as with_retry
@@ -1651,6 +1652,8 @@ async def _gate_later_claude_stream(
             isinstance(event, StreamToolCallEvent) and not event.tool_call.provider_metadata.get("provider_managed")
         ) or (structured and isinstance(event, StreamTextDeltaEvent)):
             holding = True
+            if (activity := stream_activity.get()) is not None:
+                activity()
             previous = held[-1] if held else None
             if (isinstance(event, StreamTextDeltaEvent) and isinstance(previous, StreamTextDeltaEvent)
                     and not any(event is start for start in block_starts)):

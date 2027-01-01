@@ -143,7 +143,7 @@ Application overrides remain one monetary rate per 1,000 total tokens. Typed `Mo
 
 For text and object streams, the gateway can retry or switch to a fallback when startup fails before the first provider event. The attempt timeout bounds this startup phase. Once the gateway publishes an event, the stream belongs to that provider and the total request deadline still applies. A later failure is reported by `collect()` and recorded against the selected target. Await `collect()` when the application needs the final outcome, even if it has already received text or partial objects.
 
-`total_timeout_ms` defaults to `None`, so after the first event only the transport read timeout (300 seconds by default) limits a stalled stream. For production streams set `total_timeout_ms`, `stream_idle_timeout_ms`, or both. `stream_idle_timeout_ms` limits the gap between consecutive events; choose a value longer than the silent reasoning phase of your models.
+`total_timeout_ms` defaults to `None`, so after the first event only the transport read timeout (300 seconds by default) limits a stalled stream. For production streams set `total_timeout_ms`, `stream_idle_timeout_ms`, or both. `stream_idle_timeout_ms` limits the gap between consecutive events; choose a value longer than the silent reasoning phase of your models. Output that an adapter holds back, such as Claude 5.6 structured output, still counts as activity for `attempt_timeout_ms` and `stream_idle_timeout_ms`, and the gateway can fall back until that output is released.
 
 A `Retry-After` above 60 seconds skips the remaining retries for that target and moves to the next one. Network failures are recorded as `transport_error`, or `timeout` when the transport timed out.
 

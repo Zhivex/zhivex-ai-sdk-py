@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any, Literal, TypeVar
 
 from ._sse import is_truncated_stream_error
-from ._streaming import Broadcast, OwnedStream
+from ._streaming import Broadcast, OwnedStream, stream_activity
 from .catalog import ModelAvailability, ModelCatalog, ModelCatalogEntry, RecommendedUse
 from .errors import (
     ProviderConnectionError,
@@ -786,15 +786,19 @@ class _GatewayStreamResult(OwnedStream[_ResponseT]):
         held_refusal: list[Any] = []
         refused = False
 
+        def extend_timeout() -> None:
+            if first_event_timeout.expired():
+                return
+            if idle_timeout_ms is not None:
+                first_event_timeout.reschedule(asyncio.get_running_loop().time() + idle_timeout_ms / 1000)
+            elif first_event_timeout.when() is not None:
+                first_event_timeout.reschedule(None)
+
         async def forward(event: Any) -> None:
             nonlocal refused
             if isinstance(event, StreamErrorEvent):
                 raise event.error or GatewayError("Provider stream returned an error.", False)
-            if idle_timeout_ms is not None:
-                if not first_event_timeout.expired():
-                    first_event_timeout.reschedule(asyncio.get_running_loop().time() + idle_timeout_ms / 1000)
-            elif first_event_timeout.when() is not None:
-                first_event_timeout.reschedule(None)
+            extend_timeout()
             if not self.committed and fallback_on_refusal:
                 refused = refused or _is_refusal_result(event)
                 # Metadata such as a response reference precedes the finish
@@ -808,7 +812,12 @@ class _GatewayStreamResult(OwnedStream[_ResponseT]):
             held_refusal.clear()
             await self._broadcast.publish(event)
 
-        upstream = open_stream(on_event=forward, stream_buffer_size=1)
+        token = stream_activity.set(extend_timeout)
+        try:
+            # The stream producer task inherits this context.
+            upstream = open_stream(on_event=forward, stream_buffer_size=1)
+        finally:
+            stream_activity.reset(token)
         try:
             final = await upstream.collect()
             if held_refusal:

@@ -54,6 +54,7 @@ Related documents:
 
 ### Fixed
 
+- Gateway stream timeouts count Claude 5.6 output that the adapter holds until the stop reason is known.
 - Claude 5.6 streams keep hidden structured-output text blocks in the same form as `generate(...)`, so redaction policies cover them.
 - `to_sse_stream(...)` reports `retryable` for `ProviderConnectionError` and `ProviderResponseError` and names the public class of private error subclasses.
 - Gateway structured output calls now record refusals and content filters as `provider_refusal`, and `stream_object(...)` falls back on them when `fallback_on_refusal=True`.
