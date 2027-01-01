@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._http import Fetcher
-from ..errors import ParseError, ProviderHTTPError, ValidationError
-from ..runtime import with_retry
+from ..errors import ParseError, ProviderHTTPError, ValidationError, _response_headers
+from ..runtime import _with_response_retry as with_retry
 from ..types import RetryOptions
 
 
@@ -55,6 +55,7 @@ class GeminiDecisionsClient:
                 f"Gemini Decisions failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         answers = payload.get("answers") if isinstance(payload, dict) else None

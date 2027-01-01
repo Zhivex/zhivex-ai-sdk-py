@@ -13,18 +13,19 @@ from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, mark_truncated, parse_sse, truncated_stream_error
+from .._usage import with_openai_usage_details
 from ..errors import (
     ConfigurationError,
     ProviderHTTPError,
     UnsupportedFeatureError,
     ValidationError,
     ZhivexAIError,
+    _response_headers,
 )
 from ..messages import (
     is_callable_tool_definition,
     is_hosted_tool_definition,
-    normalize_finish_reason,
     validate_file_part,
     validate_message_parts,
 )
@@ -36,7 +37,7 @@ from ..realtime import (
     open_websocket_connection,
     tool_result_payload,
 )
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
 from ..types import (
     AgentCapabilities,
@@ -244,8 +245,11 @@ OPENAI_COMPAT_REALTIME_CAPABILITIES = replace(
 
 
 
-def _parse_json_error(provider_name: str, status_code: int, body: str) -> ProviderHTTPError:
-    return ProviderHTTPError(f"{provider_name} request failed with status {status_code}.", status_code, response_body=body)
+def _parse_json_error(provider_name: str, status_code: int, body: str, *, response: Any = None) -> ProviderHTTPError:
+    return ProviderHTTPError(
+        f"{provider_name} request failed with status {status_code}.", status_code,
+        response_body=body, response_headers=_response_headers(response),
+    )
 
 
 def _request_url(base_url: str, path: str, params: dict[str, Any] | None = None) -> str:
@@ -1138,7 +1142,7 @@ def _normalize_openai_vector_store_batch(payload: dict[str, Any], *, store_id: s
 @dataclass(slots=True)
 class OpenAICompatibleFilesClient(FilesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1171,7 +1175,7 @@ class OpenAICompatibleFilesClient(FilesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_file(await response.json(), provider=self.provider)
 
     async def list(self) -> list[ProviderFile]:
@@ -1183,7 +1187,7 @@ class OpenAICompatibleFilesClient(FilesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return [_normalize_openai_file(dict(item), provider=self.provider) for item in payload.get("data") or []]
 
@@ -1196,7 +1200,7 @@ class OpenAICompatibleFilesClient(FilesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_file(await response.json(), provider=self.provider)
 
     async def download(self, file_id: str) -> bytes:
@@ -1208,7 +1212,7 @@ class OpenAICompatibleFilesClient(FilesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.read()
 
     async def delete(self, file_id: str) -> bool:
@@ -1220,7 +1224,7 @@ class OpenAICompatibleFilesClient(FilesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return bool(payload.get("deleted"))
 
@@ -1228,7 +1232,7 @@ class OpenAICompatibleFilesClient(FilesClient):
 @dataclass(slots=True)
 class OpenAICompatibleImagesClient(ImagesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1285,7 +1289,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return ImagesResult(
             images=[
@@ -1370,7 +1374,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return ImagesResult(
             images=[
@@ -1422,7 +1426,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return ImagesResult(
             images=[
@@ -1438,7 +1442,7 @@ class OpenAICompatibleImagesClient(ImagesClient):
 @dataclass(slots=True)
 class OpenAICompatibleUploadsClient(UploadsClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1477,7 +1481,7 @@ class OpenAICompatibleUploadsClient(UploadsClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_upload(await response.json(), provider=self.provider)
 
     async def add_part(
@@ -1504,7 +1508,7 @@ class OpenAICompatibleUploadsClient(UploadsClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_upload_part(await response.json(), provider=self.provider)
 
     async def complete(
@@ -1521,7 +1525,7 @@ class OpenAICompatibleUploadsClient(UploadsClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_upload(await response.json(), provider=self.provider)
 
     async def cancel(self, upload_id: str) -> ProviderUpload:
@@ -1532,7 +1536,7 @@ class OpenAICompatibleUploadsClient(UploadsClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_upload(await response.json(), provider=self.provider)
 
     async def upload_bytes(
@@ -1576,7 +1580,7 @@ class OpenAICompatibleUploadsClient(UploadsClient):
 @dataclass(slots=True)
 class OpenAICompatibleModerationsClient(ModerationsClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1598,14 +1602,14 @@ class OpenAICompatibleModerationsClient(ModerationsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
 
 @dataclass(slots=True)
 class OpenAICompatibleBatchesClient(BatchesClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1627,7 +1631,7 @@ class OpenAICompatibleBatchesClient(BatchesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve(self, batch_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -1643,7 +1647,7 @@ class OpenAICompatibleBatchesClient(BatchesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list(
@@ -1665,7 +1669,7 @@ class OpenAICompatibleBatchesClient(BatchesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def cancel(self, batch_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -1680,14 +1684,14 @@ class OpenAICompatibleBatchesClient(BatchesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
 
 @dataclass(slots=True)
 class OpenAICompatibleContainersClient(ContainersClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1712,7 +1716,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve(self, container_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -1728,7 +1732,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def delete(self, container_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -1744,7 +1748,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list(
@@ -1766,7 +1770,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def create_file(
@@ -1789,7 +1793,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_file(await response.json(), provider=self.provider)
 
     async def list_files(
@@ -1812,7 +1816,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return [_normalize_openai_file(dict(item), provider=self.provider) for item in payload.get("data") or []]
 
@@ -1834,7 +1838,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_file(await response.json(), provider=self.provider)
 
     async def delete_file(
@@ -1855,7 +1859,7 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve_file_content(
@@ -1876,14 +1880,14 @@ class OpenAICompatibleContainersClient(ContainersClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.read()
 
 
 @dataclass(slots=True)
 class OpenAICompatibleSkillsClient(SkillsClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -1908,7 +1912,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve(self, skill_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -1924,7 +1928,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve_content(self, skill_id: str, options: RetryOptions | None = None) -> bytes:
@@ -1940,7 +1944,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.read()
 
     async def update(self, skill_id: str, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
@@ -1955,7 +1959,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def delete(self, skill_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -1971,7 +1975,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list(
@@ -1993,7 +1997,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def create_version(self, skill_id: str, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
@@ -2008,7 +2012,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve_version(
@@ -2029,7 +2033,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve_version_content(
@@ -2050,7 +2054,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.read()
 
     async def delete_version(
@@ -2071,7 +2075,7 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list_versions(
@@ -2094,14 +2098,14 @@ class OpenAICompatibleSkillsClient(SkillsClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
 
 @dataclass(slots=True)
 class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -2139,7 +2143,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store(await response.json())
 
     async def list(
@@ -2156,7 +2160,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return FileSearchStoreListResult(
             stores=[_normalize_openai_vector_store(dict(item)) for item in payload.get("data") or []],
@@ -2173,7 +2177,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store(await response.json())
 
     async def update(
@@ -2197,7 +2201,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store(await response.json())
 
     async def delete(self, name: str, *, force: bool = False) -> bool:
@@ -2209,7 +2213,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return bool(payload.get("deleted"))
 
@@ -2258,7 +2262,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store_operation(await response.json(), store_id=file_search_store_name)
 
     async def list_documents(
@@ -2280,7 +2284,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return FileSearchDocumentListResult(
             documents=[
@@ -2301,7 +2305,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store_file(await response.json(), store_id=store_id)
 
     async def download_document(self, name: str) -> bytes:
@@ -2314,7 +2318,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.read()
 
     async def delete_document(self, name: str) -> bool:
@@ -2327,7 +2331,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return bool(payload.get("deleted"))
 
@@ -2351,7 +2355,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store_file(await response.json(), store_id=store_id)
 
     async def search(
@@ -2379,7 +2383,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return FileSearchSearchResult(results=list(payload.get("data") or []), raw_response=payload)
 
@@ -2404,7 +2408,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store_batch(await response.json(), store_id=file_search_store_name)
 
     async def get_batch(self, name: str) -> FileSearchBatch:
@@ -2417,7 +2421,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store_batch(await response.json(), store_id=store_id)
 
     async def cancel_batch(self, name: str) -> FileSearchBatch:
@@ -2429,7 +2433,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store_batch(await response.json(), store_id=store_id)
 
     async def list_batch_documents(
@@ -2453,7 +2457,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return FileSearchDocumentListResult(
             documents=[_normalize_openai_vector_store_file(dict(item), store_id=store_id) for item in payload.get("data") or []],
@@ -2492,7 +2496,7 @@ class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _normalize_openai_vector_store_operation(await response.json(), store_id=store_id)
 
     async def wait_operation(
@@ -2804,7 +2808,7 @@ def _openai_realtime_parse_event(payload: dict[str, Any]) -> list[Any]:
 class _BaseOpenAICompatible:
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -2861,7 +2865,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         if any(item.get("type") == "computer_call" for item in payload.get("output", []) if isinstance(item, dict)) and payload.get("status") != "completed":
             raise ValidationError("Computer actions require a successfully completed Responses result.")
@@ -2909,12 +2913,13 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         async def generator() -> AsyncIterable[StreamEvent]:
             terminal = False
             stream_items = self._response_items()
             computer_seen = False
+            tool_call_seen = refused = False
             computer_requested = any(item.get("type") == "computer" for item in body.get("tools", []))
             attributed_items: dict[Any, dict[str, Any]] = {}
             multi_agent = self.provider == "openai" and bool((body.get("multi_agent") or {}).get("enabled"))
@@ -2923,9 +2928,11 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                 async for event in parse_sse(lines):
                     if event.data == "[DONE]":
                         if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
-                            raise ZhivexAIError("Responses stream ended without a terminal event.")
+                            raise mark_truncated(ZhivexAIError("Responses stream ended without a terminal event."))
+                        if not terminal:
+                            raise truncated_stream_error(self.provider)
                         return
-                    payload = json.loads(event.data)
+                    payload = decode_sse_json(event.data)
                     if payload.get("type") == "error":
                         raise ZhivexAIError("Responses stream reported an error.")
                     if payload.get("type") == "response.output_text.delta":
@@ -2947,8 +2954,13 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     }:
                         yield StreamProviderDataEvent(provider=self.provider, data=deepcopy(payload))
                         continue
+                    if payload.get("type") in {"response.refusal.delta", "response.refusal.done"}:
+                        refused = refused or not multi_agent
+                        continue
                     if payload.get("type") in {"response.output_item.added", "response.output_item.done"}:
                         item = payload.get("item") or {}
+                        if isinstance(item, dict) and item.get("type") == "function_call":
+                            tool_call_seen = True
                         if stream_items is not None and item.get("type") in ("reasoning", "function_call"):
                             if self.provider == "openai" and isinstance(payload.get("agent"), dict) and "agent" not in item:
                                 item = {**item, "agent": deepcopy(payload["agent"])}
@@ -3024,7 +3036,9 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                         response_reference = _response_reference_part(self._replay_payload(body, response_payload), self.provider)
                         if response_reference is not None:
                             yield StreamProviderDataEvent(provider=response_reference.provider, data=response_reference.data)
-                        finish_reason, provider_finish_reason = _parse_response_finish_reason(response_payload)
+                        finish_reason, provider_finish_reason = _parse_response_finish_reason(
+                            response_payload, has_tool_calls=tool_call_seen, refused=refused,
+                        )
                         yield StreamFinishEvent(
                             finish_reason=finish_reason,
                             provider_finish_reason=provider_finish_reason,
@@ -3034,7 +3048,9 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                             # The terminal output is authoritative. Never dispatch a replayed frame.
                             return
                 if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
-                    raise ZhivexAIError("Responses stream ended without a terminal event.")
+                    raise mark_truncated(ZhivexAIError("Responses stream ended without a terminal event."))
+                if not terminal:
+                    raise truncated_stream_error(self.provider)
             finally:
                 closer = getattr(lines, "aclose", None)
                 if closer is not None:
@@ -3059,7 +3075,7 @@ class OpenAICompatibleEmbeddingModel(_BaseOpenAICompatible, EmbeddingModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         usage = payload.get("usage") or {}
         return EmbedResult(
@@ -3106,7 +3122,7 @@ class OpenAICompatibleTranscriptionModel(_BaseOpenAICompatible, TranscriptionMod
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return TranscriptionOutput(text=payload.get("text", ""), raw_response=payload)
 
@@ -3139,7 +3155,7 @@ class OpenAICompatibleSpeechModel(_BaseOpenAICompatible, SpeechModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return SpeechOutput(
             audio=await response.read(),
             media_type=response.headers.get("content-type", "audio/mpeg"),
@@ -3201,7 +3217,7 @@ class OpenAICompatibleChatSpeechModel(_BaseOpenAICompatible, SpeechModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         raw_chunks: list[dict[str, Any]] = []
         audio_chunks: list[str] = []
@@ -3209,7 +3225,7 @@ class OpenAICompatibleChatSpeechModel(_BaseOpenAICompatible, SpeechModel):
         async for event in parse_sse(response.iter_lines()):
             if event.data == "[DONE]":
                 break
-            payload = json.loads(event.data)
+            payload = decode_sse_json(event.data)
             if len(raw_chunks) < MAX_STREAM_RAW_CHUNKS:
                 raw_chunks.append(payload)
             delta = ((payload.get("choices") or [{}])[0] or {}).get("delta") or {}
@@ -3268,23 +3284,24 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         usage = payload.get("usage") or {}
         text = payload.get("output_text")
         if text is None and self.provider == "openai" and is_gpt6_family(self.model_id):
             message = _parse_responses_message(payload, self.provider)
             text = "".join(part.text for part in message.parts if isinstance(part, TextPart))
+        finish_reason, provider_finish_reason = _parse_response_finish_reason(payload)
         return GroundedGenerateResult(
             text=text,
             sources=_extract_sources(payload),
-            finish_reason=normalize_finish_reason(payload.get("status")),
-            provider_finish_reason=payload.get("status"),
-            usage=TokenUsage(
+            finish_reason=finish_reason,
+            provider_finish_reason=provider_finish_reason,
+            usage=with_openai_usage_details(TokenUsage(
                 input_tokens=usage.get("input_tokens"),
                 output_tokens=usage.get("output_tokens"),
                 total_tokens=usage.get("total_tokens"),
-            ),
+            ), usage),
             raw_response=payload,
         )
 
@@ -3307,7 +3324,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def create_background(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3346,7 +3363,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def wait(
@@ -3395,7 +3412,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list_input_items(
@@ -3431,7 +3448,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def count_input_tokens(
@@ -3450,7 +3467,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def cancel(self, response_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3465,7 +3482,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def compact(
@@ -3487,7 +3504,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
 
@@ -3505,7 +3522,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve(self, conversation_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3521,7 +3538,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def update(
@@ -3542,7 +3559,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def delete(self, conversation_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3558,7 +3575,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def create_item(
@@ -3580,7 +3597,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve_item(
@@ -3607,7 +3624,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def delete_item(
@@ -3628,7 +3645,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list_items(
@@ -3664,7 +3681,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
 
@@ -3734,7 +3751,7 @@ class OpenAICompatibleRealtimeModel(_BaseOpenAICompatible, RealtimeModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         secret = payload.get("client_secret")
         if isinstance(secret, dict):

@@ -11,15 +11,14 @@ from typing import TYPE_CHECKING, Any, AsyncIterable
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from .._http import Fetcher, ResponseLike
-from .._sse import parse_sse
-from ..errors import ParseError, ProviderHTTPError, ValidationError
+from .._sse import decode_sse_json, parse_sse
+from ..errors import ParseError, ProviderHTTPError, ValidationError, _response_headers
 from ..realtime import (
     RealtimeConnection,
     RealtimeConnectionFactory,
     open_websocket_connection,
 )
 from ..types import RealtimeConnectOptions, RetryOptions
-import json
 
 if TYPE_CHECKING:
     from ..agent import Agent, AgentRunResult
@@ -64,6 +63,7 @@ class _NativeClient:
                 f"{self.provider} native request failed ({response.status_code}).",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return response
 
@@ -223,7 +223,7 @@ class OpenAIAgentSessionsClient(_NativeClient):
             async for event in parse_sse(lines):
                 if event.data == "[DONE]":
                     break
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 if not isinstance(payload, dict):
                     raise ParseError("Expected an Agents event object.")
                 yield payload

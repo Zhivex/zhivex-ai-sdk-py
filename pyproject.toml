@@ -7,13 +7,13 @@ name = "zhivex-ai-sdk"
 version = "0.32.0"
 description = "Provider-portable Python runtime for building reliable AI agents"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 keywords = ["ai", "agent", "agents", "llm", "sdk", "multi-provider", "tools", "durable-execution"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
