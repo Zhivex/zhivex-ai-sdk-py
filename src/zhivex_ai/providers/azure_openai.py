@@ -34,6 +34,7 @@ from ..types import (
     ToolCall,
 )
 from .base import ProviderBundle, create_provider_bundle
+from ._gateway_media import azure_images_client
 from ._gpt6_limits import AZURE_EARLY_GPT6
 from ._openai_gpt6 import OpenAIGpt6LanguageModel
 from .openai_compat import (
@@ -478,6 +479,9 @@ def create_azure_openai(
         )
 
     native.language_model_factory = language_model
+    native.images_client_factory = lambda: azure_images_client(
+        api_key=auth_value, base_url=base_url, fetch=requester, auth_header=auth_header, auth_prefix=auth_prefix,
+    )
     return create_provider_bundle(
         name="azure-openai",
         native=native,

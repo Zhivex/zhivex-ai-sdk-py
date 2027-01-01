@@ -38,6 +38,21 @@ Related documents:
 - `create_gemini(store=...)` controls [Gemini request logging](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage).
 - Beta [`zhivex_ai.model_profiles`](docs/MODEL_REFRESH_2027_01_01.md#declared-model-profiles): `with_model_profiles` and `ModelProfile` declare a base model, capabilities and limits per model or Azure deployment ID.
 - [Profiles and catalog entries](docs/MODEL_REFRESH_2027_01_01.md#additional-text-profiles) for `gpt-6-cyber`, Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra`, and Vertex Gemini cyber models.
+- DeepSeek Responses accepts `FilePart` input: uploaded files as `input_file` and inline images as `input_image`.
+- `generate_speech` synthesizes with `gpt-realtime-2.1-mini` and other GPT Realtime models over the Realtime API, replacing the OpenAI TTS models that shut down on 2027-01-06. See the [media guide](docs/providers/media.md).
+- `gpt-transcribe` support and catalog entry, with `languages[]` and `keywords[]` encoding.
+- Beta `zhivex_ai.experimental.media` namespace with an OpenAI custom voices client and a normalized GPT-Live session.
+- OpenAI `images().edit()` uploads PNG bytes passed as `extra_body["markup"]`.
+- Qwen Audio 3.x and 4 speech, transcription, streaming recognition, realtime and Live support through the DashScope APIs, with catalog entries. See the [media guide](docs/providers/media.md#qwen-media-beta).
+- Qwen `images()` and `videos()` clients for Qwen-Image, HappyWan and Wan 3.0, and the Beta `qwen_tasks()` client for asynchronous media tasks.
+- Meta `images()`, `videos()`, transcription and realtime support for Muse Image, Muse Video, Muse Voice Transcribe and Muse Realtime Voice, plus the Beta `meta_segmentation()` client. See the [media guide](docs/providers/media.md#meta-media-beta).
+- Opt-in DeepSeek Responses route through `create_deepseek(api_mode="responses")`, with native JSON Schema output, and a raw `responses()` client.
+- Beta `deepseek_tools()` client for DeepSeek Search, Fetch, OCR, ASR and TTS.
+- Gemini and Vertex live sessions accept video frames through the Beta `GeminiLiveSession.send_image()`. See the [media guide](docs/providers/media.md#gemini-and-vertex-media-beta).
+- `videos()` generates Gemini Omni video over the Interactions API on Gemini and Vertex.
+- Opt-in Interactions route for Gemini `generate_music()`, with multi-turn `lyria-4` editing through `previous_interaction_id`.
+- Beta Azure OpenAI `images()` client and a `gpt-image-2.6-sunburst` catalog entry.
+- Experimental OpenRouter image, video, music and transcription clients, and Ollama speech and transcription, with catalog entries.
 
 ### Changed
 
@@ -85,6 +100,10 @@ Related documents:
 - Profiled Azure GPT-6 deployments request `reasoning.encrypted_content`.
 - Published GPT-6 models reject `max_tokens` above 128,000. `gpt-6-cyber` rejects `api_mode="chat"`.
 - Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra` deployments reject undocumented reasoning efforts and request `reasoning.encrypted_content`.
+- `qwen-audio-3*` and later IDs passed to Qwen `speech_model()` and `transcription_model()` use their documented DashScope APIs. `qwen3-asr-flash` and `qwen3-tts-flash` now name their cataloged replacements.
+- Later Gemini media IDs, such as `gemini-live-2` or `gemini-transcribe-2`, inherit the contract of their family. Live-only IDs in those families now raise `UnsupportedFeatureError` on text routes.
+- `gemini-live-duplex-1` reports `vision=True`.
+- OpenRouter speech models outside `openai/*` and `google/lyria*` use `/audio/speech`, which defaults to PCM. Pass `response_format` in place of `provider_options["audio"]`.
 
 ### Fixed
 
@@ -131,6 +150,7 @@ Related documents:
 - OpenAI replays encrypted reasoning before the output it produced and keeps each message `phase`. Azure, OpenRouter, Meta, Qwen, vLLM and Ollama no longer drop reasoning between turns, and streamed turns keep it too.
 - Anthropic `thinking.block_binding` combines with `reasoning=`. Replayed tool blocks keep `server_name` and non-default `caller`.
 - Gemini and Vertex models without a profile no longer drop `provider_options["generationConfig"]`.
+- `realtime_model("gpt-live-*")` connects to `/live/sessions` instead of the Realtime endpoint.
 
 ### Deprecated
 

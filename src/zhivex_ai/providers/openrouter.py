@@ -21,6 +21,7 @@ from ..types import (
     ToolChoiceName,
 )
 from ._chat_completions import ChatCompletionsResultMixin, chat_messages
+from ._openrouter_media import install_openrouter_media
 from .base import create_provider_bundle
 from .openai_compat import create_openai_compatible_provider
 
@@ -223,7 +224,9 @@ def create_openrouter(
 
     native.language_model_factory = language_model
     native.embedding_model_factory = _exclude_sol(native.embedding_model_factory)
+    install_openrouter_media(native, api_key=resolved_key, base_url=base_url, fetch=fetch or default_fetch)
     native.speech_model_factory = _exclude_sol(native.speech_model_factory)
+    native.transcription_model_factory = _exclude_sol(native.transcription_model_factory)
     return create_provider_bundle(
         name="openrouter",
         native=native,
@@ -237,7 +240,7 @@ def create_openrouter(
             embeddings=True,
             grounding=False,
             retrieval=True,
-            transcription=False,
+            transcription=True,
             speech=True,
             portable_badge=False,
             tier="native-only",

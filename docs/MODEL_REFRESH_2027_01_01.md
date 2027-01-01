@@ -18,7 +18,7 @@ This refresh adds the models released in late December 2026, records announced r
 | [Qwen](https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b) | `qwen4-35b-a3b` | Uses the Qwen4 route. Regional pricing stays application-owned. |
 | [Meta](https://dev.meta.ai/docs/pricing-rate-limits) | `muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0` | Wonder is in preview. Ember 1.0 has long-context rates above 200K input tokens. |
 
-Catalog-only additions: OpenAI `text-embedding-3-small` and `text-embedding-3-large`, Gemini `gemini-embedding-2` and `gemini-embedding-001`, and Azure `gpt-image-2.6-flare`. The Gemini Embedding 2 rate covers text input.
+Catalog-only additions: OpenAI `text-embedding-3-small` and `text-embedding-3-large`, and Gemini `gemini-embedding-2` and `gemini-embedding-001`. Azure `gpt-image-2.6-flare` and `gpt-image-2.6-sunburst` work through the [Azure images client](providers/media.md#azure-openai-images-beta). The Gemini Embedding 2 rate covers text input.
 
 The GPT-6.2 Cyber model page lists structured outputs and prompt caching. The SDK also allows streaming and reasoning effort, and applies the GPT-6.2 effort and sampling checks. Use `native.responses()` to send raw requests outside this profile. Healthcare and law configurations have no catalog pricing because OpenAI publishes only promotional rates for them.
 
@@ -71,6 +71,7 @@ Pass `result.messages` back unchanged on the next turn. The SDK replays reasonin
 | Qwen | The item ID and summary. Qwen4 replays the item unchanged. |
 | vLLM | Reasoning text as one `reasoning_text` entry. |
 | Ollama | Reasoning text as one summary entry. |
+| DeepSeek Responses | Reasoning text merged into one `reasoning_text` entry ahead of the turn. DeepSeek merges adjacent items into one assistant message, and the stored form also works on Chat Completions. |
 
 The `phase` is stored in `TextPart.provider_metadata["phase"]`. Streams emit a `responses_layout` provider data event that `stream_text` consumes when it assembles history. Replayed reasoning is billed as input, and stored history grows by the size of the encrypted items. Drop reasoning parts from older turns to reduce either cost.
 
@@ -143,7 +144,7 @@ The gateway uses declared capabilities ahead of catalog entries and the vision h
 
 Run `python scripts/check_catalog_freshness.py --retirements` to list active entries retiring within `--within-days` or already past their date.
 
-- [Qwen](https://www.alibabacloud.com/help/en/model-studio/model-depreciation) retired `qwen3-coder-plus`, `qwen3-tts-instruct-flash` and its snapshot, and `qwen3-asr-flash-2026-02-10` on October 10, 2026. `qwen3.5-plus` retires on January 19, 2027, and `qwen-plus`, `qwen-flash`, `qwen3-coder-flash`, `qwen3-asr-flash`, `qwen3-asr-flash-realtime` and `qwen3-tts-flash` on March 1, 2027. Replacements outside the catalog are left unset: `qwen-audio-3.1-asr-flash` and `qwen-audio-3.1-tts-flash` for the March audio models, and `fun-asr` and `cosyvoice-v3.5-plus` for the October ones.
+- [Qwen](https://www.alibabacloud.com/help/en/model-studio/model-depreciation) retired `qwen3-coder-plus`, `qwen3-tts-instruct-flash` and its snapshot, and `qwen3-asr-flash-2026-02-10` on October 10, 2026. `qwen3.5-plus` retires on January 19, 2027, and `qwen-plus`, `qwen-flash`, `qwen3-coder-flash`, `qwen3-asr-flash`, `qwen3-asr-flash-realtime` and `qwen3-tts-flash` on March 1, 2027. `qwen3-asr-flash` and `qwen3-tts-flash` point to `qwen-audio-3.1-asr-flash` and `qwen-audio-3.1-tts-flash`. The replacement for `qwen3-asr-flash-realtime` is unset, as are the uncataloged `fun-asr` and `cosyvoice-v3.5-plus` for the October models.
 - [Azure](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule) retires `gpt-image-1.5` and `gpt-image-2` on March 1, 2027. Both are deprecated in favor of `gpt-image-2.6-flare`. `gpt-6.1-terra` retires on October 26, 2027, and `gpt-6-sol`, `gpt-6-luna` and `gpt-6.1-sol` on March 11, 2028.
 - `deepseek-chat` now points to `deepseek-flash`.
 - Kimi has not published a fixed retirement date for the K2 series.

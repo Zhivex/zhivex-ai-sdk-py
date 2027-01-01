@@ -221,6 +221,7 @@ files = [
   "src/zhivex_ai/providers/_qwen_realtime.py",
   "src/zhivex_ai/providers/_qwen_rerank.py",
   "src/zhivex_ai/experimental/qwen.py",
+  "src/zhivex_ai/experimental/media.py",
   "src/zhivex_ai/providers/vertex.py",
   "src/zhivex_ai/providers/vllm.py",
   "tests/typecheck_agent_dx.py",

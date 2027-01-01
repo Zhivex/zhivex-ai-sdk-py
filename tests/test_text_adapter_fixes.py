@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from tests.test_deepseek_responses_tools import answer, deepseek
 from tests.test_gemini_4 import client, json_response, segment, sse
 from tests.test_model_families import chat, claude, lookup_tools, responses
 from tests.test_realtime import FakeRealtimeConnection
@@ -234,3 +235,18 @@ async def test_vllm_realtime_utterances_and_limits():
     with pytest.raises(ValidationError):
         await session.send_audio(AudioFrame(data=b"\x00\x01", media_type="audio/pcm", sample_rate_hz=24000))
     await session.aclose()
+
+
+async def test_deepseek_responses_file_inputs_and_reasoning_rules():
+    provider, http = deepseek(*[answer()] * 3)
+    model = provider("deepseek-flash")
+    await generate_text(model=model, messages=attach(FilePart(file_id="file-api-1")))
+    assert http.last["json"]["input"][0]["content"] == [{"type": "input_file", "file_id": "file-api-1"}]
+    await generate_text(model=model, messages=attach(FilePart(data="AA==", media_type="image/png", filename="a.png")))
+    assert http.last["json"]["input"][0]["content"] == [
+        {"type": "input_image", "image_url": "data:image/png;base64,AA=="}]
+    await generate_text(model=provider("deepseek-v4-pro"), prompt="q", tools=lookup_tools([]), tool_choice="auto",
+                        reasoning=ReasoningConfig(effort="low"))
+    assert http.last["json"]["reasoning"] == {"effort": "low"}
+    with pytest.raises(ValidationError, match="393216"):
+        await generate_text(model=model, prompt="q", max_tokens=400_000)

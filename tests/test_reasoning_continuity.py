@@ -12,6 +12,7 @@ from zhivex_ai import (
     ReasoningConfig,
     create_anthropic,
     create_azure_openai,
+    create_deepseek,
     create_meta,
     create_openai,
     create_qwen,
@@ -221,6 +222,24 @@ async def test_openrouter_chat_replays_reasoning_details(streaming):
     assert fetch.await_args.kwargs["json_body"]["messages"][1]["reasoning_details"] == details
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_deepseek_responses_replays_reasoning(streaming):
+    thought = reasoning("vllm")
+    fetch = AsyncMock(side_effect=[reply([thought, FUNCTION], streaming),
+                                   reply([reasoning("vllm", 2), message("Done.")], streaming),
+                                   reply([message("ok")], False)])
+    model = create_deepseek(api_key="test", fetch=fetch, api_mode="responses")("deepseek-flash")
+    result = await run(streaming, model=model, prompt="q", tools=lookup_tools([]), max_steps=2)
+    sent = fetch.await_args_list[1].kwargs["json_body"]["input"]
+    assert shape(sent) == ["message", "reasoning", "function_call", "function_call_output"]
+    assert sent[1]["content"] == thought["content"]
+    stored = deserialize_messages(json.loads(json.dumps(serialize_messages(result.messages))))
+    await generate_text(model=model, messages=[*stored, user("again")])
+    sent = fetch.await_args.kwargs["json_body"]["input"]
+    assert shape(sent)[-3:] == ["reasoning", "message", "message"]
+    assert sent[-3]["content"] == [{"type": "reasoning_text", "text": "think 2"}]
+
+
 BINDING = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
 BETA = "thinking-binding-controls-2026-08-01"
 
@@ -320,6 +339,19 @@ async def test_gemini_store_overrides_and_scope():
     assert "store" not in fetch.await_args.kwargs["json_body"]
     with pytest.raises(ConfigurationError):
         client("gemini", fetch, store="no")
+
+
+async def test_gemini_store_default_skips_music_interactions():
+    from tests.media_fakes import FakeHTTP
+    from tests.test_google_media import candidate, interaction
+
+    audio = {"inlineData": {"mimeType": "audio/mpeg", "data": "YQ=="}}
+    http = FakeHTTP(candidate(audio), interaction({"type": "audio", "mime_type": "audio/mp3", "data": "YQ=="}))
+    media = client("gemini", http).media()
+    await media.generate_music(prompt="Jazz", model="lyria-4")
+    assert http.last["url"].endswith(":generateContent") and http.last["json"]["store"] is False
+    await media.generate_music(prompt="Jazz", model="lyria-4", provider_options={"api_mode": "interactions"})
+    assert http.last["url"].endswith("/interactions") and "store" not in http.last["json"]
 
 
 def test_openrouter_chat_reasoning_is_redacted():

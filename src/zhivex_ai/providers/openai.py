@@ -35,6 +35,7 @@ from ._native_sessions import OpenAIAgentSessionsClient, OpenAILiveClient
 from ._gpt6_limits import is_gpt6_cyber_v1
 from ._model_families import gpt6_base, gpt6_kind
 from ._openai_astra63 import ASTRA_63
+from ._openai_media import install_openai_media
 from ._openai_gpt6 import OpenAIGpt6LanguageModel
 from .base import ProviderBundle, create_provider_bundle
 from .openai_compat import (
@@ -705,6 +706,8 @@ def create_openai(
         ),
     )
     default_language_model = native.language_model_factory
+    install_openai_media(native, api_key=resolved_key, base_url=base, fetch=requester,
+                         realtime_url=realtime_url, connection_factory=realtime_connection_factory)
 
     def language_model(model_id: str) -> LanguageModel:
         model = default_language_model(model_id)
