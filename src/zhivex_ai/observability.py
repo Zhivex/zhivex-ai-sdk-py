@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from collections import OrderedDict, deque
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from ._tracing import event_run_id
 from .agent_evaluation import AgentRunSnapshot, create_agent_run_snapshot, replay_agent_run
 from .agent_state import AgentRunState, AgentRunStore
 from .catalog import ModelCatalog
+from .errors import ValidationError
 from .types import TokenUsage
 
 
@@ -19,11 +22,25 @@ _OTEL_ATTRIBUTES = frozenset({
 })
 
 
+# The only attributes whose OpenTelemetry convention is a string array.
+_OTEL_LIST_ATTRIBUTES = frozenset({"gen_ai.response.finish_reasons"})
+_OTEL_MAX_LIST_ITEMS = 16
+
+
 def _safe_otel_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
     # Callers own the approved names/IDs. Never export arbitrary metadata or payloads.
-    return {key: value for key, value in attributes.items()
-            if key in _OTEL_ATTRIBUTES and isinstance(value, (str, bool, int, float))
-            and (not isinstance(value, str) or len(value) <= 128)}
+    safe: dict[str, Any] = {}
+    for key, value in attributes.items():
+        if key not in _OTEL_ATTRIBUTES:
+            continue
+        if isinstance(value, (str, bool, int, float)):
+            if not isinstance(value, str) or len(value) <= 128:
+                safe[key] = value
+        elif key in _OTEL_LIST_ATTRIBUTES and isinstance(value, (list, tuple)):
+            items = [item for item in value[:_OTEL_MAX_LIST_ITEMS] if isinstance(item, str) and len(item) <= 128]
+            if items:
+                safe[key] = items
+    return safe
 
 
 @dataclass(slots=True)
@@ -117,6 +134,8 @@ class AgentTraceArtifact:
     started_at_ms: int | None = None
     finished_at_ms: int | None = None
     duration_ms: int | None = None
+    # None marks artifacts created before this count was recorded.
+    tool_errors: int | None = None
 
 
 @dataclass(slots=True)
@@ -165,27 +184,75 @@ class HierarchicalAgentTrace:
 
 
 class AgentTraceCollector:
-    def __init__(self) -> None:
-        self._events: dict[str, list[dict[str, Any]]] = {}
+    """Bounded in-memory collector of agent events grouped by run."""
+
+    def __init__(
+        self,
+        *,
+        max_runs: int | None = 100,
+        max_events_per_run: int | None = 4096,
+        run_id: str | None = None,
+    ) -> None:
+        for name, limit in (("max_runs", max_runs), ("max_events_per_run", max_events_per_run)):
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValidationError(f"{name} must be a positive integer or None.")
+        self._max_runs = max_runs
+        self._max_events_per_run = max_events_per_run
+        self._run_id = run_id
+        self._last_run_id: str | None = None
+        self._events: OrderedDict[str, deque[dict[str, Any]]] = OrderedDict()
+        self.events_dropped = 0
+
+    def _resolve_run_id(self, event: Any) -> str:
+        if self._run_id:
+            return self._run_id
+        run_id = getattr(event, "run_id", None) or event_run_id.get()
+        if not run_id:
+            run_id = getattr(getattr(event, "checkpoint", None), "run_id", None)
+        if not run_id:
+            run_id = getattr(getattr(event, "error", None), "run_id", None)
+        if run_id:
+            self._last_run_id = str(run_id)
+        # Events replayed outside the runtime follow the latest known run.
+        return self._last_run_id or "unknown"
 
     async def __call__(self, event: Any) -> None:
-        run_id = str(getattr(event, "run_id", "") or "unknown")
-        self._events.setdefault(run_id, []).append({"type": getattr(event, "type", event.__class__.__name__), "event": event})
+        run_id = self._resolve_run_id(event)
+        events = self._events.get(run_id)
+        if events is None:
+            events = self._events[run_id] = deque(maxlen=self._max_events_per_run)
+            if self._max_runs is not None and len(self._events) > self._max_runs:
+                _, evicted = self._events.popitem(last=False)
+                self.events_dropped += len(evicted)
+        else:
+            self._events.move_to_end(run_id)
+            if events.maxlen is not None and len(events) == events.maxlen:
+                self.events_dropped += 1
+        events.append({"type": getattr(event, "type", event.__class__.__name__), "event": event})
 
     def get_events(self, run_id: str | None = None) -> list[dict[str, Any]]:
         if run_id is not None:
-            return list(self._events.get(run_id, []))
+            return list(self._events.get(run_id, ()))
         return [event for events in self._events.values() for event in events]
 
     def reset(self, run_id: str | None = None) -> None:
         if run_id is None:
             self._events.clear()
+            self._last_run_id = None
+            self.events_dropped = 0
             return
         self._events.pop(run_id, None)
+        if self._last_run_id == run_id:
+            self._last_run_id = None
 
 
-def create_agent_trace_collector() -> AgentTraceCollector:
-    return AgentTraceCollector()
+def create_agent_trace_collector(
+    *,
+    max_runs: int | None = 100,
+    max_events_per_run: int | None = 4096,
+    run_id: str | None = None,
+) -> AgentTraceCollector:
+    return AgentTraceCollector(max_runs=max_runs, max_events_per_run=max_events_per_run, run_id=run_id)
 
 
 def create_agent_trace_artifact(
@@ -245,6 +312,7 @@ def create_agent_trace_artifact(
         started_at_ms=state.started_at_ms,
         finished_at_ms=state.finished_at_ms,
         duration_ms=duration_ms,
+        tool_errors=sum(1 for result in state.tool_results if result.is_error),
     )
 
 
@@ -308,7 +376,11 @@ def summarize_agent_trace(state_or_trace: AgentRunState | AgentTraceArtifact, *,
             steps=len(state_or_trace.steps),
             child_runs=len(state_or_trace.child_runs),
             tool_calls=sum(len(step.tool_calls) for step in state_or_trace.steps),
-            tool_errors=0,
+            tool_errors=(
+                state_or_trace.tool_errors
+                if state_or_trace.tool_errors is not None
+                else sum(1 for step in state_or_trace.steps if step.error and step.tool_calls)
+            ),
             usage=usage,
             cost=cost,
             error=state_or_trace.error,
