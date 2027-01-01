@@ -16,6 +16,7 @@ from _bootstrap import load_dotenv_if_available
 load_dotenv_if_available()
 
 from zhivex_ai import FilePart, ModelMessage, ReasoningConfig, TextPart, create_deepseek, generate_object, generate_text, hosted_tool  # noqa: E402
+from zhivex_ai.experimental.media import deepseek_tools  # noqa: E402
 
 
 class ProviderSummary(BaseModel):
@@ -27,7 +28,8 @@ class ProviderSummary(BaseModel):
 
 
 async def main() -> None:
-    deepseek = create_deepseek()
+    # The Beta Responses route sends a native JSON Schema for structured output.
+    deepseek = create_deepseek(api_mode="responses" if os.getenv("DEEPSEEK_API_MODE") == "responses" else "chat")
     model_id = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
     model = deepseek.native.language_model(model_id)
 
@@ -64,6 +66,11 @@ async def main() -> None:
         reasoning=ReasoningConfig(effort="none"),
     )
     print("structured:", structured.object.model_dump())
+
+    if os.getenv("DEEPSEEK_SEARCH") == "1":
+        found = await deepseek_tools(deepseek).search("DeepSeek release notes", count=3)
+        for hit in found.results:
+            print("search:", hit.get("title"), hit.get("url"))
 
 
 if __name__ == "__main__":

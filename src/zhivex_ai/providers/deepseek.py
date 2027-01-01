@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 import json
 import os
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
@@ -39,6 +39,8 @@ from ..types import (
     ToolChoiceName,
     ToolResultPart,
 )
+from ..realtime import RealtimeConnectionFactory
+from ._deepseek_tools import install_deepseek_tools
 from ._deepseek_files import DeepSeekFilesClient, deepseek_file_content
 from ._model_families import is_later_deepseek
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
@@ -797,6 +799,8 @@ def create_deepseek(
     api_key: str | None = None,
     base_url: str | None = None,
     fetch: Fetcher | None = None,
+    api_mode: Literal["chat", "responses"] = "chat",
+    realtime_connection_factory: RealtimeConnectionFactory | None = None,
 ) -> ProviderBundle:
     resolved_key = api_key or os.getenv("DEEPSEEK_API_KEY")
     if not resolved_key:
@@ -830,6 +834,8 @@ def create_deepseek(
             base_url=resolved_base_url.removesuffix("/beta"), fetch=requester,
         ),
     )
+    install_deepseek_tools(native, api_key=resolved_key, base_url=resolved_base_url, fetch=requester,
+                           api_mode=api_mode, connection_factory=realtime_connection_factory)
     return create_provider_bundle(
         name="deepseek",
         native=native,

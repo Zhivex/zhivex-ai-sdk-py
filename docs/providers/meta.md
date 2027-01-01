@@ -54,7 +54,7 @@ The following implemented surfaces remain Beta and do not inherit Tier-1 stabili
 - hosted tools and multimodal/native input extras
 - other Muse Spark versions or model routes
 
-Embeddings, speech output, transcription, grounding, Realtime, image generation, and video generation are not claimed. Muse Glimmer and Llama 4 remain open-weight/host routes rather than direct Meta Model API models and are outside this promotion.
+Embeddings, speech output and grounding are not claimed. Transcription, Realtime, image generation, video generation and segmentation are Beta native features; see the [media guide](media.md#meta-media-beta). Muse Glimmer and Llama 4 remain open-weight/host routes rather than direct Meta Model API models and are outside this promotion.
 
 ## Model and privacy boundary
 

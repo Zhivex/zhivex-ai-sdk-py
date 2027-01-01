@@ -209,3 +209,13 @@ The gateway records `"content-filter"` results as refusals. `GatewayConfig.strea
 `TokenUsage` adds `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` as trailing optional fields that default to `None`. Existing constructors and persisted payloads keep working, and older readers ignore the extra keys. `dataclasses.asdict(usage)` now returns six keys. `TokenPricing` adds two trailing optional cache rates.
 
 `input_tokens` and `output_tokens` are inclusive on every provider. For Gemini and Vertex, `output_tokens` now includes thinking tokens. For Anthropic and Bedrock, `input_tokens` and `total_tokens` now include cached input. To recover the earlier exclusive counts, subtract `reasoning_tokens` from Gemini `output_tokens`, or subtract `cached_input_tokens` and `cache_write_input_tokens` from Anthropic and Bedrock `input_tokens`. Usage stored before this change keeps its original counts.
+
+## Media migration
+
+OpenAI `gpt-realtime-*` IDs passed to `speech_model()` now use the Realtime API, which needs the `realtime` extra and returns WAV by default. Legacy TTS IDs keep their route. `gpt-live-*` IDs passed to `realtime_model()` now use `/live/sessions`. See the [media guide](docs/providers/media.md).
+
+`qwen-audio-3*` and later IDs now use the DashScope media APIs, whose `provider_options` differ from Qwen3-TTS and Qwen3-ASR. Older IDs keep their routes.
+
+DeepSeek keeps Chat Completions by default. `create_deepseek(api_mode="responses")` opts into the Responses route, which rejects strict tools, prefix completion and Chat-only options such as `stop`.
+
+OpenRouter speech for dedicated TTS models now uses `/audio/speech` and defaults to PCM; replace `provider_options["audio"]["format"]` with `response_format`. `openai/*` and `google/lyria*` keep the previous route. Later Gemini media IDs inherit their family contract, so a live-only ID such as `gemini-live-2` is rejected on text routes.

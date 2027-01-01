@@ -20,6 +20,7 @@ class DocsOnboardingTests(TestCase):
             "zhivex_ai.experimental.realtime",
             "zhivex_ai.experimental.qwen",
             "zhivex_ai.experimental.gemini",
+            "zhivex_ai.experimental.media",
             "zhivex_ai.integrations",
             "zhivex_ai.integrations.protocols",
             "zhivex_ai.integrations.responses",

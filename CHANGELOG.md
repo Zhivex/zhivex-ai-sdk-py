@@ -34,6 +34,20 @@ Related documents:
 - `create_agent_trace_collector(...)` accepts `max_runs`, `max_events_per_run` and `run_id`, and reports `events_dropped`. `AgentTraceArtifact` records `tool_errors`.
 - Added the DeepSeek [Files API client](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections) at `provider.files()` and `FilePart(file_id=...)` input on `deepseek-flash`.
 - Qwen4 accepts PDF input. Claude Haiku 5.5 accepts `reasoning.effort="none"`. vLLM maps `reasoning.budget_tokens` to `thinking_token_budget`.
+- `generate_speech` synthesizes with `gpt-realtime-2.1-mini` and other GPT Realtime models over the Realtime API, replacing the OpenAI TTS models that shut down on 2027-01-06. See the [media guide](docs/providers/media.md).
+- `gpt-transcribe` support and catalog entry, with `languages[]` and `keywords[]` encoding.
+- Beta `zhivex_ai.experimental.media` namespace with an OpenAI custom voices client and a normalized GPT-Live session.
+- OpenAI `images().edit()` uploads PNG bytes passed as `extra_body["markup"]`.
+- Qwen Audio 3.x and 4 speech, transcription, streaming recognition, realtime and Live support through the DashScope APIs, with catalog entries. See the [media guide](docs/providers/media.md#qwen-media-beta).
+- Qwen `images()` and `videos()` clients for Qwen-Image, HappyWan and Wan 3.0, and the Beta `qwen_tasks()` client for asynchronous media tasks.
+- Meta `images()`, `videos()`, transcription and realtime support for Muse Image, Muse Video, Muse Voice Transcribe and Muse Realtime Voice, plus the Beta `meta_segmentation()` client. See the [media guide](docs/providers/media.md#meta-media-beta).
+- Opt-in DeepSeek Responses route through `create_deepseek(api_mode="responses")`, with native JSON Schema output, and a raw `responses()` client.
+- Beta `deepseek_tools()` client for DeepSeek Search, Fetch, OCR, ASR and TTS.
+- Gemini and Vertex live sessions accept video frames through the Beta `GeminiLiveSession.send_image()`. See the [media guide](docs/providers/media.md#gemini-and-vertex-media-beta).
+- `videos()` generates Gemini Omni video over the Interactions API on Gemini and Vertex.
+- Opt-in Interactions route for Gemini `generate_music()`, with multi-turn `lyria-4` editing through `previous_interaction_id`.
+- Beta Azure OpenAI `images()` client and a `gpt-image-2.6-sunburst` catalog entry.
+- Experimental OpenRouter image, video, music and transcription clients, and Ollama speech and transcription, with catalog entries.
 
 ### Changed
 
@@ -74,6 +88,10 @@ Related documents:
 - OpenRouter `openai/gpt-6.2-sol` uses native structured output by default and sets `provider.require_parameters` for JSON requests. Pass `mode="prompted"` to keep the previous behavior.
 - Ollama no longer sends `tool_choice` or `parallel_tool_calls`. `"none"` withholds tools, and required or named tool choice raises `UnsupportedFeatureError`.
 - vLLM realtime is transcription-only. It rejects text, tools, audio output, browser tokens and audio other than mono 16 kHz PCM16.
+- `qwen-audio-3*` and later IDs passed to Qwen `speech_model()` and `transcription_model()` use their documented DashScope APIs. `qwen3-asr-flash` and `qwen3-tts-flash` now name their cataloged replacements.
+- Later Gemini media IDs, such as `gemini-live-2` or `gemini-transcribe-2`, inherit the contract of their family. Live-only IDs in those families now raise `UnsupportedFeatureError` on text routes.
+- `gemini-live-duplex-1` reports `vision=True`.
+- OpenRouter speech models outside `openai/*` and `google/lyria*` use `/audio/speech`, which defaults to PCM. Pass `response_format` in place of `provider_options["audio"]`.
 
 ### Fixed
 
@@ -117,6 +135,7 @@ Related documents:
 - `create_ollama(base_url="https://ollama.com/v1")` reads `OLLAMA_API_KEY`.
 - OpenRouter Responses forwards `tool_choice="required"`.
 - Responses streams emit `response.reasoning_text.delta` and `.done` as provider data events.
+- `realtime_model("gpt-live-*")` connects to `/live/sessions` instead of the Realtime endpoint.
 
 ### Deprecated
 
