@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal, TypeVar
 
+from ._sse import is_truncated_stream_error
 from ._streaming import Broadcast, OwnedStream
 from .catalog import ModelAvailability, ModelCatalog, ModelCatalogEntry, RecommendedUse
 from .errors import (
@@ -624,6 +625,10 @@ def _normalize_error(error: Exception) -> GatewayError:
         # A timed-out read is not retried by adapters, but the gateway treats
         # every attempt timeout as transient.
         return GatewayError(str(error), error.retryable or error.timed_out)
+    if is_truncated_stream_error(error):
+        # A cleanly closed but unfinished stream is the same transient failure
+        # as a dropped connection. Committed streams are never retried.
+        return GatewayError(str(error), True)
     if isinstance(error, ProviderResponseError):
         return GatewayError(str(error), False)
     if isinstance(error, OSError):
@@ -705,7 +710,7 @@ def _attempt_error_type(error: Exception) -> _GatewayAttemptErrorType:
         return "provider_http_error"
     if isinstance(error, ProviderConnectionError):
         return "timeout" if error.timed_out else "transport_error"
-    if isinstance(error, OSError):
+    if isinstance(error, OSError) or is_truncated_stream_error(error):
         return "transport_error"
     if isinstance(error, GatewayError):
         return "gateway_error"

@@ -27,6 +27,7 @@ Related documents:
 
 ### Changed
 
+- The gateway retries streams that end without a terminal event before any output is committed, matching dropped connections, and records them as `transport_error`.
 - Package metadata now declares the MIT license as a PEP 639 SPDX expression (`License-Expression: MIT`) and omits the deprecated license classifier. The license terms are unchanged.
 - `apply_safety_policy_to_agent(...)` now combines its approval policy with the agent's existing one. Both must approve, and a denial wins over a suspension. To keep a single policy, pass `approval=False` or assign `agent.approval_policy` afterwards. To let an existing policy decide for specific tools, list them in `ApprovalPolicyOptions(allow_tool_names=[...])`.
 - The `review_sensitive` preset now suspends sensitive tool calls for human review when the agent has a `run_store`. Without a run store, and for provider-managed approvals, it still denies. Use `preset="locked_down"` or `deny_tool_names` to keep denying.

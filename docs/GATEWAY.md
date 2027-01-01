@@ -43,6 +43,8 @@ With this setting, a missing adapter raises `GatewayError` instead of silently m
 
 Gateway routing returns generated refusals by default. When a provider returns `finish_reason="refusal"` or `"content-filter"`, or a `provider_finish_reason` that maps to either, the attempt is recorded with `ok=False`, `reason="provider_refusal"`, and `error_type="refusal"`, while the refusal response is returned from the selected target. Set `GatewayConfig(fallback_on_refusal=True)` to explicitly retry refusals on fallback models. This covers OpenAI refusals and content filters, Gemini safety stops and blocked prompts, and Anthropic refusals. In streams with this option enabled, provider metadata received before any output is held until the outcome is known.
 
+A stream that closes without its terminal event before any output is committed is treated like a dropped connection: the attempt is retryable and recorded with `error_type="transport_error"`. After output has been committed, the error reaches the caller.
+
 ## Stream retention
 
 Set `GatewayConfig(adapters=adapters, stream_buffer_size=4096)` for a shared replay limit. A positive integer on `gateway.stream_text(...)` or `gateway.stream_object(...)` overrides the configured limit. Passing `None` inherits the config, whose default enables full replay. A reader that falls behind receives `ValidationError`. Awaiting `collect()` remains independent of replay.

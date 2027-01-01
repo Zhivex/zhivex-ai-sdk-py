@@ -12,7 +12,7 @@ from copy import deepcopy
 from typing import Any
 
 from .._http import ResponseLike
-from .._sse import decode_sse_json, parse_sse
+from .._sse import decode_sse_json, mark_truncated, parse_sse
 from ..errors import ValidationError
 from ..messages import _resolve_finish_reason, normalize_finish_reason
 from ..types import (
@@ -245,9 +245,9 @@ class ChatCompletionsResultMixin(ABC):
                 if close is not None:
                     await close()
             if finish is None:
-                raise ValidationError(
+                raise mark_truncated(ValidationError(
                     f"{self.provider} Chat Completions stream ended without a finish reason."
-                )
+                ))
             for call in _validated_calls(calls.values(), self.provider, finish):
                 yield StreamToolCallEvent(tool_call=call)
             yield StreamFinishEvent(

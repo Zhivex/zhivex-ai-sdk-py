@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import decode_sse_json, parse_sse, truncated_stream_error
+from .._sse import decode_sse_json, mark_truncated, parse_sse, truncated_stream_error
 from ..errors import (
     ConfigurationError,
     ProviderHTTPError,
@@ -2923,7 +2923,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                 async for event in parse_sse(lines):
                     if event.data == "[DONE]":
                         if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
-                            raise ZhivexAIError("Responses stream ended without a terminal event.")
+                            raise mark_truncated(ZhivexAIError("Responses stream ended without a terminal event."))
                         if not terminal:
                             raise truncated_stream_error(self.provider)
                         return
@@ -3043,7 +3043,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                             # The terminal output is authoritative. Never dispatch a replayed frame.
                             return
                 if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
-                    raise ZhivexAIError("Responses stream ended without a terminal event.")
+                    raise mark_truncated(ZhivexAIError("Responses stream ended without a terminal event."))
                 if not terminal:
                     raise truncated_stream_error(self.provider)
             finally:

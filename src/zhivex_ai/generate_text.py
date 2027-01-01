@@ -9,6 +9,7 @@ from typing import Any, cast
 from ._agent_budget import before_model, after_model, before_tool, after_tool
 from ._agent_contracts import GuardrailTripwireTriggered
 from ._tool_execution import _invoke_tool_callable_async, tool_idempotency_key
+from ._sse import mark_truncated
 from ._streaming import Broadcast, DEFAULT_STREAM_BUFFER_SIZE, OwnedStream
 from ._computer_execution import computer_effect_scope
 from .errors import (
@@ -737,9 +738,9 @@ def stream_text(
                     if not finished:
                         if stream_error is not None:
                             raise stream_error
-                        raise ParseError(
+                        raise mark_truncated(ParseError(
                             f'Stream from "{model.provider}/{model.model_id}" ended without a finish event.'
-                        )
+                        ))
 
                     response_messages = [ModelMessage(role="assistant", parts=assistant_parts)] if assistant_parts else []
                     response = GenerateResult(

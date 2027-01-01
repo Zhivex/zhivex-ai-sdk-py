@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from .errors import ParseError, ProviderResponseError, _provider_json_error
 
@@ -60,6 +60,19 @@ async def parse_sse(lines: AsyncIterable[str], *, max_event_bytes: int = DEFAULT
         yield SSEEvent(event=event_name, data="\n".join(data_lines))
 
 
+_E = TypeVar("_E", bound=Exception)
+
+
+def mark_truncated(error: _E) -> _E:
+    """Tag an error as a premature stream end while keeping its public type."""
+    error._zhivex_truncated_stream = True  # type: ignore[attr-defined]
+    return error
+
+
+def is_truncated_stream_error(error: BaseException) -> bool:
+    return getattr(error, "_zhivex_truncated_stream", False) is True
+
+
 def truncated_stream_error(provider: str) -> ParseError:
     """Build the error for a provider stream that closed before completing."""
-    return ParseError(f"{provider} stream ended without a terminal event.")
+    return mark_truncated(ParseError(f"{provider} stream ended without a terminal event."))
