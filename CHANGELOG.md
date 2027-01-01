@@ -28,6 +28,10 @@ Related documents:
 - Added [20 catalog routes](docs/MODEL_REFRESH_2027_01_01.md), including Gemini Helium, Kimi K3.2 Flash, Claude Opus and Sonnet 5.6, GPT-6.2 Cyber, GPT-6 Astra healthcare and law configurations, GPT-Live 1.2, Qwen4 35B A3B, Muse Wonder and Ember, Vertex Live Translate 4, and direct OpenAI and Gemini embeddings.
 - Added optional `ModelCatalogEntry.retirement_date` and an opt-in `--retirements` check in `scripts/check_catalog_freshness.py`.
 - Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
+- `zhivex serve` requires a bearer token when `ZHIVEX_SERVE_TOKEN` is set. `--auth-token-env` selects another environment variable.
+- UI message parsers accept `allowed_roles`, and UI message streams accept `error_mapper`.
+- `generate_text(...)` and `stream_text(...)` accept an optional `observer` and emit `zhivex.generate_text` and `zhivex.stream_text` spans.
+- `create_agent_trace_collector(...)` accepts `max_runs`, `max_events_per_run` and `run_id`, and reports `events_dropped`. `AgentTraceArtifact` records `tool_errors`.
 - Added the DeepSeek [Files API client](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections) at `provider.files()` and `FilePart(file_id=...)` input on `deepseek-flash`.
 - Qwen4 accepts PDF input. Claude Haiku 5.5 accepts `reasoning.effort="none"`. vLLM maps `reasoning.budget_tokens` to `thinking_token_budget`.
 - `create_anthropic(prefix_mismatch_behavior=...)` sets [Claude thinking block binding](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding) on portable and native models. The SDK adds the required beta header.
@@ -60,6 +64,13 @@ Related documents:
 - Anthropic requests without `max_tokens` use [16000 tokens](docs/providers/tier-1.md#defaults-and-content-mapping) on Claude Opus 4.7 and later or when thinking is enabled. Set `max_tokens=1024` to restore the previous limit.
 - The `Tier-1 provider certification` workflow builds a wheel from the dispatched `main` commit and binds `docs/provider-certification-current-policy.json` to it. Vertex certification defaults to the `global` location. The canary policy now expects `gemini-3.8-flash`, Vertex `gemini-4-hydrogen` and `deepseek-flash`.
 - GPT-Live certification runs and verifies `gpt-live-1.1`.
+- `parse_ui_message_request(...)`, `deserialize_ui_message(...)`, `from_ui_message(...)` and `from_ui_messages(...)` reject `system` and unknown roles. Add system instructions on the server, or pass `allowed_roles` for trusted input.
+- Malformed UI messages raise `ParseError`, and `from_ui_message(...)` raises `ValidationError` for rejected roles. Catch these in place of `JSONDecodeError`, `ValueError`, `KeyError` and `TypeError`.
+- `to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` send a generic error message to clients. Use `error_mapper` to choose a client-safe message and log the original error on the server.
+- `zhivex serve` refuses a non-loopback `--host` without a bearer token. Set `ZHIVEX_SERVE_TOKEN`, or pass `--allow-unauthenticated` behind an authenticating proxy.
+- `wrap_language_model(...)` applies middleware to streams. Cache hits are replayed as stream events and stream failures count toward the circuit breaker.
+- `create_circuit_breaker_middleware(...)` keeps separate state per provider and model. An open circuit raises `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError`.
+- `AgentTraceCollector` keeps the 100 most recent runs and 4096 events per run by default. Pass `None` for unlimited retention. Events without a `run_id` are grouped under their run.
 - DeepSeek applies one effort mapping to every model: `minimal` and `low` map to `low`, `medium` through `xhigh` to `high`. Previously `deepseek-v4-pro` sent `low` as `high` and `xhigh` as `max`. Known DeepSeek models reject `max_tokens` above 393216.
 - Unprofiled DeepSeek V4.1+ and Qwen4+ IDs inherit their [family contract](docs/MODEL_REFRESH_2027_01_01.md#family-based-fallback).
 - OpenRouter `openai/gpt-6.2-sol` uses native structured output by default and sets `provider.require_parameters` for JSON requests. Pass `mode="prompted"` to keep the previous behavior.
@@ -73,6 +84,9 @@ Related documents:
 
 ### Fixed
 
+- `observer=` on `generate_object(...)` and `stream_object(...)` opens a `zhivex.generate_object` or `zhivex.stream_object` span that fails on JSON parsing and schema validation errors.
+- `to_ui_message_stream(...)` emits an error chunk when a `stream_object(...)` result fails JSON parsing or schema validation.
+- Middleware now treats a stream that ends without a finish event as a `ParseError` failure, so telemetry reports `generate-error` and the circuit breaker counts it. The cache middleware also skips results with `finish_reason="error"`.
 - Gateway stream timeouts count Claude 5.6 output that the adapter holds until the stop reason is known.
 - Claude 5.6 streams keep hidden structured-output text blocks in the same form as `generate(...)`, so redaction policies cover them.
 - `to_sse_stream(...)` reports `retryable` for `ProviderConnectionError` and `ProviderResponseError` and names the public class of private error subclasses.
@@ -98,6 +112,12 @@ Related documents:
 - `deepseek-chat` now recommends `deepseek-flash` instead of the deprecated `deepseek-v4-flash`.
 - Gemini and Vertex send remote `ImagePart` URLs as `fileData`, strip data URL prefixes from `FilePart.data`, omit foreign `ProviderDataPart` history, and keep `thought` parts out of answers on every model.
 - Bedrock `tool_choice="none"` withholds tools. Earlier tool calls and results in the history are sent as text, because Converse rejects tool blocks without `toolConfig`.
+- `create_file_generate_cache(...)` restores messages, content parts and token usage as typed objects. Existing cache entries remain readable.
+- Wrapped portable models keep rejecting hosted tools and `provider_options`.
+- SSE and NDJSON parsing keep U+2028 and other Unicode separators inside JSON strings.
+- `collect_ui_message(...)` returns the latest assistant message of the turn when the last step ended with tool results.
+- OTel spans export `gen_ai.response.finish_reasons`.
+- `summarize_agent_trace(...)` reports tool errors for trace artifacts.
 - DeepSeek keeps thinking enabled with `tool_choice="auto"` or `"none"`. Only required and named tool choice disable it.
 - `gemini-4-hydrogen` follows long-decode continuations on Gemini and Vertex, up to 1,048,576 output tokens.
 - vLLM realtime sends the `session.update` and commit sequence the server expects and completes a response on `transcription.done`.

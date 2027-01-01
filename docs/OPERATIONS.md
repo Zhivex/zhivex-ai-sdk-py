@@ -39,6 +39,8 @@ Gateway routing exposes `max_retries`, `retry_backoff_ms`, `retryable`, `retry`,
 
 Use `create_circuit_breaker_middleware(...)` around expensive or flaky model calls. Record state transitions with provider, model, request ID, status, and failure count.
 
+One breaker instance can wrap several models. It keeps separate state for each provider and model and covers both generated and streamed calls. An open circuit raises `CircuitBreakerOpenError`, a `ZhivexAIError` that also subclasses `RuntimeError` and reports `retry_after_ms`.
+
 Circuit breakers should protect:
 
 - provider outages
@@ -113,7 +115,7 @@ Map SDK errors at your API boundary:
 - `ProviderConnectionError` -> upstream timeout when `timed_out`, otherwise unavailable upstream
 - `ProviderResponseError` -> invalid upstream response
 
-Do not return raw provider response bodies to end users. Log redacted provider error details with request ID and provider/model metadata.
+Do not return raw provider response bodies to end users. UI message streams send a generic error message by default. Log redacted provider error details with request ID and provider/model metadata.
 
 ## Related Guides
 

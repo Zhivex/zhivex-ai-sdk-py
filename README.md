@@ -1706,6 +1706,12 @@ These let you keep cross-cutting concerns outside provider adapters and applicat
 
 Use the file cache only on an application-owned local filesystem whose same-directory `os.replace(...)` is atomic. Cache keys are SHA-256-derived and cannot select paths, and POSIX readers use `O_NOFOLLOW` when available, but the configured directory must not be writable by untrusted users. Linux is the CI-validated support target for this cache; macOS uses the same local-filesystem path, while Windows and network/distributed mounts require deployment-specific atomicity and crash-recovery validation.
 
+`wrap_language_model(...)` keeps the portable contract of the wrapped model and runs the same middleware chain for `generate(...)` and `stream(...)`. During a stream, events reach the consumer as they arrive and `next()` resolves with the aggregated `GenerateResult` when the provider finishes. A result returned without calling `next()`, such as a cache hit, is replayed as stream events. Changes that custom middleware makes to the result after a live stream are not reflected in the events already sent. Streams read and fill the cache but are not coalesced. A stream that ends without a finish event raises `ParseError` from `next()`, so telemetry reports `generate-error` and the circuit breaker counts a failure. The cache skips those streams and results with `finish_reason="error"`.
+
+`create_circuit_breaker_middleware(...)` tracks failures separately for each provider and model. While a circuit is open, calls raise a `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError` and includes `retry_after_ms`. Catch `ZhivexAIError` to handle it.
+
+Pass `observer=create_otel_agent_observer()` to `generate_text(...)` or `stream_text(...)` to emit an OpenTelemetry span for that call.
+
 For production logging, request correlation, gateway attempt tracing, and OpenTelemetry guidance, see [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
 
 ## UI And Transport
@@ -1723,6 +1729,10 @@ The Python SDK now includes helpers for UI and transport-oriented flows:
 - `to_ui_message_stream_response(...)`
 
 These are useful when wiring the SDK into web servers, SSE endpoints, or custom chat frontends. `to_text_stream_response(...)` raises stream failures while its body is consumed. `to_sse_stream(...)` encodes error events as `{"type": ..., "message": "Stream failed."}`, plus `status` and `retryable` for provider HTTP errors.
+
+`parse_ui_message_request(...)`, `deserialize_ui_message(...)`, `from_ui_message(...)` and `from_ui_messages(...)` accept the `user`, `assistant` and `tool` roles by default. Supply system instructions on the server with `system=`. Use `allowed_roles` to narrow the set, for example `allowed_roles=["user"]`, or to include `"system"` for trusted input. Malformed input raises `ParseError`; a rejected role in `from_ui_message(...)` raises `ValidationError`.
+
+`to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` replace stream errors with a generic message. Pass `error_mapper=` to return a client-safe message and log the original error. Pass the `stream_object(...)` result itself so that JSON and schema failures also produce an error chunk. `collect_ui_message(...)` returns the latest assistant message of the current turn.
 
 For production-style FastAPI integration patterns, see [PRODUCTION_APIS.md](./PRODUCTION_APIS.md) and the reference apps in [`examples/integrations/`](./examples/integrations/).
 
@@ -1754,6 +1764,7 @@ The stable agent slice covers the run/result/stream lifecycle, local tools, dire
 - `create_postgres_agent_run_store(...)`
 - `create_otel_agent_observer()`
 - `create_agent_trace_artifact(...)`
+- `create_agent_trace_collector(...)`
 - `summarize_agent_trace(...)`
 - `create_agent_run_snapshot(...)`
 - `replay_agent_run(...)`
