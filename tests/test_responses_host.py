@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from importlib.metadata import PackageNotFoundError, version
 import importlib.util
 import unittest
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from zhivex_ai.protocols import HostedAgentRunOptions, ProtocolLimits
 from zhivex_ai.responses_host import (
     InMemoryResponsesEventStore,
     ResponsesAgentHost,
+    create_agent_playground_app,
     create_responses_app,
 )
 from zhivex_ai.types import GenerateResult, TokenUsage
@@ -226,6 +228,22 @@ class ResponsesAgentHostTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "api extra is not installed")
 class ResponsesFastAPITests(unittest.TestCase):
+    def test_apps_report_installed_sdk_version(self) -> None:
+        for factory in (create_responses_app, create_agent_playground_app):
+            with self.subTest(factory=factory.__name__):
+                app = factory(agents={"support": _agent("done")})
+                self.assertEqual(app.openapi()["info"]["version"], version("zhivex-ai-sdk"))
+
+    def test_apps_start_without_installed_package_metadata(self) -> None:
+        with patch(
+            "zhivex_ai.responses_host._package_version",
+            side_effect=PackageNotFoundError("zhivex-ai-sdk"),
+        ):
+            for factory in (create_responses_app, create_agent_playground_app):
+                with self.subTest(factory=factory.__name__):
+                    app = factory(agents={"support": _agent("done")})
+                    self.assertEqual(app.version, "0+unknown")
+
     def test_stream_headers_ids_get_and_last_event_id_replay(self) -> None:
         from fastapi.testclient import TestClient
 

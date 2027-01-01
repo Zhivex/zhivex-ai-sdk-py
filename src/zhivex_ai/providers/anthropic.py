@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
-from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
+from .._streaming import stream_activity
+from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import hosted_tool, is_callable_tool_definition, normalize_finish_reason, serialize_json_value, validate_file_part, validate_message_parts
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
+from .._usage import add_tokens, token_count
 from ..types import (
     AgentCapabilities,
     FinishReason,
@@ -347,6 +349,7 @@ def _parse_response_error(provider: str, response: Any) -> ProviderHTTPError:
         f'Provider "{provider}" request failed with status {response.status_code}.',
         response.status_code,
         response_body="",
+        response_headers=_response_headers(response),
     )
 
 
@@ -1188,7 +1191,10 @@ def _parse_token_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    input_tokens = usage.get("input_tokens")
+    # Anthropic reports cached input separately from "input_tokens".
+    cached = token_count(usage.get("cache_read_input_tokens"))
+    written = token_count(usage.get("cache_creation_input_tokens"))
+    input_tokens = add_tokens(usage.get("input_tokens"), cached, written)
     output_tokens = usage.get("output_tokens")
     total_tokens = usage.get("total_tokens")
     if total_tokens is None and input_tokens is not None and output_tokens is not None:
@@ -1197,6 +1203,8 @@ def _parse_token_usage(payload: dict[str, Any]) -> TokenUsage | None:
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
+        cached_input_tokens=cached,
+        cache_write_input_tokens=written,
     )
 
 
@@ -1416,7 +1424,7 @@ def _build_web_search_tool(provider_options: dict[str, Any]) -> tuple[dict[str, 
 
 @dataclass(slots=True)
 class AnthropicFilesClient(FilesClient):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     anthropic_version: str
     fetch: Fetcher
@@ -1458,6 +1466,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_anthropic_file(await response.json())
 
@@ -1474,6 +1483,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return [_normalize_anthropic_file(dict(item)) for item in payload.get("data") or []]
@@ -1491,6 +1501,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return _normalize_anthropic_file(await response.json())
 
@@ -1507,6 +1518,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         return await response.read()
 
@@ -1523,6 +1535,7 @@ class AnthropicFilesClient(FilesClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         deleted_type = str(payload.get("type") or "")
@@ -1533,7 +1546,7 @@ class AnthropicFilesClient(FilesClient):
 class _AnthropicBase:
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     anthropic_version: str
     fetch: Fetcher
@@ -1642,6 +1655,7 @@ class AnthropicCountTokensClient(_AnthropicBase, CountTokensClient):
                 'Provider "anthropic" request failed.',
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         return CountTokensResult(
@@ -1679,8 +1693,9 @@ async def _gate_later_claude_stream(
                 if structured and isinstance(item, StreamTextDeltaEvent) and (
                     index != last_text or reason == _SCHEMA_ENFORCEMENT_FAILED
                 ):
-                    yield StreamProviderDataEvent(provider="anthropic", data={
-                        "type": "raw_content_block", "block": {"type": "text", "text": item.text_delta},
+                    # Same shape as generate(), so redaction covers the hidden text.
+                    yield StreamTextDeltaEvent(text_delta="", provider_metadata={
+                        "anthropic_raw_block": {"type": "text", "text": item.text_delta},
                     })
                     continue
                 yield item
@@ -1690,6 +1705,8 @@ async def _gate_later_claude_stream(
             isinstance(event, StreamToolCallEvent) and not event.tool_call.provider_metadata.get("provider_managed")
         ) or (structured and isinstance(event, StreamTextDeltaEvent)):
             holding = True
+            if (activity := stream_activity.get()) is not None:
+                activity()
             previous = held[-1] if held else None
             if (isinstance(event, StreamTextDeltaEvent) and isinstance(previous, StreamTextDeltaEvent)
                     and not any(event is start for start in block_starts)):
@@ -1768,6 +1785,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                 "Anthropic request failed.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         assistant_message = _parse_assistant_message(
@@ -1847,6 +1865,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                 "Anthropic request failed.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
 
         block_starts: list[StreamEvent] = []
@@ -1858,12 +1877,14 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
             thinking_buffers: dict[int, dict[str, Any]] = {}
             pending_thinking_blocks: list[dict[str, Any]] = []
             usage: TokenUsage | None = None
+            stream_usage: dict[str, Any] = {}
             finish_reason: str | None = None
             stop_details_emitted = False
+            stopped = False
             async for event in parse_sse(response.iter_lines()):
                 if not event.data:
                     continue
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 transformations = payload.get("input_transformations")
                 if transformations is None and isinstance(payload.get("message"), dict):
                     transformations = payload["message"].get("input_transformations")
@@ -1872,6 +1893,10 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                         provider="anthropic",
                         data={"type": "input_transformations", "input_transformations": deepcopy(transformations)},
                     )
+                if event.event == "message_start" and isinstance(payload.get("message"), dict):
+                    start_usage = payload["message"].get("usage")
+                    if isinstance(start_usage, dict):
+                        stream_usage.update(start_usage)
                 if event.event == "content_block_delta" and payload.get("delta", {}).get("type") == "text_delta":
                     if pending_thinking_blocks:
                         yield StreamProviderDataEvent(
@@ -1976,8 +2001,11 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                         )
                     delta_usage = payload.get("usage")
                     if isinstance(delta_usage, dict):
-                        usage = _parse_token_usage({"usage": delta_usage})
+                        # Delta counts are cumulative and may omit the input counts sent at the start.
+                        stream_usage.update({key: value for key, value in delta_usage.items() if value is not None})
+                        usage = _parse_token_usage({"usage": stream_usage})
                 elif event.event == "message_stop":
+                    stopped = True
                     if pending_thinking_blocks:
                         yield StreamProviderDataEvent(
                             provider="anthropic",
@@ -1989,12 +2017,14 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                             provider="anthropic",
                             data={"type": "stop_details", "stop_details": deepcopy(payload["stop_details"])},
                         )
-                    usage = usage or _parse_token_usage(payload)
+                    usage = usage or _parse_token_usage(payload) or _parse_token_usage({"usage": stream_usage})
                     yield StreamFinishEvent(
                         finish_reason=_anthropic_finish_reason(finish_reason or payload.get("stop_reason")),
                         provider_finish_reason=finish_reason or payload.get("stop_reason"),
                         usage=usage,
                     )
+            if not stopped:
+                raise truncated_stream_error(self.provider)
 
         if is_later_claude(self.model_id):
             return _gate_later_claude_stream(generator(), structured=structured, block_starts=block_starts)
@@ -2055,6 +2085,7 @@ class AnthropicGroundedLanguageModel(_AnthropicBase, GroundedLanguageModel):
                 "Anthropic request failed.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         payload = await response.json()
         assistant_message = _parse_assistant_message(payload, later=is_later_claude(self.model_id))

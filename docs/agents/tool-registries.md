@@ -27,6 +27,8 @@ registry.register(
 agent.approval_policy = permission_allowlist_approval_policy("project:read")
 ```
 
+Declare `permissions` on every tool that requires approval. The allowlist policy denies approval-gated tools, including remote tools, when they declare none.
+
 Use `async with registry` or `await registry.aclose()` when MCP-backed tools are registered.
 
 MCP annotations are untrusted hints. Every discovered tool requires approval by default, even when a server declares `readOnlyHint=true` and `destructiveHint=false`. An MCP call result with `isError=true` becomes a failed tool result instead of being returned as successful output.

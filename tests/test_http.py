@@ -25,7 +25,7 @@ class _FakeHTTPXResponse:
 fake_httpx.Response = _FakeHTTPXResponse
 fake_httpx.AsyncClient = object
 sys.modules.setdefault("httpx", fake_httpx)
-SPEC = importlib.util.spec_from_file_location("zhivex_ai__http_test", HTTP_PATH)
+SPEC = importlib.util.spec_from_file_location("zhivex_ai._http_test", HTTP_PATH)
 assert SPEC is not None
 assert SPEC.loader is not None
 http_module = importlib.util.module_from_spec(SPEC)

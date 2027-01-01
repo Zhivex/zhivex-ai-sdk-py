@@ -139,6 +139,8 @@ Optional `context_window_tokens`, `max_input_tokens` and `max_output_tokens` on 
 
 The local persistence and application-owned catalog cohorts are Stable from `0.24.0`. Existing imports and calls require no migration. Factory signatures and returned memory/checkpoint operations, run-state revision and claim semantics, and readability of previously supported SQLite data follow the Stable deprecation policy. Memory saves replace a session snapshot; callers serialize concurrent session updates. InMemory values are process-local and may share nested mutable objects; they are not durable snapshots.
 
+Corrections after `0.32.0` change what agent memory sends to the model without changing signatures or stored formats. Full history is sent until a summary is due, the recent window keeps tool calls with their results, and the default summary keeps the newest content once. Existing stored sessions need no migration. See [context window and summaries](./docs/agents/durable-state.md#context-window-and-summaries).
+
 Catalog construction and lookup, metadata fields and literal values, identifier collision rejection, defensive copies, and `ModelPricing` units and date-window behavior now follow the Stable compatibility policy. Capability types are Stable schemas; provider discovery helpers and the default catalog content remain Beta. Catalog metadata changes do not certify a model or alter this compatibility contract.
 
 ## September 16 compatibility notes
@@ -170,3 +172,32 @@ remain Beta and do not promote partner models to the Stable Google contract.
 ## September 2026 model compatibility
 
 The latest-model refresh adds catalog entries, optional native support flags, optional stream metadata and long-context pricing fields without renaming root exports. Provider requests remain subject to each model's upstream contract. GPT-6 Sol/Luna reject `minimal` effort; Astra/GPT-6.1 Sol reject `none` and `minimal`. Sampling requires a model supporting effort `none`. Replace GPT-6 `prompt_cache_retention` with native `prompt_cache_options.ttl`. Claude 5.5 rejects manual thinking budgets and forced tool selection; Sonnet 5.5 maps normalized effort `none` to upstream `between_tools`. Invalid combinations now fail before HTTP dispatch. These checks do not change Azure or Bedrock adapter contracts.
+
+## Generation and streaming reliability
+
+These fixes keep every Stable signature and export. They correct failure handling and multi-step behavior:
+
+- `stream_text(...).text_stream()` and `to_text_stream(...)` raise the error that ended the stream. Catch it around the loop, or read `event_stream()` to keep receiving failures as events.
+- Streams without a terminal event fail with `ParseError` instead of `finish_reason="stop"`. Custom `LanguageModel.stream` implementations and scripted mock events must end with `StreamFinishEvent`.
+- Forced `tool_choice` applies only to the first step. To force a tool on every step, call `generate_text` once per step with `max_steps=1` and pass the returned messages forward.
+- Parallel `stop_on_error=True` cancels running sibling tools. Set `parallel=False` when no started tool may be interrupted.
+
+## Structured output validation
+
+- Replace `except pydantic.ValidationError` around `generate_object`, `stream_object(...).collect()` and typed agent output with `except zhivex_ai.ValidationError`. Handlers for `ValueError` keep working, and `__cause__` holds the original error.
+- `mode` must be `"auto"`, `"native"` or `"prompted"`. Other values previously behaved like `"prompted"` and now raise `ValidationError`.
+- Dict JSON Schemas were previously returned unchecked. Loosen or correct schemas whose constraints callers relied on being ignored. Valid values are returned unchanged.
+
+## Normalized finish reasons and transport errors
+
+`ProviderConnectionError` and `ProviderResponseError` are additive Stable root exports. They live beside `ProviderHTTPError` because Stable generation calls raise them. Errors from the built-in transport keep their former `httpx` or `json.JSONDecodeError` base class, so existing `except` clauses still match; code comparing `type(error).__name__` should switch to `isinstance`.
+
+The `FinishReason` values are unchanged, but several provider outcomes now map to a more accurate value. Tool-calling turns on OpenAI Responses and Gemini report `"tool-calls"` where they reported `"stop"`, OpenAI refusals report `"refusal"`, and outcomes that were `"unknown"` or `None` may now be `"stop"`, `"length"`, `"content-filter"` or `"error"`. Applications and evaluation expectations that compare exact values should accept the new mapping or compare `provider_finish_reason`, which is unchanged. Agent runs ending in a newly mapped `"error"` are recorded as failed.
+
+The gateway records `"content-filter"` results as refusals. `GatewayConfig.stream_idle_timeout_ms` is an additive trailing field that defaults to `None`. Opt-in `max_retries` now takes effect on adapters that ignored it, and waits requested by `Retry-After` above 60 seconds end retrying early.
+
+## Token usage breakdown
+
+`TokenUsage` adds `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` as trailing optional fields that default to `None`. Existing constructors and persisted payloads keep working, and older readers ignore the extra keys. `dataclasses.asdict(usage)` now returns six keys. `TokenPricing` adds two trailing optional cache rates.
+
+`input_tokens` and `output_tokens` are inclusive on every provider. For Gemini and Vertex, `output_tokens` now includes thinking tokens. For Anthropic and Bedrock, `input_tokens` and `total_tokens` now include cached input. To recover the earlier exclusive counts, subtract `reasoning_tokens` from Gemini `output_tokens`, or subtract `cached_input_tokens` and `cache_write_input_tokens` from Anthropic and Bedrock `input_tokens`. Usage stored before this change keeps its original counts.

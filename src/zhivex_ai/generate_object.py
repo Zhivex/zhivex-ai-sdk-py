@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterable
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
+from ._json_schema import _SchemaValidationError
 from ._streaming import Broadcast, DEFAULT_STREAM_BUFFER_SIZE, OwnedStream
-from .errors import ParseError, UnsupportedFeatureError
+from .errors import ParseError, UnsupportedFeatureError, ValidationError
 from .generate_text import generate_text, stream_text
 from .messages import create_text_message
 from .schema import create_schema_adapter
@@ -24,9 +27,12 @@ from .types import (
 )
 
 ObjectMode = Literal["native", "prompted"]
+_FENCED_JSON = re.compile(r"```[A-Za-z0-9_-]*[ \t]*\r?\n?(.*?)\r?\n?[ \t]*```", re.DOTALL)
 
 
 def _resolve_object_mode(requested_mode: str, native_allowed: bool) -> ObjectMode:
+    if requested_mode not in ("auto", "native", "prompted"):
+        raise ValidationError('The structured output "mode" must be "auto", "native", or "prompted".')
     object_mode = "native" if requested_mode == "auto" and native_allowed else requested_mode
     if object_mode == "auto":
         object_mode = "prompted"
@@ -40,10 +46,20 @@ def _with_structured_prompt(
     prompt: str | None,
     messages: list[ModelMessage] | None,
     object_mode: ObjectMode,
+    schema: Any,
+    schema_name: str | None = None,
+    schema_description: str | None = None,
 ) -> tuple[str | None, list[ModelMessage] | None]:
     if object_mode != "prompted":
         return prompt, messages
-    suffix = "Return only valid JSON matching the requested schema."
+    details = []
+    if schema_description:
+        details.append(f"Structured output description: {schema_description}")
+    if schema_name:
+        details.append(f"Structured output name: {schema_name}.")
+    details.append("Return only valid JSON matching this JSON Schema:")
+    details.append(json.dumps(create_schema_adapter(schema).json_schema(), separators=(",", ":"), ensure_ascii=False))
+    suffix = "\n".join(details)
     if messages is not None:
         return None, [*messages, create_text_message("system", suffix)]
     if prompt is not None:
@@ -53,10 +69,26 @@ def _with_structured_prompt(
 
 def _parse_object(text: str, schema: Any) -> Any:
     try:
-        payload = json.loads(text)
+        fenced = _FENCED_JSON.fullmatch(text.strip())
+        payload = json.loads(fenced.group(1) if fenced else text)
     except Exception as error:
         raise ParseError("Model response is not valid JSON.") from error
-    return create_schema_adapter(schema).validate_python(payload)
+    adapter = create_schema_adapter(schema)
+    try:
+        return adapter.validate_python(payload)
+    except Exception as error:
+        raise _SchemaValidationError(f"Model response does not match the requested schema: {error}") from error
+
+
+def _parse_result_object(result: Any, schema: Any) -> Any:
+    try:
+        return _parse_object(result.text, schema)
+    except (ParseError, ValidationError) as error:
+        # Lets the gateway recognize a declined answer behind the parse failure.
+        cast(Any, error)._zhivex_generation = SimpleNamespace(
+            finish_reason=result.finish_reason, provider_finish_reason=result.provider_finish_reason,
+        )
+        raise
 
 
 def _repair_partial_json(text: str) -> str | None:
@@ -193,7 +225,10 @@ async def generate_object(
     **kwargs: Any,
 ) -> GenerateObjectOutput:
     object_mode = _resolve_object_mode(mode, model.capabilities.structured_output)
-    prompt, messages = _with_structured_prompt(prompt=prompt, messages=messages, object_mode=object_mode)
+    prompt, messages = _with_structured_prompt(
+        prompt=prompt, messages=messages, object_mode=object_mode,
+        schema=schema, schema_name=schema_name, schema_description=schema_description,
+    )
     structured_output = (
         StructuredOutputConfig(
             schema=schema,
@@ -220,7 +255,7 @@ async def generate_object(
         steps=text_result.steps,
         messages=text_result.messages,
         tool_results=text_result.tool_results,
-        object=_parse_object(text_result.text, schema),
+        object=_parse_result_object(text_result, schema),
         object_mode=object_mode,
     )
 
@@ -239,7 +274,10 @@ def stream_object(
     **kwargs: Any,
 ) -> _StreamObjectResult:
     object_mode = _resolve_object_mode(mode, model.capabilities.structured_output)
-    prompt, messages = _with_structured_prompt(prompt=prompt, messages=messages, object_mode=object_mode)
+    prompt, messages = _with_structured_prompt(
+        prompt=prompt, messages=messages, object_mode=object_mode,
+        schema=schema, schema_name=schema_name, schema_description=schema_description,
+    )
     structured_output = (
         StructuredOutputConfig(
             schema=schema,
@@ -272,7 +310,7 @@ def stream_object(
     async def runner() -> GenerateObjectOutput:
         try:
             final = await text_result.collect()
-            obj = _parse_object(final.text, schema)
+            obj = _parse_result_object(final, schema)
             await broadcast.publish(StreamObjectCompleteEvent(object=obj))
             return GenerateObjectOutput(
                 text=final.text,
