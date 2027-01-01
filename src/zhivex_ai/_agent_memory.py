@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
-from ._agent_context import _message_text
+from ._agent_context import _message_text, _recent_window_start
 from ._agent_contracts import AgentCheckpoint, AgentMemory, AgentMemoryState, AgentSession, SummaryConfig
 
 if TYPE_CHECKING:
@@ -55,18 +55,78 @@ class InMemoryAgentMemory:
     ) -> str | None:
         if not state.messages:
             return state.summary
-        older_messages = state.messages[: -self.summary_config.preserve_recent_messages]
+        config = self.summary_config
+        older_messages = state.messages[: _recent_window_start(state.messages, config.preserve_recent_messages)]
         if not older_messages:
             return state.summary
         existing = state.summary.strip() if state.summary else ""
-        transcript = _message_text(older_messages)
-        parts = [part for part in [existing, transcript] if part]
-        if not parts:
+        chunks = [chunk for chunk in (_message_text([message]) for message in older_messages) if chunk]
+        transcript = "\n".join(chunks)
+        if not transcript:
             return state.summary
-        summary = "\n".join(parts)
-        if len(summary) > self.summary_config.max_summary_chars:
-            summary = summary[: self.summary_config.max_summary_chars]
+        limit = max(0, config.max_summary_chars)
+        prefix = _caller_summary_prefix(existing, chunks, transcript, limit)
+        summary = "\n".join(part for part in [prefix, transcript] if part)
+        if len(summary) > limit:
+            summary = _newest_chars(summary, limit)
         return summary.strip() or None
+
+
+def _newest_chars(summary: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    cut = len(summary) - limit
+    tail = summary[cut:]
+    if summary[cut - 1] == "\n":
+        return tail
+    # Prefer starting on a whole line unless that discards most of the budget.
+    newline = tail.find("\n")
+    return tail[newline + 1 :] if 0 <= newline < limit // 2 else tail
+
+
+def _caller_summary_prefix(existing: str, chunks: list[str], transcript: str, limit: int) -> str:
+    """Return the part of a stored summary that was not generated from this transcript."""
+    if not existing:
+        return ""
+    ends: set[int] = set()
+    offset = -1
+    for chunk in chunks:
+        offset += len(chunk) + 1
+        ends.add(offset)
+    # Legacy truncation could leave trailing whitespace that strip() removes.
+    truncated = len(existing) > limit // 2
+
+    def generated(rest: str) -> bool:
+        # Earlier versions appended the transcript again on every refresh and
+        # cut the result at the end.
+        while rest:
+            if len(rest) in ends and transcript.startswith(rest):
+                return True
+            if truncated and transcript.startswith(rest):
+                return True
+            restart = rest.find("\n" + chunks[0])
+            while restart != -1 and not (restart in ends and transcript.startswith(rest[:restart])):
+                restart = rest.find("\n" + chunks[0], restart + 1)
+            if restart == -1:
+                return False
+            rest = rest[restart + 1 :]
+        return True
+
+    position = 0
+    while position < len(existing):
+        if generated(existing[position:]):
+            return existing[:position].strip()
+        newline = existing.find("\n", position)
+        if newline == -1:
+            break
+        position = newline + 1
+    if len(existing) > limit // 2:
+        found = transcript.find(existing)
+        while found != -1:
+            if found + len(existing) in ends:
+                return ""
+            found = transcript.find(existing, found + 1)
+    return existing
 
 
 class InMemoryAgentCheckpointStore:

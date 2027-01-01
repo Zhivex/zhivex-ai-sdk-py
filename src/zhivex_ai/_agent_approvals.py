@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, cast
 
@@ -57,6 +58,11 @@ def permission_allowlist_approval_policy(*allowed_permissions: str) -> ApprovalP
 
     async def policy(request: ToolApprovalRequest) -> ApprovalDecision:
         if not request.tool_permissions:
+            if request.tool_metadata.get("requires_approval"):
+                return ApprovalDecision(
+                    approved=False,
+                    reason=f'Tool "{request.tool_name}" requires approval but declares no permissions to allow.',
+                )
             return ApprovalDecision(approved=True)
         missing = [
             permission
@@ -82,6 +88,43 @@ def _normalize_approval_decision(
     if value is True:
         return ApprovalDecision(approved=True)
     raise ValidationError("Approval policies must return ApprovalDecision or bool.")
+
+
+@dataclass(slots=True)
+class _ReviewDecision(ApprovalDecision):
+    """Suspension requested by a built-in preset; denied when it cannot be resumed."""
+
+
+def _resolve_review_decision(decision: ApprovalDecision, *, resumable: bool) -> ApprovalDecision:
+    if not isinstance(decision, _ReviewDecision):
+        return decision
+    if resumable:
+        return ApprovalDecision.require_human(decision.reason)
+    return ApprovalDecision(approved=False, reason=decision.reason)
+
+
+async def _combine_decisions(first: ApprovalPolicy, second: ApprovalPolicy, request: ToolApprovalRequest) -> ApprovalDecision:
+    decisions: list[ApprovalDecision] = []
+    for policy in (first, second):
+        decision = _normalize_approval_decision(await _maybe_await(policy(request)))
+        if not decision.approved and not decision.suspend:
+            return decision
+        decisions.append(decision)
+    outer, inner = decisions
+    if inner.suspend or not outer.suspend:
+        return inner
+    return outer
+
+
+def _combine_approval_policies(first: ApprovalPolicy, second: ApprovalPolicy) -> ApprovalPolicy:
+    """Require both policies to approve; denial wins over suspension."""
+    if first is second:
+        return first
+
+    async def policy(request: ToolApprovalRequest) -> ApprovalDecision:
+        return await _combine_decisions(first, second, request)
+
+    return policy
 
 
 def _pending_approval_from_request(

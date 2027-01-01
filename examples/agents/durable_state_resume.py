@@ -13,6 +13,7 @@ if str(SRC) not in sys.path:
 
 from zhivex_ai import (  # noqa: E402
     Agent,
+    SummaryConfig,
     create_agent_session,
     create_sqlite_agent_memory_store,
     create_sqlite_checkpoint_store,
@@ -34,7 +35,10 @@ async def main() -> None:
                     GenerateResult(text="Apollo", messages=[create_text_message("assistant", "Apollo")]),
                 ]
             ),
-            memory=create_sqlite_agent_memory_store(path),
+            # Older turns move into a summary once the session passes 20 messages.
+            memory=create_sqlite_agent_memory_store(
+                path, summary_config=SummaryConfig(max_messages=20, preserve_recent_messages=10)
+            ),
             checkpoint_store=create_sqlite_checkpoint_store(path),
         )
         session = create_agent_session()

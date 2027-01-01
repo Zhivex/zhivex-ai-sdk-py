@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field
 from zhivex_ai import (
     ConfigurationError,
     ParseError,
+    ProviderConnectionError,
     ProviderHTTPError,
+    ProviderResponseError,
     UnsupportedFeatureError,
     ValidationError,
     create_openai,
@@ -52,6 +54,11 @@ def _http_exception_from_sdk_error(error: Exception) -> HTTPException:
             },
             headers=headers,
         )
+    if isinstance(error, ProviderConnectionError):
+        status_code = 504 if error.timed_out else 503 if error.retryable else 502
+        return HTTPException(status_code=status_code, detail="Upstream provider is unreachable.")
+    if isinstance(error, ProviderResponseError):
+        return HTTPException(status_code=502, detail="Upstream provider returned an invalid response.")
     return HTTPException(status_code=500, detail="Internal server error.")
 
 
@@ -81,6 +88,8 @@ async def chat(request: ChatRequest) -> ChatResponse:
             "input_tokens": result.usage.input_tokens,
             "output_tokens": result.usage.output_tokens,
             "total_tokens": result.usage.total_tokens,
+            "cached_input_tokens": result.usage.cached_input_tokens,
+            "reasoning_tokens": result.usage.reasoning_tokens,
         }
 
     return ChatResponse(
