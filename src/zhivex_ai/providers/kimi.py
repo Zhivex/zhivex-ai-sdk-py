@@ -10,7 +10,7 @@ from typing import Any
 from .._http import Fetcher, default_fetch
 from .._sse import parse_sse
 from ..errors import ConfigurationError, UnsupportedFeatureError, ValidationError
-from ..messages import normalize_finish_reason, tool, validate_file_part, validate_message_parts
+from ..messages import _chat_finish_reason, _resolve_finish_reason, tool, validate_file_part, validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
 from ..types import (
@@ -432,7 +432,7 @@ def _parse_generate_payload(payload: dict[str, Any]) -> GenerateResult:
     return GenerateResult(
         messages=[message],
         text="".join(part.text for part in message.parts if isinstance(part, TextPart)),
-        finish_reason=normalize_finish_reason(finish),
+        finish_reason=_chat_finish_reason(finish, message_payload, message.parts),
         provider_finish_reason=finish,
         usage=_parse_usage(payload),
         raw_response=payload,
@@ -484,12 +484,14 @@ class KimiChatLanguageModel(LanguageModel):
 
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_call_accumulator: dict[int, dict[str, Any]] = {}
+            refused = False
             async for event in parse_sse(response.iter_lines()):
                 if event.data == "[DONE]":
                     return
                 payload = json.loads(event.data)
                 choice = ((payload.get("choices") or [{}])[0] or {})
                 delta = choice.get("delta") or {}
+                refused = refused or bool(delta.get("refusal"))
                 if delta.get("content"):
                     yield StreamTextDeltaEvent(text_delta=str(delta.get("content") or ""))
                 if delta.get("reasoning_content"):
@@ -510,7 +512,7 @@ class KimiChatLanguageModel(LanguageModel):
                     for current in tool_call_accumulator.values():
                         yield StreamToolCallEvent(tool_call=_parse_tool_call(current))
                     yield StreamFinishEvent(
-                        finish_reason=normalize_finish_reason(finish_reason),
+                        finish_reason=_resolve_finish_reason(finish_reason, has_tool_calls=bool(tool_call_accumulator), refused=refused),
                         provider_finish_reason=finish_reason,
                         usage=_parse_usage(payload),
                     )

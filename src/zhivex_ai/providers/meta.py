@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 from .._http import Fetcher, ResponseLike, default_fetch
 from .._sse import parse_sse
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
-from ..messages import hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
+from ..messages import _chat_finish_reason, _resolve_finish_reason, hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
 from ..types import (
@@ -40,6 +40,7 @@ from ..types import (
     ToolChoiceName,
     ToolResultPart,
 )
+from ._openai_responses_normalization import _has_response_refusal, _parse_response_finish_reason
 from ._payload import drop_none
 from ._url_security import validate_provider_url
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
@@ -517,13 +518,18 @@ def _usage(payload: dict[str, Any]) -> TokenUsage | None:
     )
 
 
-def _response_finish_reason(status: str | None, *, has_tool_calls: bool = False) -> FinishReason | None:
-    if has_tool_calls and status == "completed":
-        return "tool-calls"
+def _response_finish_reason(
+    status: str | None, *, has_tool_calls: bool = False, payload: dict[str, Any] | None = None, refused: bool = False,
+) -> FinishReason | None:
+    payload = payload or {}
     if status == "completed":
-        return "stop"
+        if refused or _has_response_refusal(payload):
+            return "refusal"
+        return "tool-calls" if has_tool_calls else "stop"
     if status == "failed":
         return "error"
+    if status == "incomplete" and (payload.get("incomplete_details") or {}).get("reason"):
+        return _parse_response_finish_reason({**payload, "status": status})[0]
     return normalize_finish_reason(status)
 
 
@@ -542,7 +548,7 @@ def _chat_result(payload: dict[str, Any]) -> GenerateResult:
     return GenerateResult(
         messages=[message],
         text="".join(part.text for part in parts if isinstance(part, TextPart)),
-        finish_reason=normalize_finish_reason(finish),
+        finish_reason=_chat_finish_reason(finish, raw_message, parts),
         provider_finish_reason=finish,
         usage=_usage(payload),
         raw_response=payload,
@@ -575,7 +581,7 @@ def _responses_result(payload: dict[str, Any]) -> GenerateResult:
         parts.append(TextPart(text=str(payload["output_text"])))
     status = str(payload.get("status") or "") or None
     has_tool_calls = any(isinstance(part, ToolCallPart) for part in parts)
-    finish = _response_finish_reason(status, has_tool_calls=has_tool_calls)
+    finish = _response_finish_reason(status, has_tool_calls=has_tool_calls, payload=payload)
     message = ModelMessage(role="assistant", parts=parts)
     return GenerateResult(
         messages=[message],
@@ -637,6 +643,7 @@ class MetaLanguageModel(LanguageModel):
 async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
     tool_calls: dict[int, dict[str, Any]] = {}
     finish_reason: str | None = None
+    refused = False
     usage_payload: dict[str, Any] | None = None
     flushed = False
 
@@ -650,7 +657,7 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
         if finish_reason is not None or usage_payload is not None or tool_calls:
             provider_finish = finish_reason or ("tool_calls" if tool_calls else None)
             yield StreamFinishEvent(
-                finish_reason="tool-calls" if tool_calls else normalize_finish_reason(provider_finish),
+                finish_reason="tool-calls" if tool_calls else _resolve_finish_reason(provider_finish, refused=refused),
                 provider_finish_reason=provider_finish,
                 usage=_usage({"usage": usage_payload or {}}),
             )
@@ -665,6 +672,7 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
             usage_payload = dict(payload["usage"])
         choice = ((payload.get("choices") or [{}])[0] or {})
         delta = choice.get("delta") or {}
+        refused = refused or bool(delta.get("refusal"))
         if delta.get("content"):
             yield StreamTextDeltaEvent(text_delta=str(delta["content"]))
         for item in delta.get("tool_calls") or []:
@@ -688,7 +696,7 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
 async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
     states: dict[str, dict[str, Any]] = {}
     emitted: set[str] = set()
-    finished = False
+    finished = refused = False
 
     def state_for(payload: dict[str, Any], item: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
         value = item or {}
@@ -734,6 +742,9 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
         if event_type == "response.output_text.delta":
             yield StreamTextDeltaEvent(text_delta=str(payload.get("delta") or ""))
             continue
+        if event_type in {"response.refusal.delta", "response.refusal.done"}:
+            refused = True
+            continue
         if event_type == "response.output_item.added":
             item = payload.get("item") or {}
             if isinstance(item, dict) and item.get("type") == "function_call":
@@ -772,7 +783,7 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
             status = str(response_payload.get("status") or event_type.removeprefix("response."))
             has_tools = bool(emitted)
             yield StreamFinishEvent(
-                finish_reason=_response_finish_reason(status, has_tool_calls=has_tools),
+                finish_reason=_response_finish_reason(status, has_tool_calls=has_tools, payload=response_payload, refused=refused),
                 provider_finish_reason=status,
                 usage=_usage(response_payload),
             )

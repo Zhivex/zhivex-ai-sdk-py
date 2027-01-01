@@ -16,7 +16,8 @@ from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureEr
 from ..messages import (
     hosted_tool,
     is_hosted_tool_definition,
-    normalize_finish_reason,
+    _chat_finish_reason,
+    _resolve_finish_reason,
     validate_file_part,
     validate_message_parts,
 )
@@ -606,7 +607,7 @@ class QwenChatLanguageModel(LanguageModel):
         return GenerateResult(
             messages=[message],
             text="".join(part.text for part in message.parts if isinstance(part, TextPart)),
-            finish_reason=normalize_finish_reason(finish_reason),
+            finish_reason=_chat_finish_reason(finish_reason, choice.get("message"), message.parts),
             provider_finish_reason=finish_reason,
             usage=_qwen_chat_usage(payload),
             raw_response=payload,
@@ -632,6 +633,7 @@ class QwenChatLanguageModel(LanguageModel):
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_calls: dict[int, dict[str, Any]] = {}
             finish_reason: str | None = None
+            refused = False
             usage: dict[str, Any] | None = None
 
             async def terminal_events() -> AsyncIterable[StreamEvent]:
@@ -644,7 +646,7 @@ class QwenChatLanguageModel(LanguageModel):
                     yield StreamToolCallEvent(tool_call=call)
                 if finish_reason is not None or usage is not None:
                     yield StreamFinishEvent(
-                        finish_reason=normalize_finish_reason(finish_reason),
+                        finish_reason=_resolve_finish_reason(finish_reason, has_tool_calls=bool(calls), refused=refused),
                         provider_finish_reason=finish_reason,
                         usage=_qwen_chat_usage({"usage": usage or {}}),
                     )
@@ -662,6 +664,7 @@ class QwenChatLanguageModel(LanguageModel):
                     continue
                 choice = choices[0] or {}
                 delta = choice.get("delta") or {}
+                refused = refused or bool(delta.get("refusal"))
                 if delta.get("content"):
                     yield StreamTextDeltaEvent(text_delta=str(delta["content"]))
                 if delta.get("reasoning_content") is not None:

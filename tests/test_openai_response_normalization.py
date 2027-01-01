@@ -1,4 +1,7 @@
-"""Characterization captured from main 67f56fc before HU11 extraction."""
+"""Characterization captured from main 67f56fc before HU11 extraction.
+
+Expected finish reasons for client tool calls were updated to "tool-calls".
+"""
 from __future__ import annotations
 
 import json

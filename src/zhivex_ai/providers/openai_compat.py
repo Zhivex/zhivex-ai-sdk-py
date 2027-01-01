@@ -24,7 +24,6 @@ from ..errors import (
 from ..messages import (
     is_callable_tool_definition,
     is_hosted_tool_definition,
-    normalize_finish_reason,
     validate_file_part,
     validate_message_parts,
 )
@@ -2911,6 +2910,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             terminal = False
             stream_items = self._response_items()
             computer_seen = False
+            tool_call_seen = refused = False
             computer_requested = any(item.get("type") == "computer" for item in body.get("tools", []))
             attributed_items: dict[Any, dict[str, Any]] = {}
             multi_agent = self.provider == "openai" and bool((body.get("multi_agent") or {}).get("enabled"))
@@ -2943,8 +2943,13 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     }:
                         yield StreamProviderDataEvent(provider=self.provider, data=deepcopy(payload))
                         continue
+                    if payload.get("type") in {"response.refusal.delta", "response.refusal.done"}:
+                        refused = refused or not multi_agent
+                        continue
                     if payload.get("type") in {"response.output_item.added", "response.output_item.done"}:
                         item = payload.get("item") or {}
+                        if isinstance(item, dict) and item.get("type") == "function_call":
+                            tool_call_seen = True
                         if stream_items is not None and item.get("type") in ("reasoning", "function_call"):
                             if self.provider == "openai" and isinstance(payload.get("agent"), dict) and "agent" not in item:
                                 item = {**item, "agent": deepcopy(payload["agent"])}
@@ -3020,7 +3025,9 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                         response_reference = _response_reference_part(self._replay_payload(body, response_payload), self.provider)
                         if response_reference is not None:
                             yield StreamProviderDataEvent(provider=response_reference.provider, data=response_reference.data)
-                        finish_reason, provider_finish_reason = _parse_response_finish_reason(response_payload)
+                        finish_reason, provider_finish_reason = _parse_response_finish_reason(
+                            response_payload, has_tool_calls=tool_call_seen, refused=refused,
+                        )
                         yield StreamFinishEvent(
                             finish_reason=finish_reason,
                             provider_finish_reason=provider_finish_reason,
@@ -3269,11 +3276,12 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
         if text is None and self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
             message = _parse_responses_message(payload, self.provider)
             text = "".join(part.text for part in message.parts if isinstance(part, TextPart))
+        finish_reason, provider_finish_reason = _parse_response_finish_reason(payload)
         return GroundedGenerateResult(
             text=text,
             sources=_extract_sources(payload),
-            finish_reason=normalize_finish_reason(payload.get("status")),
-            provider_finish_reason=payload.get("status"),
+            finish_reason=finish_reason,
+            provider_finish_reason=provider_finish_reason,
             usage=TokenUsage(
                 input_tokens=usage.get("input_tokens"),
                 output_tokens=usage.get("output_tokens"),

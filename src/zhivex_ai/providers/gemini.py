@@ -17,7 +17,7 @@ from urllib.parse import urlencode, urlparse, urlunparse
 from .._http import Fetcher, ResponseLike, default_fetch
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
 from ..messages import hosted_tool, is_callable_tool_definition
-from ..messages import normalize_finish_reason, validate_file_part, validate_message_parts
+from ..messages import _resolve_finish_reason, validate_file_part, validate_message_parts
 from ..realtime import (
     CallbackRealtimeSession,
     RealtimeConnectionFactory,
@@ -52,6 +52,7 @@ from ..types import (
     FileSearchStoreListResult,
     FileSearchStoresClient,
     FilesClient,
+    FinishReason,
     GenerateResult,
     GeneratedCodePart,
     GeneratedMedia,
@@ -2120,6 +2121,19 @@ def _content_sender(self: Any, input: ModelGenerateInput | GroundedModelGenerate
     return send
 
 
+def _gemini_finish_reason(
+    payload: dict[str, Any], candidate: dict[str, Any] | None, *, has_tool_calls: bool,
+) -> tuple[FinishReason | None, str | None]:
+    reason = candidate.get("finishReason") if candidate else None
+    if not reason:
+        feedback = payload.get("promptFeedback") or payload.get("prompt_feedback") or {}
+        blocked = feedback.get("blockReason") or feedback.get("block_reason")
+        if blocked and blocked != "BLOCK_REASON_UNSPECIFIED":
+            return "content-filter", blocked
+        return None, reason
+    return _resolve_finish_reason(reason, has_tool_calls=has_tool_calls), reason
+
+
 def _content_usage(usage: dict[str, Any] | None) -> TokenUsage | None:
     if not usage:
         return None
@@ -2166,11 +2180,14 @@ class GeminiLanguageModel(LanguageModel):
         candidate = (payload.get("candidates") or [None])[0]
         assistant_message = _parse_assistant_message(candidate, long_decode=self.model_id in g4.LONG_DECODE)
         usage = payload.get("usageMetadata") or {}
+        finish_reason, provider_finish_reason = _gemini_finish_reason(
+            payload, candidate, has_tool_calls=any(isinstance(part, ToolCallPart) for part in assistant_message.parts),
+        )
         return GenerateResult(
             messages=[assistant_message],
             text="".join(part.text for part in assistant_message.parts if part.type == "text"),
-            finish_reason=normalize_finish_reason(candidate.get("finishReason") if candidate else None),
-            provider_finish_reason=candidate.get("finishReason") if candidate else None,
+            finish_reason=finish_reason,
+            provider_finish_reason=provider_finish_reason,
             usage=TokenUsage(
                 input_tokens=usage.get("promptTokenCount"),
                 output_tokens=usage.get("candidatesTokenCount"),
@@ -2194,6 +2211,7 @@ class GeminiLanguageModel(LanguageModel):
         async def generator() -> AsyncIterable[StreamEvent]:
             chunks = g4.stream_content(response, send) if self.model_id in g4.LONG_DECODE else json_chunks()
             part_offset = 0
+            has_tool_calls = False
             async with aclosing(chunks) as source:
                 async for payload in source:
                     if "segmentContinuationToken" in payload:
@@ -2211,6 +2229,7 @@ class GeminiLanguageModel(LanguageModel):
                             yield StreamTextDeltaEvent(text_delta=part["text"], provider_metadata={"thought_signature": signature} if signature else {})
                         if part.get("functionCall"):
                             call = part["functionCall"]
+                            has_tool_calls = True
                             provider_metadata: dict[str, Any] = {}
                             thought_signature = _part_thought_signature(part)
                             if thought_signature is not None:
@@ -2224,10 +2243,11 @@ class GeminiLanguageModel(LanguageModel):
                                 )
                             )
                     part_offset += len(parts)
-                    if candidate and candidate.get("finishReason"):
+                    finish_reason, provider_finish_reason = _gemini_finish_reason(payload, candidate, has_tool_calls=has_tool_calls)
+                    if provider_finish_reason:
                         yield StreamFinishEvent(
-                            finish_reason=normalize_finish_reason(candidate["finishReason"]),
-                            provider_finish_reason=candidate["finishReason"],
+                            finish_reason=finish_reason,
+                            provider_finish_reason=provider_finish_reason,
                             usage=_content_usage(payload.get("usageMetadata")),
                         )
 
@@ -2454,11 +2474,14 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
         assistant_message = _parse_assistant_message(candidate, long_decode=long_decode)
         grounding = _extract_grounding(grounding_candidates or [candidate or {}], long_decode=long_decode)
         usage = payload.get("usageMetadata") or {}
+        finish_reason, provider_finish_reason = _gemini_finish_reason(
+            payload, candidate, has_tool_calls=any(isinstance(part, ToolCallPart) for part in assistant_message.parts),
+        )
         return GroundedGenerateResult(
             messages=[assistant_message],
             text="".join(part.text for part in assistant_message.parts if part.type == "text"),
-            finish_reason=normalize_finish_reason(candidate.get("finishReason") if candidate else None),
-            provider_finish_reason=candidate.get("finishReason") if candidate else None,
+            finish_reason=finish_reason,
+            provider_finish_reason=provider_finish_reason,
             usage=TokenUsage(
                 input_tokens=usage.get("promptTokenCount"),
                 output_tokens=usage.get("candidatesTokenCount"),

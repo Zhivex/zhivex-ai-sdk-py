@@ -14,7 +14,7 @@ from typing import Any
 from .._http import ResponseLike
 from .._sse import parse_sse
 from ..errors import ValidationError
-from ..messages import normalize_finish_reason
+from ..messages import _resolve_finish_reason, normalize_finish_reason
 from ..types import (
     FilePart,
     GenerateResult,
@@ -153,7 +153,7 @@ def _validated_calls(
     items: Iterable[dict[str, Any]], provider: str, finish: str | None
 ) -> list[ToolCall]:
     calls = [_call(item, provider) for item in items]
-    if calls and finish not in ("tool_calls", "stop"):
+    if calls and normalize_finish_reason(finish) not in ("tool-calls", "stop"):
         raise ValidationError(f"{provider} returned an incomplete tool call.")
     if len({call.id for call in calls}) != len(calls):
         raise ValidationError(f"{provider} returned duplicate tool call IDs.")
@@ -189,7 +189,9 @@ class ChatCompletionsResultMixin(ABC):
         return GenerateResult(
             messages=[ModelMessage(role="assistant", parts=parts)],
             text=text,
-            finish_reason=normalize_finish_reason(choice.get("finish_reason")),
+            finish_reason=_resolve_finish_reason(
+                choice.get("finish_reason"), has_tool_calls=bool(calls), refused=bool(message.get("refusal")),
+            ),
             provider_finish_reason=choice.get("finish_reason"),
             usage=_usage(payload),
             raw_response=payload,
@@ -201,6 +203,7 @@ class ChatCompletionsResultMixin(ABC):
         async def events() -> AsyncIterable[StreamEvent]:
             calls: dict[int, dict[str, Any]] = {}
             finish = None
+            refused = False
             usage = None
             lines = response.iter_lines()
             try:
@@ -217,6 +220,7 @@ class ChatCompletionsResultMixin(ABC):
                         if choice.get("index", 0) != 0:
                             continue
                         delta = choice.get("delta") or {}
+                        refused = refused or bool(delta.get("refusal"))
                         if delta.get("content"):
                             yield StreamTextDeltaEvent(text_delta=delta["content"])
                         if delta.get("reasoning_content"):
@@ -247,7 +251,7 @@ class ChatCompletionsResultMixin(ABC):
             for call in _validated_calls(calls.values(), self.provider, finish):
                 yield StreamToolCallEvent(tool_call=call)
             yield StreamFinishEvent(
-                finish_reason=normalize_finish_reason(finish),
+                finish_reason=_resolve_finish_reason(finish, has_tool_calls=bool(calls), refused=refused),
                 provider_finish_reason=finish,
                 usage=usage,
             )
