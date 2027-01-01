@@ -71,6 +71,7 @@ Pass `result.messages` back unchanged on the next turn. The SDK replays reasonin
 | Qwen | The item ID and summary. Qwen4 replays the item unchanged. |
 | vLLM | Reasoning text as one `reasoning_text` entry. |
 | Ollama | Reasoning text as one summary entry. |
+| DeepSeek Responses | Reasoning text merged into one `reasoning_text` entry ahead of the turn. DeepSeek merges adjacent items into one assistant message, and the stored form also works on Chat Completions. |
 
 The `phase` is stored in `TextPart.provider_metadata["phase"]`. Streams emit a `responses_layout` provider data event that `stream_text` consumes when it assembles history. Replayed reasoning is billed as input, and stored history grows by the size of the encrypted items. Drop reasoning parts from older turns to reduce either cost.
 

@@ -233,7 +233,7 @@ second = await media.generate_music(
 )
 ```
 
-`previous_interaction_id` and `response_format` (for example `{"type": "audio", "mime_type": "audio/wav"}`) also select this route. On `lyria-4`, `parts` takes one instrumental clip as a `FilePart`; earlier Lyria models take images and a single turn. Google retains stored interactions for 55 days. This route is available on the Gemini Developer API only.
+`previous_interaction_id` and `response_format` (for example `{"type": "audio", "mime_type": "audio/wav"}`) also select this route. On `lyria-4`, `parts` takes one instrumental clip as a `FilePart`; earlier Lyria models take images and a single turn. Google retains stored interactions for 55 days. The `create_gemini(store=...)` default applies only to the generateContent route; pass `provider_options["store"]` to set it on Interactions. This route is available on the Gemini Developer API only.
 
 ### Later model IDs
 
