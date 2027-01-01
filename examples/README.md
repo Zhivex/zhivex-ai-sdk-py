@@ -1,6 +1,6 @@
 # Examples
 
-For the [0.32.0 candidate](../docs/releases/0.32.0.md), run `audio/generate_speech.py` and then `TRANSCRIBE_PROVIDER=gemini python examples/audio/transcribe_audio.py` from the project root. Try `text/gemini_decisions.py` for Beta classification. The realtime example defaults to Live 1. Only select `GEMINI_LIVE_MODEL=gemini-live-duplex-1` for a billable session that sends silence during pauses.
+For the [0.32.0 candidate](../docs/releases/0.32.0.md), run `audio/generate_speech.py` and then `TRANSCRIBE_PROVIDER=gemini python examples/audio/transcribe_audio.py` from the project root. Try `text/gemini_decisions.py` for Beta classification. The realtime example defaults to Live 1. Only select `GEMINI_LIVE_MODEL=gemini-live-duplex-1` for a billable session that sends silence during pauses. Set `GEMINI_LIVE_FRAME=photo.jpg` to send one JPEG frame.
 
 This folder contains runnable Python examples for the core agent journey and the SDK's optional extensions. If you are new to the SDK, start with one portable agent; workflows, protocols, skills, and realtime are separate adoption choices.
 
@@ -8,13 +8,13 @@ This folder contains runnable Python examples for the core agent journey and the
 
 - `agents/`: the core agent runtime, tools, streaming, handoffs, approvals, durable state, replay, traces, memory, remote tools, and MCP integration; it also contains optional workflow examples.
 - `text/`: foundation text generation, streaming, structured output, embeddings, and grounded responses.
-- `audio/`: transcription and speech generation.
+- `audio/`: transcription and speech generation. Set `SPEECH_PROVIDER=openai` to synthesize with `gpt-realtime-2.1-mini`.
 - [Flash pricing](integrations/model_catalog.py) compares Developer API and Vertex EU rates across January 1 without network calls.
 - `integrations/`: UI message helpers, HTTP responses, middleware, gateway fallback, model catalog helpers, FastAPI reference APIs, and observability patterns.
 - `production/`: production-style API and worker boundaries for durable agents, idempotency, gateway attempts, and release-ready operational defaults.
 - `realtime/`: experimental provider realtime sessions plus a live agent example.
 - `dev/`: provider-specific smoke tests used while iterating locally.
-- Tier-1 providers: `text/tier1_providers.py` runs the portable text path for whichever tier-1 provider credentials and `ZHIVEX_EXAMPLE_*_MODEL` values are configured.
+- Tier-1 providers: `text/tier1_providers.py` runs the portable text path for whichever tier-1 provider credentials and `ZHIVEX_EXAMPLE_*_MODEL` values are configured. Set `ZHIVEX_EXAMPLE_AZURE_OPENAI_BASE_MODEL` to map a custom Azure deployment through the Beta `zhivex_ai.model_profiles` API.
 
 Focused extension APIs are imported from `zhivex_ai.workflows`, `zhivex_ai.evals`, `zhivex_ai.integrations`, and `zhivex_ai.experimental`. Top-level imports remain available for compatibility.
 
@@ -245,8 +245,8 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 | `agents/small_business_loan_agent.py` | offline | dev env | `.venv/bin/python examples/agents/small_business_loan_agent.py` | `make test-examples` |
 | `agents/hr_candidate_selection_agent.py` | offline | dev env | `.venv/bin/python examples/agents/hr_candidate_selection_agent.py` | `make test-examples` |
 | `text/tier1_providers.py` | live optional | one tier-1 provider credential and model env | `.venv/bin/python examples/text/tier1_providers.py` | `ZHIVEX_SMOKE_PROVIDERS=openai make smoke` |
-| `text/deepseek_native.py` | live optional | `DEEPSEEK_API_KEY`; optional `DEEPSEEK_MODEL` | `.venv/bin/python examples/text/deepseek_native.py` | `ZHIVEX_SMOKE_PROVIDERS=deepseek make smoke` |
-| `text/meta_text.py` | live optional | `MODEL_API_KEY`; optional `ZHIVEX_EXAMPLE_META_MODEL` | `.venv/bin/python examples/text/meta_text.py` | `ZHIVEX_SMOKE_PROVIDERS=meta make smoke` |
+| `text/deepseek_native.py` | live optional | `DEEPSEEK_API_KEY`; optional `DEEPSEEK_MODEL`, `DEEPSEEK_API_MODE`, `DEEPSEEK_SEARCH` | `.venv/bin/python examples/text/deepseek_native.py` | `ZHIVEX_SMOKE_PROVIDERS=deepseek make smoke` |
+| `text/meta_text.py` | live optional | `MODEL_API_KEY`; optional `ZHIVEX_EXAMPLE_META_MODEL`, `ZHIVEX_EXAMPLE_META_IMAGE` | `.venv/bin/python examples/text/meta_text.py` | `ZHIVEX_SMOKE_PROVIDERS=meta make smoke` |
 | `integrations/fastapi_chat_api.py` | live optional | `zhivex-ai-sdk[api]` and provider env | `uvicorn examples.integrations.fastapi_chat_api:app --reload` | manual HTTP smoke |
 | `integrations/fastapi_streaming_api.py` | live optional | `zhivex-ai-sdk[api]` and provider env | `uvicorn examples.integrations.fastapi_streaming_api:app --reload` | manual streaming smoke |
 | `integrations/fastapi_gateway_api.py` | live optional | `zhivex-ai-sdk[api]` and provider env | `uvicorn examples.integrations.fastapi_gateway_api:app --reload` | manual HTTP smoke |
@@ -259,12 +259,12 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 ## Notes
 
 - OpenAI and Azure OpenAI currently expose the richest Python feature surface for grounded text and realtime session bootstrap, including current GPT Realtime 2 model IDs where available.
-- Speech generation is currently available through OpenAI, Azure OpenAI, Gemini, Vertex, OpenRouter, and Qwen adapters in this repo. Qwen also exposes native Qwen3-ASR transcription through `provider.native.transcription_model("qwen3-asr-flash")`; vLLM exposes transcription and realtime ASR when served with compatible ASR models.
-- `ollama_text.py` shows the recommended local path for Ollama: `create_ollama(...)` plus `provider.native.language_model(...)`.
-- `vllm_text.py` shows the recommended local path for vLLM's OpenAI-compatible server: `create_vllm(...)` plus the portable `provider("model-id")` path.
+- Speech generation is currently available through OpenAI, Azure OpenAI, Gemini, Vertex, OpenRouter, Qwen, and Ollama adapters in this repo. Qwen also exposes native Qwen Audio transcription through `provider.native.transcription_model("qwen-audio-4-asr")`; vLLM exposes transcription and realtime ASR when served with compatible ASR models.
+- `ollama_text.py` shows the recommended local path for Ollama: `create_ollama(...)` plus `provider.native.language_model(...)`. Set `OLLAMA_SPEECH_MODEL=phonon` to also synthesize speech and transcribe it back.
+- `vllm_text.py` shows the recommended local path for vLLM's OpenAI-compatible server: `create_vllm(...)` plus the portable `provider("model-id")` path, with capabilities declared through the Beta `zhivex_ai.model_profiles` API.
 - `kimi_native.py` shows the native Kimi/Moonshot Chat Completions path plus Files, Batch, token estimation, and image/video input examples. Kimi also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `MOONSHOT_API_KEY` or `KIMI_API_KEY`.
-- `deepseek_native.py` shows current DeepSeek V4 reasoning and JSON structured output through the dedicated Chat Completions adapter. DeepSeek also participates in the portable tier-1 text/tool contract and expects `DEEPSEEK_API_KEY`.
-- `qwen_native.py` shows GA Qwen3.8 Max text/reasoning, JSON Schema output, optional video input, hosted web search, embeddings, optional Qwen3-ASR, and optional Qwen3-TTS. Qwen also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `DASHSCOPE_API_KEY` or `QWEN_API_KEY`.
+- `deepseek_native.py` shows current DeepSeek V4 reasoning and JSON structured output through the dedicated Chat Completions adapter, with optional Responses routing and standalone search. DeepSeek also participates in the portable tier-1 text/tool contract and expects `DEEPSEEK_API_KEY`.
+- `qwen_native.py` shows GA Qwen3.8 Max text/reasoning, JSON Schema output, optional video input, hosted web search, embeddings, optional Qwen Audio transcription, and optional Qwen Audio speech. Qwen also participates in the portable tier-1 text/tool contract through `provider("model-id")`; it expects `DASHSCOPE_API_KEY` or `QWEN_API_KEY`.
 - The new agent runtime is provider-agnostic, but it works best with models that support tools and streaming.
 - `small_business_loan_agent.py` is an offline reference app for regulated, multi-step workflows: the SDK handles orchestration, repair/resume, approvals, traces, and replay, while the example keeps credit rules, pricing, persistence, and approval UI as application-owned components behind replaceable interfaces.
 - `hr_candidate_selection_agent.py` is an offline reference app for human-centered HR workflows: the SDK handles resume intake orchestration, interview steps, recruiter review, fairness checks, traces, and replay, while ATS integrations, hiring policy, and compliance systems stay application-owned.

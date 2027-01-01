@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any, Iterable, Literal, Sequence
 
 from ._catalog_platforms import platform_entries
+from ._media_catalog import media_catalog_entries
 from .errors import ValidationError
 from .types import ModelCapabilities
 
@@ -662,8 +663,6 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         capabilities = (
             replace(
                 _OPENAI_LANGUAGE,
-                structured_output=False,
-                json_mode=False,
                 parallel_tool_calls=False,
                 files=False,
                 web_search=True,
@@ -741,12 +740,12 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
         context_window = None if deprecated else 1_048_576
         max_output = {
             "gemini-4-carbon": 1_048_576,
-            "gemini-4-hydrogen": 65_536,
+            "gemini-4-hydrogen": 1_048_576,
             "gemini-4-neon": 1_048_576,
         }.get(model_id)
         sources: tuple[str, ...] = (
             f"https://aistudio.google.com/docs/models/{model_id}"
-            if model_id in {"gemini-4-carbon", "gemini-4-neon"}
+            if model_id in {"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"}
             else "https://aistudio.google.com/docs/thinking",
         )
         if deprecated:
@@ -808,7 +807,7 @@ def _december_model_refresh() -> Iterable[ModelCatalogEntry]:
                 realtime_tools=not translate,
                 web_search=not translate,
                 reasoning=not translate,
-                vision=not translate and not duplex,
+                vision=not translate,
                 realtime_browser_tokens=not duplex,
             ),
             source_urls=("https://aistudio.google.com/docs/live-api/duplex",) if duplex else ("https://aistudio.google.com/docs/live-api", *_GEMINI_MODELS),
@@ -884,7 +883,7 @@ def _january_model_refresh() -> Iterable[ModelCatalogEntry]:
         )
     yield entry(
         "azure-openai", "gpt-image-2.6-flare", api_surface="image", recommended_for=("vision",),
-        support_evidence="catalog-only", capabilities=_IMAGE, source_urls=_AZURE_MODELS,
+        capabilities=_IMAGE, source_urls=_AZURE_MODELS,
     )
     for page, input_rate, output_rate, cached, write in (
         ("opus-5-6", 4, 20, 0.20, 5), ("sonnet-5-6", 2, 10, 0.10, 2.5),
@@ -961,6 +960,41 @@ def _january_model_refresh() -> Iterable[ModelCatalogEntry]:
         )
 
 
+def _profiled_text_models() -> Iterable[ModelCatalogEntry]:
+    common: dict[str, Any] = {
+        "verified_at": _JANUARY_VERIFIED_AT, "support_evidence": "offline-contract",
+        "recommended_for": ("chat", "reasoning", "tools", "vision"),
+    }
+    gpt6_limits: dict[str, Any] = {"context_window_tokens": 1_050_000, "max_input_tokens": 922_000, "max_output_tokens": 128_000}
+    yield _entry(
+        "openai", "gpt-6-cyber", availability="limited",
+        source_urls=("https://developers.openai.com/api/docs/models/gpt-6-cyber",),
+        capabilities=replace(_OPENAI_LANGUAGE, web_search=True),
+        pricing=ModelPricing(
+            "USD", _OPENAI_PRICING, 20, 100, 2, effective_from="2026-11-05",
+            long_context_threshold_tokens=272_000, long_context_input_per_1m_tokens=40,
+            long_context_output_per_1m_tokens=150, cache_write_per_1m_tokens=25,
+        ),
+        **common, **gpt6_limits,
+    )
+    for model_id in ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"):
+        yield _entry(
+            "azure-openai", model_id, capabilities=replace(_OPENAI_LANGUAGE, files=False),
+            source_urls=(*_AZURE_MODELS, "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning"),
+            **common, **gpt6_limits,
+        )
+    for page, regions in (
+        ("4-argon", ("global", "us", "eu")), ("4-carbon", ("global", "us")),
+        ("4-neon", ("global", "us", "eu")), ("helium", ("global", "us")),
+    ):
+        yield _entry(
+            "vertex", f"gemini-{page}-cyber-permissive", availability="limited", regions=regions,
+            capabilities=_GEMINI_LANGUAGE,
+            source_urls=(f"https://docs.cloud.google.com/gemini/platform/models/gemini/{page}",),
+            **common,
+        )
+
+
 # Retirement dates as published by each host, in the host's own calendar.
 _RETIREMENT_DATES: dict[str, dict[str, tuple[str, ...]]] = {
     "openai": {
@@ -977,10 +1011,11 @@ _RETIREMENT_DATES: dict[str, dict[str, tuple[str, ...]]] = {
         "2027-03-01": ("gpt-image-1.5", "gpt-image-2"),
         "2027-09-02": ("gpt-5.4",),
         "2027-09-21": ("gpt-5.4-mini", "gpt-5.4-nano"),
-        "2027-10-26": ("gpt-5.5",),
+        "2027-10-26": ("gpt-5.5", "gpt-6.1-terra"),
         "2027-11-04": ("gpt-image-2.6-flare",),
         "2028-01-11": ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-astra"),
         "2028-02-09": ("text-embedding-3-large", "text-embedding-3-small"),
+        "2028-03-11": ("gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol"),
     },
     "gemini": {
         "2026-05-25": ("gemini-3.1-flash-lite-preview",),
@@ -1029,9 +1064,9 @@ _JANUARY_LIFECYCLE: dict[tuple[str, str], tuple[ModelAvailability, str | None]] 
     ("qwen", "qwen-plus"): ("deprecated", "qwen3.7-plus"),
     ("qwen", "qwen-flash"): ("deprecated", "qwen3.8-flash"),
     ("qwen", "qwen3-coder-flash"): ("deprecated", "qwen3.8-flash"),
-    ("qwen", "qwen3-asr-flash"): ("deprecated", None),
+    ("qwen", "qwen3-asr-flash"): ("deprecated", "qwen-audio-3.1-asr-flash"),
     ("qwen", "qwen3-asr-flash-realtime"): ("deprecated", None),
-    ("qwen", "qwen3-tts-flash"): ("deprecated", None),
+    ("qwen", "qwen3-tts-flash"): ("deprecated", "qwen-audio-3.1-tts-flash"),
 }
 
 
@@ -1060,6 +1095,7 @@ default_model_catalog = create_model_catalog(
     _with_lifecycle([
         *platform_entries(_entry, ModelPricing),
         *_january_model_refresh(),
+        *_profiled_text_models(),
         *_december_model_refresh(),
         *(
             _entry(
@@ -1301,7 +1337,7 @@ default_model_catalog = create_model_catalog(
             "deepseek", "deepseek-flash",
             recommended_for=("reasoning", "tools", "vision"),
             source_urls=("https://api-docs.deepseek.com/quick_start/pricing/", "https://api-docs.deepseek.com/guides/web_tools/"),
-            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, web_search=True, parallel_tool_calls=True),
+            capabilities=replace(_DEEPSEEK_LANGUAGE, vision=True, files=True, web_search=True, parallel_tool_calls=True),
             verified_at="2026-12-16", support_evidence="offline-contract",
         ),
         _entry(
@@ -2885,5 +2921,6 @@ default_model_catalog = create_model_catalog(
             ),
             capabilities=_LOCAL_LANGUAGE,
         ),
+        *media_catalog_entries(),
     ])
 )

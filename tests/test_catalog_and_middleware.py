@@ -606,8 +606,14 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         self.assertEqual(december_refresh, {
             (entry.provider, entry.model_id) for entry in entries if entry.verified_at == "2026-12-08"
         })
-        self.assertEqual(len(entries), 304)
-        self.assertEqual(sum(e.support_evidence == "offline-contract" for e in entries), 135)
+        from zhivex_ai._media_catalog import media_catalog_entries
+
+        media = list(media_catalog_entries())
+        self.assertEqual(len(entries), 313 + len(media))
+        self.assertEqual(
+            sum(e.support_evidence == "offline-contract" for e in entries),
+            145 + sum(e.support_evidence == "offline-contract" for e in media),
+        )
         self.assertFalse(any(e.support_evidence == "live-smoke" for e in entries))
         for entry in entries:
             with self.subTest(provider=entry.provider, model=entry.model_id):

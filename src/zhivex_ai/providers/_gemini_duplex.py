@@ -30,7 +30,7 @@ from ..types import (
     ToolCall,
     ToolExecutionResult,
 )
-from ._gemini_4 import DUPLEX
+from ._gemini_media import GeminiLiveSession
 
 if TYPE_CHECKING:
     from .gemini import GeminiRealtimeModel
@@ -79,7 +79,6 @@ def _create(
         generation["speech_config"] = {"voice": config.voice}
     body: dict[str, Any] = {
         "event_type": "interaction.create",
-        "model": DUPLEX,
         "store": False,
     }
     if generation:
@@ -133,11 +132,15 @@ def _unsupported(*args: Any) -> list[dict[str, Any]]:
     )
 
 
-class _DuplexSession(CallbackRealtimeSession):
+class _DuplexSession(GeminiLiveSession):
     """Keep the audio clock running until the user closes or the server terminates."""
 
     _silence = base64.b64encode(bytes(3200)).decode("ascii")
     _last_audio = 0.0
+    _frame_types = ("image/jpeg",)
+
+    def _frame(self, media_type: str, data: str) -> dict[str, Any]:
+        return {"event_type": "input.video.append", "mime_type": media_type, "data": data}
 
     async def send_audio(self, frame: AudioFrame) -> None:
         await super().send_audio(frame)
@@ -256,7 +259,7 @@ async def connect(
     options: RealtimeConnectOptions | None,
     groups: list[dict[str, Any]] | None,
 ) -> CallbackRealtimeSession:
-    initial = _create(config, groups)
+    initial = {**_create(config, groups), "model": model.model_id}
     base = urlsplit(model.base_url)
     url = model.realtime_url or urlunsplit(
         (
@@ -294,7 +297,7 @@ async def connect(
         raise
     session = _DuplexSession(
         provider=model.provider,
-        model_id=DUPLEX,
+        model_id=model.model_id,
         capabilities=model.capabilities,
         config=config,
         connection=connection,

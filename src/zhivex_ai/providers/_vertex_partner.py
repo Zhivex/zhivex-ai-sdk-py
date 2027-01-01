@@ -230,3 +230,51 @@ def claude_count_model(model_id: str) -> str | None:
     if route.kind != "claude":
         raise UnsupportedFeatureError(f'Vertex model "{route.model_id}" does not support token counting.')
     return route.model
+
+
+def declared_target(base: str, target: str) -> str:
+    """Return the ID that ``target`` takes on the route that serves ``base``.
+
+    A bare target inherits the publisher of the base model. Targets that belong
+    to another route are rejected, because the base contract cannot reach them.
+    """
+    parts = target.split("/")
+    if len(parts) == 4 and parts[0] == "publishers" and parts[2] == "models":
+        parts = [parts[1], parts[3]]
+    if len(parts) == 1:
+        known = _split(resolve_maas_model(target))
+        publisher, model = known if known is not None else (None, target)
+    elif len(parts) == 2:
+        publisher, model = parts
+    elif "/" in base:
+        raise ConfigurationError(f'Invalid Vertex model ID "{target}".')
+    else:
+        return target
+    mismatch = ConfigurationError(f'Model ID "{target}" is not served by the Vertex route of "{base}".')
+    if "/" not in base:
+        if publisher in ("google", "models") and not model.endswith("-maas"):
+            return model
+        if publisher is not None:
+            raise mismatch
+        return model
+    base_publisher = base.split("/", 1)[0]
+    if not _ID.fullmatch(model) or not _ID.fullmatch(publisher or base_publisher):
+        raise ConfigurationError(f'Invalid Vertex model ID "{target}".')
+    full = f"{publisher or base_publisher}/{model}"
+    if base in _LEGACY:
+        if full in _LEGACY and (full in MISTRAL_VERTEX_MODELS) != (base in MISTRAL_VERTEX_MODELS):
+            raise mismatch
+        if full not in _LEGACY and publisher is not None and _route_kind(full) in ("claude", "responses"):
+            raise mismatch
+        return full
+    if full in _LEGACY or (publisher or base_publisher) != base_publisher:
+        raise mismatch
+    return full
+
+
+def _route_kind(model_id: str) -> str | None:
+    try:
+        route = partner_route(model_id)
+    except (UnsupportedFeatureError, ValidationError):
+        return None
+    return route.kind if route is not None else None

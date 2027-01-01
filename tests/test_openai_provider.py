@@ -20,7 +20,6 @@ from zhivex_ai import (
     FilePart,
     MCPServerConfig,
     MCPToolConfig,
-    UnsupportedFeatureError,
     ToolChoiceName,
     ValidationError,
     assistant,
@@ -1988,7 +1987,7 @@ class OpenAIProviderTests(IsolatedAsyncioTestCase):
         self.assertEqual(requests[6]["method"], "DELETE")
         self.assertEqual(requests[7]["method"], "DELETE")
 
-    async def test_openrouter_rejects_required_tool_choice(self) -> None:
+    async def test_openrouter_forwards_required_tool_choice(self) -> None:
         requests: list[dict[str, Any]] = []
 
         async def fetch(
@@ -2005,15 +2004,14 @@ class OpenAIProviderTests(IsolatedAsyncioTestCase):
             return FakeResponse(status_code=200, payload={})
 
         provider = create_openrouter(api_key="test", fetch=fetch)
-        with self.assertRaises(UnsupportedFeatureError):
-            await generate_text(
-                model=provider.native.language_model("openai/o4-mini"),
-                prompt="hello",
-                tools={"weather": tool(name="weather", schema=WeatherToolInput, execute=lambda input: {"ok": True})},
-                tool_choice="required",
-            )
+        await generate_text(
+            model=provider.native.language_model("openai/o4-mini"),
+            prompt="hello",
+            tools={"weather": tool(name="weather", schema=WeatherToolInput, execute=lambda input: {"ok": True})},
+            tool_choice="required",
+        )
 
-        self.assertEqual(requests, [])
+        self.assertEqual(requests[0]["json"]["tool_choice"], "required")
 
     async def test_openrouter_generates_speech_via_chat_audio_stream(self) -> None:
         requests: list[dict[str, Any]] = []

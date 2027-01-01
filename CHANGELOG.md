@@ -34,6 +34,30 @@ Related documents:
 - UI message parsers accept `allowed_roles`, and UI message streams accept `error_mapper`.
 - `generate_text(...)` and `stream_text(...)` accept an optional `observer` and emit `zhivex.generate_text` and `zhivex.stream_text` spans.
 - `create_agent_trace_collector(...)` accepts `max_runs`, `max_events_per_run` and `run_id`, and reports `events_dropped`. `AgentTraceArtifact` records `tool_errors`.
+- `base_model` profiles send the declared ID on every Vertex route, including Claude, Muse, GPT, Grok and DeepSeek.
+- Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants check their documented locations.
+- `base_model` profiles also apply to the DeepSeek Responses route.
+- Added the DeepSeek [Files API client](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections) at `provider.files()` and `FilePart(file_id=...)` input on `deepseek-flash`.
+- Qwen4 accepts PDF input. Claude Haiku 5.5 accepts `reasoning.effort="none"`. vLLM maps `reasoning.budget_tokens` to `thinking_token_budget`.
+- `create_anthropic(prefix_mismatch_behavior=...)` sets [Claude thinking block binding](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding) on portable and native models. The SDK adds the required beta header.
+- `create_gemini(store=...)` controls [Gemini request logging](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage).
+- Beta [`zhivex_ai.model_profiles`](docs/MODEL_REFRESH_2027_01_01.md#declared-model-profiles): `with_model_profiles` and `ModelProfile` declare a base model, capabilities and limits per model or Azure deployment ID.
+- [Profiles and catalog entries](docs/MODEL_REFRESH_2027_01_01.md#additional-text-profiles) for `gpt-6-cyber`, Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra`, and Vertex Gemini cyber models.
+- DeepSeek Responses accepts `FilePart` input: uploaded files as `input_file` and inline images as `input_image`.
+- `generate_speech` synthesizes with `gpt-realtime-2.1-mini` and other GPT Realtime models over the Realtime API, replacing the OpenAI TTS models that shut down on 2027-01-06. See the [media guide](docs/providers/media.md).
+- `gpt-transcribe` support and catalog entry, with `languages[]` and `keywords[]` encoding.
+- Beta `zhivex_ai.experimental.media` namespace with an OpenAI custom voices client and a normalized GPT-Live session.
+- OpenAI `images().edit()` uploads PNG bytes passed as `extra_body["markup"]`.
+- Qwen Audio 3.x and 4 speech, transcription, streaming recognition, realtime and Live support through the DashScope APIs, with catalog entries. See the [media guide](docs/providers/media.md#qwen-media-beta).
+- Qwen `images()` and `videos()` clients for Qwen-Image, HappyWan and Wan 3.0, and the Beta `qwen_tasks()` client for asynchronous media tasks.
+- Meta `images()`, `videos()`, transcription and realtime support for Muse Image, Muse Video, Muse Voice Transcribe and Muse Realtime Voice, plus the Beta `meta_segmentation()` client. See the [media guide](docs/providers/media.md#meta-media-beta).
+- Opt-in DeepSeek Responses route through `create_deepseek(api_mode="responses")`, with native JSON Schema output, and a raw `responses()` client.
+- Beta `deepseek_tools()` client for DeepSeek Search, Fetch, OCR, ASR and TTS.
+- Gemini and Vertex live sessions accept video frames through the Beta `GeminiLiveSession.send_image()`. See the [media guide](docs/providers/media.md#gemini-and-vertex-media-beta).
+- `videos()` generates Gemini Omni video over the Interactions API on Gemini and Vertex.
+- Opt-in Interactions route for Gemini `generate_music()`, with multi-turn `lyria-4` editing through `previous_interaction_id`.
+- Beta Azure OpenAI `images()` client and a `gpt-image-2.6-sunburst` catalog entry.
+- Experimental OpenRouter image, video, music and transcription clients, and Ollama speech and transcription, with catalog entries.
 
 ### Changed
 
@@ -71,6 +95,22 @@ Related documents:
 - `wrap_language_model(...)` applies middleware to streams. Cache hits are replayed as stream events and stream failures count toward the circuit breaker.
 - `create_circuit_breaker_middleware(...)` keeps separate state per provider and model. An open circuit raises `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError`.
 - `AgentTraceCollector` keeps the 100 most recent runs and 4096 events per run by default. Pass `None` for unlimited retention. Events without a `run_id` are grouped under their run.
+- DeepSeek applies one effort mapping to every model: `minimal` and `low` map to `low`, `medium` through `xhigh` to `high`. Previously `deepseek-v4-pro` sent `low` as `high` and `xhigh` as `max`. Known DeepSeek models reject `max_tokens` above 393216.
+- Unprofiled DeepSeek V4.1+ and Qwen4+ IDs inherit their [family contract](docs/MODEL_REFRESH_2027_01_01.md#family-based-fallback).
+- OpenRouter `openai/gpt-6.2-sol` uses native structured output by default and sets `provider.require_parameters` for JSON requests. Pass `mode="prompted"` to keep the previous behavior.
+- Ollama no longer sends `tool_choice` or `parallel_tool_calls`. `"none"` withholds tools, and required or named tool choice raises `UnsupportedFeatureError`.
+- vLLM realtime is transcription-only. It rejects text, tools, audio output, browser tokens and audio other than mono 16 kHz PCM16.
+- Responses adapters [replay reasoning across turns](docs/MODEL_REFRESH_2027_01_01.md#reasoning-continuity) in its original order. Replayed reasoning counts toward input tokens on later turns.
+- On GPT-6.2 and later, `system` is sent as a `developer` message in `input`, where it is eligible for prompt caching. Set `provider_options={"instructions": ...}` on a native model to keep top-level instructions.
+- Meta Muse tool loops use stateless Responses (`store=false`) so reasoning carries across turns. Use `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions. Meta Responses requests now ask for encrypted reasoning.
+- Gemini Generate Content requests send `store=false` by default, which overrides project-level logging. Pass `create_gemini(store=None)` to keep the project setting.
+- Profiled Azure GPT-6 deployments request `reasoning.encrypted_content`.
+- Published GPT-6 models reject `max_tokens` above 128,000. `gpt-6-cyber` rejects `api_mode="chat"`.
+- Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra` deployments reject undocumented reasoning efforts and request `reasoning.encrypted_content`.
+- `qwen-audio-3*` and later IDs passed to Qwen `speech_model()` and `transcription_model()` use their documented DashScope APIs. `qwen3-asr-flash` and `qwen3-tts-flash` now name their cataloged replacements.
+- Later Gemini media IDs, such as `gemini-live-2` or `gemini-transcribe-2`, inherit the contract of their family. Live-only IDs in those families now raise `UnsupportedFeatureError` on text routes.
+- `gemini-live-duplex-1` reports `vision=True`.
+- OpenRouter speech models outside `openai/*` and `google/lyria*` use `/audio/speech`, which defaults to PCM. Pass `response_format` in place of `provider_options["audio"]`.
 
 ### Fixed
 
@@ -108,6 +148,16 @@ Related documents:
 - `collect_ui_message(...)` returns the latest assistant message of the turn when the last step ended with tool results.
 - OTel spans export `gen_ai.response.finish_reasons`.
 - `summarize_agent_trace(...)` reports tool errors for trace artifacts.
+- DeepSeek keeps thinking enabled with `tool_choice="auto"` or `"none"`. Only required and named tool choice disable it.
+- `gemini-4-hydrogen` follows long-decode continuations on Gemini and Vertex, up to 1,048,576 output tokens.
+- vLLM realtime sends the `session.update` and commit sequence the server expects and completes a response on `transcription.done`.
+- `create_ollama(base_url="https://ollama.com/v1")` reads `OLLAMA_API_KEY`.
+- OpenRouter Responses forwards `tool_choice="required"`.
+- Responses streams emit `response.reasoning_text.delta` and `.done` as provider data events.
+- OpenAI replays encrypted reasoning before the output it produced and keeps each message `phase`. Azure, OpenRouter, Meta, Qwen, vLLM and Ollama no longer drop reasoning between turns, and streamed turns keep it too.
+- Anthropic `thinking.block_binding` combines with `reasoning=`. Replayed tool blocks keep `server_name` and non-default `caller`.
+- Gemini and Vertex models without a profile no longer drop `provider_options["generationConfig"]`.
+- `realtime_model("gpt-live-*")` connects to `/live/sessions` instead of the Realtime endpoint.
 
 ### Deprecated
 

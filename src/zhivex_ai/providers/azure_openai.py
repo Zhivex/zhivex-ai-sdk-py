@@ -34,9 +34,12 @@ from ..types import (
     ToolCall,
 )
 from .base import ProviderBundle, create_provider_bundle
+from ._gateway_media import azure_images_client
+from ._gpt6_limits import AZURE_EARLY_GPT6
 from ._openai_gpt6 import OpenAIGpt6LanguageModel
 from .openai_compat import (
     _AZURE_GPT6_PROFILES,
+    OpenAICompatibleLanguageModel,
     OpenAICompatibleConversationsClient,
     OpenAICompatibleFileSearchStoresClient,
     OpenAICompatibleResponsesClient,
@@ -465,6 +468,8 @@ def create_azure_openai(
 
     def language_model(model_id: str) -> LanguageModel:
         model = default_language_model(model_id)
+        if model_id in AZURE_EARLY_GPT6 and isinstance(model, OpenAICompatibleLanguageModel):
+            return replace(model, capabilities=replace(model.capabilities, embeddings=False))
         if model_id not in _AZURE_GPT6_PROFILES:
             return model
         return OpenAIGpt6LanguageModel(
@@ -474,6 +479,9 @@ def create_azure_openai(
         )
 
     native.language_model_factory = language_model
+    native.images_client_factory = lambda: azure_images_client(
+        api_key=auth_value, base_url=base_url, fetch=requester, auth_header=auth_header, auth_prefix=auth_prefix,
+    )
     return create_provider_bundle(
         name="azure-openai",
         native=native,

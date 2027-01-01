@@ -53,6 +53,7 @@ The recommended public import paths are:
 
 - `zhivex_ai` for the Stable portable foundation, agent runtime, provider factories, gateway, and backend transport contracts
 - `zhivex_ai.evals` for Beta evaluation APIs
+- `zhivex_ai.model_profiles` for Beta per-model capability and base model declarations
 - `zhivex_ai.workflows` for the Stable declarative and durable workflow core plus clearly identified Beta named-engine factories
 - `zhivex_ai.integrations.protocols` for Beta A2A, AG-UI, and Responses-compatible hosting
 - `zhivex_ai.live` for Stable normalized realtime sessions and live-agent orchestration
@@ -117,6 +118,7 @@ execution or installation features.
 
 These APIs are supported and documented, but they may still change between minor releases as the SDK matures:
 
+- `zhivex_ai.model_profiles`: `ModelProfile` and `with_model_profiles`. Models obtained through a profiled provider keep the stability of their underlying API.
 - Meta Model API native extensions: `meta_hosted_tool`, `meta_web_search_tool`, `meta_tool_search_tool`, Files, raw Responses, hosted tools, and multimodal/native extras. These remain Beta even though `create_meta` and the Standard `muse-spark-1.2` portable text/tool/application-supplied retrieval contract are Stable.
 - Middleware helpers. `create_file_generate_cache(...)` preserves its JSON format but now publishes complete entries with same-directory atomic replacement. Corrupt, truncated, symlinked, non-regular, or incompatible entries raise `ValidationError`; they are not cache misses. This Beta guarantee is limited to application-owned local filesystems with atomic `os.replace(...)` semantics.
 - The Stable catalog types accept optional combined context, input and output token limits and cache-write pricing. The December entries carry offline contract evidence for the operations in the [model refresh](docs/MODEL_REFRESH_2026_12_08.md).
@@ -189,9 +191,9 @@ Qwen is tier-1 for portable text generation, streaming, structured output, calla
 
 Kimi/Moonshot is tier-1 for portable text generation, streaming, structured output, and callable tools through Chat Completions. K3 `reasoning_effort`, K2 thinking controls, Files, Batch, token estimation, and Formulas remain beta provider-specific paths, and this SDK does not claim Kimi embeddings, speech, or transcription.
 
-DeepSeek is tier-1 for portable text generation, streaming, JSON structured output, callable tools, and reasoning through its Chat Completions API. The stable factory targets `deepseek-flash` (V4.1) and the separate `deepseek-v4-pro` text contract, preserves reasoning state across tool loops, and rejects retired model IDs or incompatible thinking options before dispatch. Strict-tool and prefix beta routing plus raw `provider_options` remain provider-specific beta/experimental behavior; Flash V4.1 user-image vision remains a Beta SDK extension; files, embeddings, audio, moderation, and hosted tools are not claimed.
+DeepSeek is tier-1 for portable text generation, streaming, JSON structured output, callable tools, and reasoning through its Chat Completions API. The stable factory targets `deepseek-flash` (V4.1) and the separate `deepseek-v4-pro` text contract, preserves reasoning state across tool loops, and rejects retired model IDs or incompatible thinking options before dispatch. Strict-tool and prefix beta routing plus raw `provider_options` remain provider-specific beta/experimental behavior; Flash V4.1 user-image vision remains a Beta SDK extension; files, embeddings, audio, moderation, and hosted tools are outside the Stable contract.
 
-Meta Model API is tier-1 for the Stable `create_meta(...)` factory and Standard `muse-spark-1.2` portable text generation, streaming, structured output, callable tools, the resulting agent tool loop, and application-supplied retrieval through `PortableRetrievalConfig`. Portable retrieval injects bounded `PortableDocument` text into the request and does not invoke Meta Files, hosted search, or raw Responses. Meta accepts only `tool_choice="auto"` in this contract. Hosted-tool helpers, Files, raw Responses/continuation, hosted tools, and multimodal/native extras remain Beta. Embeddings, speech output, transcription, grounding, Realtime, image generation, and video generation are not claimed. Tier-1 is contract support; release certification still requires matching evidence for the exact model, operations, artifact, and source revision.
+Meta Model API is tier-1 for the Stable `create_meta(...)` factory and Standard `muse-spark-1.2` portable text generation, streaming, structured output, callable tools, the resulting agent tool loop, and application-supplied retrieval through `PortableRetrievalConfig`. Portable retrieval injects bounded `PortableDocument` text into the request and does not invoke Meta Files, hosted search, or raw Responses. Meta accepts only `tool_choice="auto"` in this contract. Hosted-tool helpers, Files, raw Responses/continuation, hosted tools, and multimodal/native extras remain Beta. Embeddings, speech output and grounding are not claimed; transcription, Realtime, image and video generation are Beta native features. Tier-1 is contract support; release certification still requires matching evidence for the exact model, operations, artifact, and source revision.
 
 vLLM is included in the tier-1 set for the SDK primitives backed by its OpenAI-compatible server: text generation, streaming, structured output/tools, embeddings, transcription, and realtime ASR. The guarantee is model/task-dependent: vLLM must be serving compatible generation, embedding, or ASR models for those surfaces to work, and vLLM custom endpoints such as tokenize, rerank, classify, and score are outside the stable SDK surface.
 
@@ -248,3 +250,17 @@ Gemini Voices types use the documented focused Beta namespace `zhivex_ai.experim
 ## Token usage breakdown
 
 The Stable `TokenUsage` type adds optional `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` fields. `TokenPricing` adds matching optional cache rates under its existing classification.
+
+## Media clients
+
+`zhivex_ai.experimental.media` is a focused Beta namespace for provider-native media clients, including OpenAI custom voices and the normalized GPT-Live session. Existing `generate_speech`, `transcribe_audio` and realtime contracts are unchanged. See the [media guide](docs/providers/media.md).
+
+Qwen Audio, Qwen-Image and Wan video access, `QwenTasksClient` and the Qwen realtime sessions are Beta.
+
+Meta media access, `MetaSegmentationClient`, the Meta realtime sessions, `DeepSeekToolsClient` and the DeepSeek Responses route are Beta.
+
+`GeminiLiveSession`, Omni video through `videos()`, Lyria editing and the Azure OpenAI `images()` client are Beta. The OpenRouter and Ollama media clients are Experimental, like their providers.
+
+## Provider factory controls
+
+The Stable `create_gemini` factory adds the optional keyword argument `store`, and the Stable `create_anthropic` factory adds `prefix_mismatch_behavior`. Both follow the Stable compatibility policy. See the [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding).

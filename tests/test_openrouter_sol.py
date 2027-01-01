@@ -185,7 +185,7 @@ async def test_sol_tool_choice_and_result_replay():
 
 
 @pytest.mark.asyncio
-async def test_sol_prompted_objects_and_unsupported_operations():
+async def test_sol_native_objects_and_unsupported_operations():
     calls = []
 
     async def fetch(url, *, json_body, **kwargs):
@@ -195,15 +195,16 @@ async def test_sol_prompted_objects_and_unsupported_operations():
     model = create_openrouter(api_key="test", fetch=fetch).native.language_model(MODEL)
     result = await generate_object(model=model, schema=SCHEMA, prompt="value")
     assert result.object == {"value": "ok"}
-    assert "response_format" not in calls[0]
-    with pytest.raises(UnsupportedFeatureError):
-        await generate_object(model=model, schema=SCHEMA, prompt="value", mode="native")
+    assert calls[0]["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "response", "strict": True, "schema": SCHEMA},
+    }
+    assert calls[0]["provider"] == {"require_parameters": True}
     for operation in (model.generate, model.stream):
         for options in (
             {"parallel_tool_calls": True},
             {"reasoning": {"enabled": False}},
             {"reasoning": {"effort": "none"}},
-            {"response_format": {"type": "json_object"}},
         ):
             with pytest.raises(UnsupportedFeatureError):
                 await operation(ModelGenerateInput(provider_options=options))
@@ -231,9 +232,9 @@ def test_sol_rejects_audio_and_embedding_factories():
 
 
 @pytest.mark.asyncio
-async def test_sol_stream_object_uses_prompted_json():
+async def test_sol_stream_object_uses_native_json():
     async def fetch(url, *, json_body, **kwargs):
-        assert "response_format" not in json_body
+        assert json_body["response_format"]["type"] == "json_schema"
         frames = [
             {"choices": [{"delta": {"content": '{"value":'}}]},
             {"choices": [{"delta": {"content": '"ok"}'}, "finish_reason": "stop"}]},

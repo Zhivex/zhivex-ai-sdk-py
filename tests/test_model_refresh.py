@@ -545,7 +545,7 @@ class DecemberCatalogTests(TestCase):
         for suffix, input_rate, output_rate, max_output in (
             ("carbon", 4, 20, 1048576),
             ("argon", 4, 20, None),
-            ("hydrogen", 1.5, 7.5, 65536),
+            ("hydrogen", 1.5, 7.5, 1048576),
             ("neon", 3, 15, 1048576),
         ):
             direct = lookup("gemini", f"gemini-4-{suffix}")

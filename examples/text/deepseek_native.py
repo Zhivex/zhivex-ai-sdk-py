@@ -15,7 +15,8 @@ from _bootstrap import load_dotenv_if_available
 
 load_dotenv_if_available()
 
-from zhivex_ai import ReasoningConfig, create_deepseek, generate_object, generate_text, hosted_tool  # noqa: E402
+from zhivex_ai import FilePart, ModelMessage, ReasoningConfig, TextPart, create_deepseek, generate_object, generate_text, hosted_tool  # noqa: E402
+from zhivex_ai.experimental.media import deepseek_tools  # noqa: E402
 
 
 class ProviderSummary(BaseModel):
@@ -27,7 +28,8 @@ class ProviderSummary(BaseModel):
 
 
 async def main() -> None:
-    deepseek = create_deepseek()
+    # The Beta Responses route sends a native JSON Schema for structured output.
+    deepseek = create_deepseek(api_mode="responses" if os.getenv("DEEPSEEK_API_MODE") == "responses" else "chat")
     model_id = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
     model = deepseek.native.language_model(model_id)
 
@@ -46,6 +48,17 @@ async def main() -> None:
         )
         print(answer.text)
 
+    if document := os.getenv("DEEPSEEK_DOCUMENT"):
+        path = Path(document)
+        uploaded = await deepseek.files().upload(data=path.read_bytes(), filename=path.name)
+        try:
+            answer = await generate_text(model=model, messages=[ModelMessage(role="user", parts=[
+                FilePart(file_id=uploaded.id), TextPart(text="Summarize this document."),
+            ])])
+            print(answer.text)
+        finally:
+            await deepseek.files().delete(uploaded.id)
+
     structured = await generate_object(
         model=model,
         schema=ProviderSummary,
@@ -53,6 +66,11 @@ async def main() -> None:
         reasoning=ReasoningConfig(effort="none"),
     )
     print("structured:", structured.object.model_dump())
+
+    if os.getenv("DEEPSEEK_SEARCH") == "1":
+        found = await deepseek_tools(deepseek).search("DeepSeek release notes", count=3)
+        for hit in found.results:
+            print("search:", hit.get("title"), hit.get("url"))
 
 
 if __name__ == "__main__":

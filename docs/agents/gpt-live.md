@@ -82,3 +82,7 @@ wheel and must be rerun when the package source changes.
 Sources: [GPT-Live WebSockets](https://developers.openai.com/api/docs/guides/voice-websockets?api=live),
 [client delegation](https://developers.openai.com/api/docs/guides/live-delegation?delegation-mode=client),
 [session lifecycle](https://developers.openai.com/api/docs/guides/live-conversations).
+
+## Normalized realtime access
+
+`realtime_model("gpt-live-*")` opens a Beta audio-only session on `/live/sessions`. Delegation stays on the native client. See the [media guide](../providers/media.md).
