@@ -84,6 +84,7 @@ async def test_base_model_keeps_reasoning_across_turns():
     (keyed(create_openai), "gpt-6.2-sol", ok),
     (keyed(create_anthropic), "claude-opus-5-6", claude),
     (keyed(create_deepseek), "deepseek-flash", chat),
+    (lambda fetch: create_deepseek(api_key="test", fetch=fetch, api_mode="responses"), "deepseek-flash", ok),
     (keyed(create_kimi), "kimi-k3.2-flash", chat),
     (keyed(create_meta), "muse-spark-1.3", chat),
     (keyed(create_qwen), "qwen4-max", ok),
@@ -337,3 +338,18 @@ async def test_vertex_cyber_thinking_levels():
                             reasoning=ReasoningConfig(effort="xhigh"))
     with pytest.raises(UnsupportedFeatureError):
         await generate_text(model=model, prompt="q", reasoning=ReasoningConfig(budget_tokens=100))
+
+
+async def test_deepseek_responses_profile_and_media_clients():
+    from zhivex_ai.experimental.media import deepseek_tools
+
+    fetch = AsyncMock(return_value=ok())
+    provider = with_model_profiles(create_deepseek(api_key="test", fetch=fetch, api_mode="responses"), {
+        "prod": "deepseek-v4-pro",
+        "custom": ModelProfile(base_model="deepseek-v4-pro", capabilities={"files": True}),
+    })
+    assert provider.native("prod").capabilities.web_search
+    assert provider.native("custom").capabilities.files
+    await generate_text(model=provider("prod"), prompt="q")
+    assert fetch.await_args.args[0].endswith("/responses") and body(fetch)["model"] == "prod"
+    assert deepseek_tools(provider) is deepseek_tools(provider.native)

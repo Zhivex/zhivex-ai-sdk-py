@@ -172,7 +172,7 @@ class _RetargetedClient:
 
 
 def _children(model: Any) -> list[str]:
-    return [name for name in ("responses_model", "chat_model") if hasattr(model, name)]
+    return [name for name in ("responses_model", "chat_model", "chat") if hasattr(model, name)]
 
 
 def _rebind(source: Any, target: str | None, enabled: Mapping[str, bool]) -> Any:
