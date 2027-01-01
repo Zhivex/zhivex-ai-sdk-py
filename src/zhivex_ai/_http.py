@@ -67,6 +67,7 @@ async def _iter_text_lines(chunks: AsyncIterable[str]):
         if not chunk:
             continue
         if skip_lf and chunk.startswith("\n"):
+            skip_lf = False
             chunk = chunk[1:]
             if not chunk:
                 continue

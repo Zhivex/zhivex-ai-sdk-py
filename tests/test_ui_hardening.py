@@ -251,6 +251,12 @@ async def test_line_splitting_matches_across_chunk_boundaries(text, expected) ->
         assert [line async for line in response.iter_lines()] == expected
 
 
+async def test_split_crlf_keeps_the_following_blank_line() -> None:
+    chunks = [b"data: 1\r", b"\n", b"\n", b"data: 2\n\n"]
+    response = StreamingResponse(httpx.Response(200, stream=_Chunks(chunks)))
+    assert [event["data"] async for event in stream_sse(response)] == ["1", "2"]
+
+
 SEPARATORS = "a\u2028b\u2029c\x85d"
 
 

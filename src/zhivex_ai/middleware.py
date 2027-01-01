@@ -127,6 +127,8 @@ class _MiddlewareStream:
                     parts.append(TextPart(text=event.text_delta, provider_metadata=deepcopy(event.provider_metadata)))
                 elif isinstance(event, StreamToolCallEvent):
                     parts.append(ToolCallPart(tool_call=event.tool_call))
+                elif isinstance(event, StreamToolResultEvent):
+                    parts.append(ToolResultPart(tool_result=event.tool_result))
                 elif isinstance(event, StreamProviderDataEvent):
                     parts.append(ProviderDataPart(provider=event.provider, data=event.data))
                 elif isinstance(event, StreamFinishEvent):

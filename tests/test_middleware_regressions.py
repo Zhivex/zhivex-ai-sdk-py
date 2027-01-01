@@ -41,6 +41,7 @@ from zhivex_ai.types import (
     StreamProviderDataEvent,
     StreamTextDeltaEvent,
     StreamToolCallEvent,
+    StreamToolResultEvent,
     TextPart,
     TokenUsage,
     ToolCall,
@@ -267,6 +268,19 @@ async def test_stream_cache_replays_tool_loops_and_skips_truncated_streams() -> 
     assert await _events(wrapped) == truncated.events
     await _events(wrapped)
     assert truncated.calls == 2
+
+
+async def test_stream_cache_replays_provider_tool_results(tmp_path) -> None:
+    model = ScriptedModel([
+        StreamToolResultEvent(tool_result=ToolExecutionResult("c1", "web_search", output={"hits": 1})),
+        StreamTextDeltaEvent(text_delta="done"),
+        StreamFinishEvent(finish_reason="stop"),
+    ])
+    cache = create_cached_generate_middleware(cache=create_file_generate_cache(dir=str(tmp_path)))
+    wrapped = wrap_language_model(model, [cache])
+    assert await _events(wrapped) == model.events
+    assert await _events(wrapped) == model.events
+    assert model.calls == 1
 
 
 async def test_circuit_breaker_isolates_models_and_raises_sdk_error() -> None:
