@@ -8,7 +8,7 @@ from typing import Any
 from unittest import IsolatedAsyncioTestCase
 
 import pytest
-from pydantic import BaseModel, ValidationError as PydanticValidationError
+from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -711,7 +711,7 @@ class LiveAgentTests(IsolatedAsyncioTestCase):
                     self.assertIsInstance(result.output, Answer)
                     self.assertEqual(result.output.count, 7)
                 else:
-                    with self.assertRaises(PydanticValidationError):
+                    with self.assertRaises(ValidationError):
                         await stream.collect()
                 state = await store.find_by_idempotency_key("typed")
                 self.assertEqual(state.status, "completed" if valid else "failed")

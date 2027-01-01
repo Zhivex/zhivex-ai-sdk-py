@@ -25,9 +25,12 @@ Related documents:
 - `ToolExecutionOptions(stop_on_error=True)` now stops parallel tool batches at the first failure. Queued tools do not start and running siblings are cancelled.
 - `stream_text(...).text_stream()`, `to_text_stream(...)` and `to_text_stream_response(...)` now raise the error that ended a failed stream. Previously they ended silently.
 - A stream that ends without its terminal event now fails with `ParseError` instead of reporting `finish_reason="stop"`. Custom `LanguageModel.stream` implementations must emit `StreamFinishEvent`.
+- Dict JSON Schemas are now validated for structured output and tool arguments. Values that break common keywords such as `type`, `required`, `enum` or `additionalProperties` raise `ValidationError`.
+- Structured output that does not match its schema raises `zhivex_ai.ValidationError`, which also remains a `ValueError`. The Pydantic error is available as `__cause__`. An unknown `mode` is rejected before the model call.
 
 ### Fixed
 
+- `generate_object` and `stream_object` include the JSON Schema, name and description in `prompted` mode. Structured output wrapped in a Markdown code fence is accepted.
 - `to_sse_stream(...)` and `to_sse_response(...)` serialize stream and agent error events with the error type and a generic message.
 - The FastAPI streaming example maps provider failures before the first chunk to an HTTP error status.
 - Gemini runs registered user tools named `search`, `google_search` or `googleSearch`.

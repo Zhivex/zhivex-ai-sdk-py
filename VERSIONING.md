@@ -174,3 +174,9 @@ These fixes keep every Stable signature and export. They correct failure handlin
 - Streams without a terminal event fail with `ParseError` instead of `finish_reason="stop"`. Custom `LanguageModel.stream` implementations and scripted mock events must end with `StreamFinishEvent`.
 - Forced `tool_choice` applies only to the first step. To force a tool on every step, call `generate_text` once per step with `max_steps=1` and pass the returned messages forward.
 - Parallel `stop_on_error=True` cancels running sibling tools. Set `parallel=False` when no started tool may be interrupted.
+
+## Structured output validation
+
+- Replace `except pydantic.ValidationError` around `generate_object`, `stream_object(...).collect()` and typed agent output with `except zhivex_ai.ValidationError`. Handlers for `ValueError` keep working, and `__cause__` holds the original error.
+- `mode` must be `"auto"`, `"native"` or `"prompted"`. Other values previously behaved like `"prompted"` and now raise `ValidationError`.
+- Dict JSON Schemas were previously returned unchecked. Loosen or correct schemas whose constraints callers relied on being ignored. Valid values are returned unchanged.

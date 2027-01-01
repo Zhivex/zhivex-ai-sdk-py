@@ -489,6 +489,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+`mode="auto"` uses native structured output when the model supports it. Otherwise, or with `mode="prompted"`, the SDK adds the JSON Schema to the prompt. Invalid JSON raises `ParseError`, and JSON that does not match the schema raises `ValidationError`. A response wrapped in a Markdown code fence is accepted.
+
+`schema` also accepts a dict JSON Schema, for structured output and for tool inputs. The SDK checks `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `prefixItems`, length, size and numeric bounds, `allOf`, `anyOf`, `oneOf` (at least one match) and local `$ref` pointers. Other keywords, such as `pattern` and `format`, are not checked, and `null` is accepted for optional properties. Use a Pydantic model when you need stricter validation.
+
 ### Streaming
 
 ```python
