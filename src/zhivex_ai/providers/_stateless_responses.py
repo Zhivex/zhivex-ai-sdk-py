@@ -64,6 +64,8 @@ class ResponsesProfile:
     replay_reasoning: bool = True
     request_encrypted_reasoning: bool = True
     validate: Callable[[dict[str, Any]], None] | None = None
+    cache_breakpoints: bool = False
+    schema: Callable[[Any], dict[str, Any]] | None = None
 
 
 def _replay_meta(part: Any, route: str) -> dict[str, Any]:
@@ -83,12 +85,19 @@ def _file_input(part: FilePart, label: str) -> dict[str, Any]:
     return {"type": "input_file", "file_data": data, "filename": part.filename or "document"}
 
 
-def _content(parts: list[Any], label: str) -> list[dict[str, Any]]:
+def _cached(part: Any) -> bool:
+    return isinstance(part, TextPart) and bool(part.text) and bool(part.provider_metadata.get("cache_control"))
+
+
+def _content(parts: list[Any], label: str, cache: bool = False) -> list[dict[str, Any]]:
     content: list[dict[str, Any]] = []
     for part in parts:
         if isinstance(part, TextPart):
             if part.text:
-                content.append({"type": "input_text", "text": part.text})
+                block: dict[str, Any] = {"type": "input_text", "text": part.text}
+                if cache and _cached(part):
+                    block["prompt_cache_breakpoint"] = {"mode": "explicit"}
+                content.append(block)
         elif isinstance(part, ImagePart):
             content.append({"type": "input_image", "image_url": _image_url(part)})
         elif isinstance(part, FilePart):
@@ -172,13 +181,16 @@ def responses_input(messages: list[ModelMessage], provider: str, profile: Respon
     items: list[dict[str, Any]] = []
     for message in messages:
         if message.role == "system":
-            if profile.developer_role and _text(message.parts):
+            if profile.cache_breakpoints and any(_cached(part) for part in message.parts):
+                items.append({"type": "message", "role": "developer" if profile.developer_role else "system",
+                              "content": _content(message.parts, profile.label, True)})
+            elif profile.developer_role and _text(message.parts):
                 items.append({"type": "message", "role": "developer", "content": _text(message.parts)})
         elif message.role == "assistant":
             items.extend(_assistant_items(message, provider, profile))
         else:
             items.extend(_tool_output(part) for part in message.parts if isinstance(part, ToolResultPart))
-            content = _content(message.parts, profile.label)
+            content = _content(message.parts, profile.label, profile.cache_breakpoints)
             if content:
                 items.append({"type": "message", "role": "user", "content": content})
     return items
@@ -193,7 +205,8 @@ def _tools(input: ModelGenerateInput, profile: ResponsesProfile) -> list[dict[st
         strict = bool(definition.strict)
         tools.append(drop_none({
             "type": "function", "name": definition.name, "description": definition.description,
-            "parameters": _normalize_openai_strict_tool_schema(parameters) if strict else parameters,
+            "parameters": (profile.schema(definition.schema) if profile.schema else
+                           _normalize_openai_strict_tool_schema(parameters)) if strict else parameters,
             "strict": strict,
         }))
     return tools
@@ -242,7 +255,8 @@ def responses_body(model: str, provider: str, profile: ResponsesProfile, input: 
     if config is not None and config.mode == "native":
         _merge(body, "text", {"format": drop_none({
             "type": "json_schema", "name": config.name or "response", "description": config.description,
-            "strict": True, "schema": _normalize_openai_strict_tool_schema(create_schema_adapter(config.schema).json_schema()),
+            "strict": True, "schema": profile.schema(config.schema) if profile.schema else
+            _normalize_openai_strict_tool_schema(create_schema_adapter(config.schema).json_schema()),
         })})
     include = body.get("include") or []
     if not isinstance(include, list) or not all(isinstance(item, str) for item in include):
@@ -251,6 +265,7 @@ def responses_body(model: str, provider: str, profile: ResponsesProfile, input: 
         include = list(dict.fromkeys([*include, "reasoning.encrypted_content"]))
     instructions = None if profile.developer_role else "\n".join(
         _text(message.parts) for message in input.messages if message.role == "system" and _text(message.parts)
+        and not (profile.cache_breakpoints and any(_cached(part) for part in message.parts))
     )
     body.update(drop_none({
         "instructions": instructions or None,

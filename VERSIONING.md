@@ -6,6 +6,8 @@ The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) changes how unprofiled
 
 Vertex `<publisher>/<model>` IDs that used to reach the Gemini endpoint now follow the [third-party routing rules](docs/providers/vertex-partner-models.md#behavior-changes) or fail before dispatch.
 
+`create_bedrock` gains optional keyword arguments. Recognized model families change some request behavior, listed under [Bedrock behavior changes](docs/providers/bedrock.md#behavior-changes).
+
 The [0.32.0 candidate](docs/releases/0.32.0.md) adds model profiles and the Beta catalog surface `decisions`. Consumers matching `ModelApiSurface` exhaustively should handle this value. Exact IDs can now trigger model-specific validation. Legacy model IDs remain distinct catalog records. The SDK catalog alias `gemini-flash-latest` now resolves to 3.8 on both hosts.
 
 `ModelPricing.next_pricing` is an optional trailing field. Existing single-window prices and serialized records remain valid. Use `for_date()` to get the active window. The original fields still describe the first window. A successor must use the same currency and start the day after the previous inclusive end date.

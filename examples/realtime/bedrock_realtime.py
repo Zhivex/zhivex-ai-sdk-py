@@ -1,4 +1,7 @@
+"""Experimental Nova Sonic session. Install aws-sdk-bedrock-runtime[awscrt] and set AWS credentials."""
+
 import asyncio
+import os
 
 from zhivex_ai.experimental import (
     RealtimeAudioOutputEvent,
@@ -11,23 +14,19 @@ from zhivex_ai.experimental import (
 )
 
 
-async def connection_factory(url: str, headers: dict[str, str], options):
-    raise RuntimeError(
-        "Inject an AWS-signed realtime websocket connection here. "
-        "Bedrock realtime support in this SDK is transport-pluggable."
-    )
-
-
 async def main() -> None:
-    provider = create_bedrock(region="us-east-1", realtime_connection_factory=connection_factory)
-    session = await provider.realtime_model("amazon.nova-sonic-v1").connect(
+    provider = create_bedrock(region=os.getenv("AWS_REGION", "us-east-1"))
+    session = await provider.realtime_model("amazon.nova-2-5-sonic").connect(
         RealtimeSessionConfig(
             instructions="Act as a voice assistant.",
             input_audio_media_type="audio/pcm",
             output_audio_media_type="audio/pcm",
+            input_sample_rate_hz=16000,
+            output_sample_rate_hz=24000,
         )
     )
     try:
+        # The session streams silence until you call send_audio with PCM frames.
         await session.send_text("Hello there.")
         audio_bytes = 0
         printed_text = False

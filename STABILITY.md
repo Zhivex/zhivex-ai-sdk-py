@@ -4,6 +4,8 @@ The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) preserves Stable expor
 
 The routes for [third-party Vertex models](docs/providers/vertex-partner-models.md) are Beta and add no exports.
 
+The [model-aware Bedrock routes](docs/providers/bedrock.md) stay Experimental with the Bedrock factory and add no exports.
+
 The [0.32.0 candidate](docs/releases/0.32.0.md) preserves Stable exports. The catalog gains a `decisions` surface. Gemini Decisions, Duplex WebSocket integration and provider-hosted web tools are Beta. The existing realtime contract retains its stability level. Stable `ModelPricing` adds optional `next_pricing` and `for_date()`. Bundled rates remain Beta.
 
 The [0.31.0 release](docs/releases/0.31.0.md) preserves the Stable exports,
@@ -179,7 +181,7 @@ The current tier-1 provider story for the stable surface is:
 
 In this repository, tier-1 means the provider is part of the stable surface story, production API guidance, support-matrix contract checks, shared offline provider contract tests, and documented optional live smoke setup. It is a contract-level support classification, not evidence that every tier-1 provider was live-smoked for the current release SHA. Live certification is provider-, model-, operation-, and SHA-specific and should be claimed only when matching smoke evidence was recorded.
 
-Anthropic is included in the tier-1 set for text-generation API paths. The stable factory supports direct `claude-opus-5` Messages calls with model-specific adaptive-thinking, effort, tool-loop replay, refusal, and mid-conversation system-section validation. Hosted web search/code execution and raw server-side fallback remain provider-native beta behavior; Opus 5 Web Fetch, Priority Tier, assistant prefill, and Opus 5 through the current Bedrock Converse adapter are not claimed. Embeddings, transcription, and speech remain outside the current Anthropic provider surface.
+Anthropic is included in the tier-1 set for text-generation API paths. The stable factory supports direct `claude-opus-5` Messages calls with model-specific adaptive-thinking, effort, tool-loop replay, refusal, and mid-conversation system-section validation. Hosted web search/code execution and raw server-side fallback remain provider-native beta behavior; Opus 5 Web Fetch, Priority Tier, and assistant prefill are not claimed, and Bedrock remains Experimental. Embeddings, transcription, and speech remain outside the current Anthropic provider surface.
 
 Azure OpenAI is tier-1 for the portable production surface. `create_azure_openai(...)` supports either API key authentication or Microsoft Entra ID token/provider authentication. Its native Responses, Conversations, and File Search store lifecycle clients are beta provider-specific surfaces exposed through `provider.native` / the bundle helper methods, not additions to the stable portable contract.
 

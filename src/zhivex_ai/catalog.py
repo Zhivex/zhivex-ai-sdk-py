@@ -1058,7 +1058,7 @@ def _with_lifecycle(entries: Iterable[ModelCatalogEntry]) -> Iterable[ModelCatal
 
 default_model_catalog = create_model_catalog(
     _with_lifecycle([
-        *platform_entries(_entry),
+        *platform_entries(_entry, ModelPricing),
         *_january_model_refresh(),
         *_december_model_refresh(),
         *(

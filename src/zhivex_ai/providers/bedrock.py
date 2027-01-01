@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -47,52 +47,13 @@ from ..types import (
     PortableSupport,
 )
 from .base import ProviderAdapter, create_provider_bundle
+from ._bedrock_profiles import CONVERSE_CAPABILITIES, REALTIME_CAPABILITIES, ApiMode
 from ._payload import drop_none
+from .._http import Fetcher
 
-BEDROCK_CAPABILITIES = ModelCapabilities(
-    streaming=True,
-    tools=True,
-    structured_output=False,
-    json_mode=False,
-    tool_choice=True,
-    parallel_tool_calls=False,
-    vision=True,
-    files=False,
-    audio_input=False,
-    audio_output=False,
-    embeddings=False,
-    reasoning=False,
-    web_search=False,
-    agent_capabilities=AgentCapabilities(
-        support_tier="tier-b",
-        tool_choice_none=True,
-    ),
-)
+BEDROCK_CAPABILITIES = CONVERSE_CAPABILITIES
 
-BEDROCK_REALTIME_CAPABILITIES = ModelCapabilities(
-    streaming=False,
-    tools=False,
-    structured_output=False,
-    json_mode=False,
-    tool_choice=False,
-    parallel_tool_calls=False,
-    vision=False,
-    files=False,
-    audio_input=True,
-    audio_output=True,
-    embeddings=False,
-    reasoning=False,
-    web_search=False,
-    agent_capabilities=AgentCapabilities(
-        support_tier="tier-c",
-        tool_choice_none=False,
-    ),
-    realtime=True,
-    realtime_audio_input=True,
-    realtime_audio_output=True,
-    realtime_tools=True,
-    realtime_browser_tokens=False,
-)
+BEDROCK_REALTIME_CAPABILITIES = REALTIME_CAPABILITIES
 
 
 class BedrockClient(Protocol):
@@ -477,11 +438,18 @@ def create_bedrock(
     client: BedrockClient | None = None,
     region: str | None = None,
     realtime_connection_factory: RealtimeConnectionFactory | None = None,
+    api_mode: ApiMode = "auto",
+    api_key: str | Callable[[], str | Awaitable[str]] | None = None,
+    base_url: str | None = None,
+    fetch: Fetcher | None = None,
 ):
+    from ._bedrock_openai import BedrockRouter
+    from ._bedrock_sonic import BedrockSonicModel, is_sonic_model
+
     resolved_client = client
     if resolved_client is None:
         resolved_region = region or os.getenv("AWS_REGION")
-        if not resolved_region:
+        if not resolved_region and not base_url:
             raise ConfigurationError("Missing AWS region for Bedrock.")
 
         class MissingSDKClient:
@@ -491,14 +459,22 @@ def create_bedrock(
                 )
 
         resolved_client = MissingSDKClient()
-    native = ProviderAdapter(
-        name="bedrock",
-        language_model_factory=lambda model_id: BedrockLanguageModel(provider="bedrock", model_id=model_id, client=resolved_client),
-        realtime_model_factory=lambda model_id: BedrockRealtimeModel(
+    router = BedrockRouter(resolved_client, client is not None, region, api_mode, api_key, base_url, fetch)
+
+    def legacy_realtime(model_id: str) -> BedrockRealtimeModel:
+        return BedrockRealtimeModel(
             provider="bedrock",
             model_id=model_id,
             connection_factory=realtime_connection_factory,
-        ),
+        )
+
+    native = ProviderAdapter(
+        name="bedrock",
+        language_model_factory=lambda model_id: router.model(
+            model_id, lambda value: BedrockLanguageModel(provider="bedrock", model_id=value, client=resolved_client)),
+        realtime_model_factory=lambda model_id: BedrockSonicModel(
+            model_id, region, realtime_connection_factory, lambda: legacy_realtime(model_id),
+        ) if is_sonic_model(model_id) else legacy_realtime(model_id),
     )
     return create_provider_bundle(
         name="bedrock",

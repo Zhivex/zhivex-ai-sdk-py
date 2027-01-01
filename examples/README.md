@@ -96,6 +96,7 @@ Foundation and provider portability:
 .venv/bin/python examples/text/tier1_providers.py
 .venv/bin/python examples/text/stream_text.py
 .venv/bin/python examples/text/structured_output.py
+.venv/bin/python examples/text/bedrock_reasoning.py
 ```
 
 Optional Stable workflow and Beta integration examples:
@@ -278,7 +279,7 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 - `production/worker_resume.py` is the recommended offline worker pattern for queue idempotency, checkpoint resume, and replay evidence.
 - `observability.py` is the recommended starting point for request IDs, telemetry middleware, and gateway attempt logging.
 - Realtime examples need the runtime dependencies installed in the environment you use to run them. If you see a missing `websockets` error, run `make dev` or `pip install -e .` first.
-- The Bedrock realtime example requires an injected AWS-signed websocket connection factory.
+- The Bedrock realtime example needs Python 3.12+, `pip install "aws-sdk-bedrock-runtime[awscrt]~=0.16.0"` and AWS credentials. See the [Bedrock guide](../docs/providers/bedrock.md).
 - `resume_agent.py` and `mcp_tools.py` require optional extras if you want to run them against real backends.
 - `mcp_tools.py` shows the recommended high-level MCP flow with `mcp_stdio_server(...)` plus `create_mcp_tool_registry(...)`.
 - Some providers do not support every capability. The examples follow the actual adapter capabilities in this repo.

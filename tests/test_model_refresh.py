@@ -483,9 +483,10 @@ class CatalogFreshnessTests(TestCase):
 class DecemberCatalogTests(TestCase):
     def test_catalog_capabilities_match_the_selected_operation(self):
         from dataclasses import fields
-        from zhivex_ai.experimental import create_openrouter
+        from zhivex_ai.experimental import create_bedrock, create_openrouter
 
         providers = {
+            "bedrock": create_bedrock(region="us-east-1", api_mode="converse"),
             "openai": create_openai(api_key="test"),
             "gemini": create_gemini(api_key="test"),
             "vertex": create_vertex(

@@ -38,7 +38,7 @@ DeepSeek is tier-1 for current V4 text generation, streaming, JSON structured ou
 
 `create_meta()` is Stable for the Standard `muse-spark-1.2` tier-1 scope above. Application-supplied portable retrieval only injects bounded `PortableDocument` text through Chat Completions; it does not use provider-native retrieval. Contributor models, hosted-tool helpers, Files, raw Responses/continuation, hosted tools, and multimodal/native extras remain Beta. Embeddings, speech output, transcription, grounding, Realtime, image generation, and video generation are not claimed. Setup, privacy, and evidence boundaries are documented in [providers/meta.md](./providers/meta.md).
 
-Direct Anthropic Messages support includes the fixed `claude-opus-5` ID. This does not imply Opus 5 support through the current Bedrock Converse adapter; model-specific thinking, tool, and service-tier limits are documented in the tier-1 guide.
+Direct Anthropic Messages support includes the fixed `claude-opus-5` ID. The Experimental [Bedrock adapter](./providers/bedrock.md) has its own contract; model-specific thinking, tool, and service-tier limits are documented in the tier-1 guide.
 
 ## Local Setup
 

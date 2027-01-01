@@ -4,8 +4,8 @@ For Claude Opus and Sonnet 5.6, see the [January 1 refresh](../MODEL_REFRESH_202
 
 The SDK validates the September–October 2026 Claude API contracts offline. The
 package remains Beta; these tests do not establish live access or release
-certification. Azure remains outside this refresh. Bedrock lists
-`anthropic.claude-haiku-5-5` in the catalog.
+certification. Azure remains outside this refresh. See the
+[Bedrock guide](bedrock.md) for Claude on Bedrock.
 
 | Model | Portable reasoning | Native thinking | Tool choice |
 | --- | --- | --- | --- |
