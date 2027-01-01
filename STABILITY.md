@@ -240,3 +240,5 @@ Gemini Voices types use the documented focused Beta namespace `zhivex_ai.experim
 ## Media clients
 
 `zhivex_ai.experimental.media` is a focused Beta namespace for provider-native media clients, including OpenAI custom voices and the normalized GPT-Live session. Existing `generate_speech`, `transcribe_audio` and realtime contracts are unchanged. See the [media guide](docs/providers/media.md).
+
+Qwen Audio, Qwen-Image and Wan video access, `QwenTasksClient` and the Qwen realtime sessions are Beta.

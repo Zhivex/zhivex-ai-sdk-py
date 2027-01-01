@@ -66,3 +66,52 @@ Prompt-generated voices work only with GPT-Live. `create_from_sample` needs a co
 Pass a transparent PNG as `extra_body={"markup": png_bytes}` to `images().edit(...)` on GPT-Image 2.5 and 2.6. It cannot be combined with `mask`.
 
 Sources: [text to speech](https://developers.openai.com/api/docs/guides/text-to-speech), [deprecations](https://developers.openai.com/api/docs/deprecations), [file transcription](https://developers.openai.com/api/docs/guides/speech-to-text), [custom voices](https://developers.openai.com/api/docs/guides/custom-voices), [GPT-Live sessions](https://developers.openai.com/api/docs/guides/live-conversations), [image generation](https://developers.openai.com/api/docs/guides/image-generation).
+
+## Qwen media (Beta)
+
+Qwen retires `qwen3-asr-flash` and `qwen3-tts-flash` on 2027-03-01. Their replacements use other DashScope APIs, which the SDK selects from the `qwen-audio-3*` and `qwen-audio-4*` IDs. Older IDs keep their previous routes.
+
+```python
+from zhivex_ai import create_qwen, generate_speech, transcribe_audio
+from zhivex_ai.experimental.media import qwen_tasks
+
+qwen = create_qwen(region="intl", workspace_id="llm-example").native
+speech = await generate_speech(model=qwen.speech_model("qwen-audio-4-tts"), input="Your order has shipped.")
+transcript = await transcribe_audio(model=qwen.transcription_model("qwen-audio-4-asr"), audio=audio, language="en")
+image = await qwen.images().generate(prompt="A paper map", size="1024x1024")
+job = await qwen.videos().generate(prompt="A paper boat", model="happywan", config={"duration": 5})
+```
+
+Alibaba documents these APIs on workspace endpoints. Pass `workspace_id` or set `DASHSCOPE_WORKSPACE_ID` to use one. Without it, requests go to the configured host, except Qwen Audio Live, which requires a workspace endpoint or `realtime_url`. Model availability varies by region. Result files are downloaded without credentials and only from Alibaba Cloud storage or the configured gateway host.
+
+### Speech
+
+`provider_options` are sent as `input` fields such as `format`, `sample_rate`, `rate`, `instruction` and `language_hints`. Output defaults to WAV. Each cataloged TTS model has a default voice, and newer IDs require `voice`. For `qwen-audio-3.1-tts-next`, `input` describes the audio to generate and no voice is accepted. The legacy `language_type` option does not apply.
+
+### Transcription
+
+| Model | Route |
+|---|---|
+| `qwen-audio-4-asr`, `*-asr-flash` | Synchronous, from bytes or an HTTP(S) URL in `audio.data` |
+| `*-asr-flash-filetrans` | Asynchronous task for a public URL. `timeout_ms` bounds polling |
+| `*-streaming`, `*-message` | WebSocket, through `transcription_model()` or `realtime_model()` |
+| `qwen-audio-3.1-understanding` | Answers `prompt` about the recording; `provider_options["instruction"]` sets a persona |
+
+For recognition models, `prompt` becomes context, `language` becomes `language_hints`, and other `provider_options` are sent as `parameters`. `qwen_tasks(qwen).submit_transcription()` returns a task to poll later with `wait()` and read with `transcript()`.
+
+Streaming recognition reads the sample rate from WAV headers and otherwise assumes 16 kHz. In a `realtime_model()` session, `instructions` is the context. Call `finish()` or send a final frame, then read events until the session ends. Custom connections need a `send_bytes()` method.
+
+### Realtime and Live
+
+Both take 16 kHz mono PCM16 and return 24 kHz audio. `provider_options` are merged into the session settings. `send_native()` and `native_event_stream()` expose provider events.
+
+- `qwen-audio-3.*-realtime-*` sessions emit tool calls after the response ends and request the next response once every result is sent. Set `provider_options={"turn_detection": None}` for push-to-talk, where a final frame commits the audio. `create_response()` and `cancel_response()` control turns.
+- `qwen-audio-4-live` disables delegation by default and `qwen-audio-3.1-live` uses client delegation. Override this with `provider_options["delegation"]`. Delegation events arrive on `native_event_stream()`; answer them with `append_context()`. `stream_live_agent()` rejects Live and streaming recognition models.
+
+### Images and video
+
+`images()` defaults to `qwen-image-3.5`. `edit()` accepts bytes, data URLs and HTTP(S) URLs. `extra_body` is sent as `parameters`, `size` accepts `1024x1024`, and `background="transparent"` sets `force_rgba` on 3.5. `quality`, `mask`, `moderation`, `user` and variations raise `UnsupportedFeatureError`. Use `qwen_tasks(qwen).submit_image()` for asynchronous generation.
+
+For `videos()`, `config` is sent as `parameters` and `extra_body` as `input` fields such as `media`. The result URL is in `raw_response["generated_media"]`.
+
+Sources: [TTS](https://docs.qwencloud.com/api-reference/speech-synthesis/qwen-audio-tts/http-api), [ASR](https://docs.qwencloud.com/api-reference/speech-recognition/qwen-audio-asr/http-api), [streaming ASR](https://docs.qwencloud.com/api-reference/speech-recognition/qwen-audio-asr-streaming/websocket-api), [realtime](https://docs.qwencloud.com/api-reference/qwen-audio-realtime/websocket-access), [Live](https://docs.qwencloud.com/api-reference/qwen-audio-live/client-events), [Qwen-Image](https://docs.qwencloud.com/api-reference/image-generation/qwen-text-to-image), [HappyWan](https://docs.qwencloud.com/api-reference/video-generation/happywan-video/create-task).

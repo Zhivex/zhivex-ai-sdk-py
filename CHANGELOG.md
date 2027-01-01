@@ -29,6 +29,8 @@ Related documents:
 - `gpt-transcribe` support and catalog entry, with `languages[]` and `keywords[]` encoding.
 - Beta `zhivex_ai.experimental.media` namespace with an OpenAI custom voices client and a normalized GPT-Live session.
 - OpenAI `images().edit()` uploads PNG bytes passed as `extra_body["markup"]`.
+- Qwen Audio 3.x and 4 speech, transcription, streaming recognition, realtime and Live support through the DashScope APIs, with catalog entries. See the [media guide](docs/providers/media.md#qwen-media-beta).
+- Qwen `images()` and `videos()` clients for Qwen-Image, HappyWan and Wan 3.0, and the Beta `qwen_tasks()` client for asynchronous media tasks.
 
 ### Changed
 
@@ -39,6 +41,7 @@ Related documents:
 - Anthropic requests without `max_tokens` use [16000 tokens](docs/providers/tier-1.md#defaults-and-content-mapping) on Claude Opus 4.7 and later or when thinking is enabled. Set `max_tokens=1024` to restore the previous limit.
 - The `Tier-1 provider certification` workflow builds a wheel from the dispatched `main` commit and binds `docs/provider-certification-current-policy.json` to it. Vertex certification defaults to the `global` location. The canary policy now expects `gemini-3.8-flash`, Vertex `gemini-4-hydrogen` and `deepseek-flash`.
 - GPT-Live certification runs and verifies `gpt-live-1.1`.
+- `qwen-audio-3*` and later IDs passed to Qwen `speech_model()` and `transcription_model()` use their documented DashScope APIs. `qwen3-asr-flash` and `qwen3-tts-flash` now name their cataloged replacements.
 
 ### Fixed
 

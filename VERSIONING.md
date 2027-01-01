@@ -174,3 +174,5 @@ The latest-model refresh adds catalog entries, optional native support flags, op
 ## Media migration
 
 OpenAI `gpt-realtime-*` IDs passed to `speech_model()` now use the Realtime API, which needs the `realtime` extra and returns WAV by default. Legacy TTS IDs keep their route. `gpt-live-*` IDs passed to `realtime_model()` now use `/live/sessions`. See the [media guide](docs/providers/media.md).
+
+`qwen-audio-3*` and later IDs now use the DashScope media APIs, whose `provider_options` differ from Qwen3-TTS and Qwen3-ASR. Older IDs keep their routes.

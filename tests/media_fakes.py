@@ -68,3 +68,22 @@ class FakeConnector:
         if isinstance(socket, Exception):
             raise socket
         return socket
+
+
+class BinarySocket(FakeSocket):
+    def __init__(self, *events, on_send=None):
+        super().__init__(*events, on_send=on_send)
+        self.binary = []
+
+    async def send_bytes(self, data):
+        self.binary.append(data)
+
+
+async def collect(session):
+    async with asyncio.timeout(2):
+        return [event async for event in session.event_stream()]
+
+
+async def take(stream, count):
+    async with asyncio.timeout(2):
+        return [await anext(stream) for _ in range(count)]

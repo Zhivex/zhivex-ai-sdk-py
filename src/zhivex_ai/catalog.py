@@ -1029,9 +1029,9 @@ _JANUARY_LIFECYCLE: dict[tuple[str, str], tuple[ModelAvailability, str | None]] 
     ("qwen", "qwen-plus"): ("deprecated", "qwen3.7-plus"),
     ("qwen", "qwen-flash"): ("deprecated", "qwen3.8-flash"),
     ("qwen", "qwen3-coder-flash"): ("deprecated", "qwen3.8-flash"),
-    ("qwen", "qwen3-asr-flash"): ("deprecated", None),
+    ("qwen", "qwen3-asr-flash"): ("deprecated", "qwen-audio-3.1-asr-flash"),
     ("qwen", "qwen3-asr-flash-realtime"): ("deprecated", None),
-    ("qwen", "qwen3-tts-flash"): ("deprecated", None),
+    ("qwen", "qwen3-tts-flash"): ("deprecated", "qwen-audio-3.1-tts-flash"),
 }
 
 

@@ -57,6 +57,7 @@ from ..types import (
 from ._qwen_omni import is_qwen_omni, omni_file_content, prepare_omni_input, validate_omni_input
 from .base import ProviderBundle, create_provider_bundle
 from ._qwen_realtime import QwenLiveTranslateModel
+from ._qwen_media_setup import install_qwen_media
 from ._qwen_rerank import QwenRerankClient, qwen_rerank_base_url
 from ._qwen4 import check_qwen4_chat_calls, check_qwen4_endpoint, is_qwen4, prepare_qwen4, qwen4_chat_ciphertext, qwen4_part_options, qwen4_video_content
 from .openai_compat import (
@@ -1097,6 +1098,12 @@ def create_qwen(
             base_url=resolved_base_url,
             fetch=requester,
         ),
+    )
+    install_qwen_media(
+        native, api_key=resolved_key, base_url=resolved_base_url, region=region,
+        workspace_id=rerank_workspace_id, fetch=requester, realtime_url=realtime_url,
+        connection_factory=realtime_connection_factory,
+        secure_url=lambda url: _qwen_secure_audio_url(url, base_url=resolved_base_url, provider="qwen"),
     )
     return create_provider_bundle(
         name="qwen",

@@ -270,3 +270,5 @@ Gemini 4, GPT-6.2 and Qwen4-Max have offline tests by host and operation. The 14
 ## Media clients
 
 OpenAI Realtime speech, `gpt-transcribe`, custom voices and normalized GPT-Live access have offline contract coverage only. See the [media guide](docs/providers/media.md).
+
+Qwen Audio 3.x and 4, Qwen-Image, HappyWan and Wan 3.0 have offline contract coverage only. Availability depends on the region and workspace.
