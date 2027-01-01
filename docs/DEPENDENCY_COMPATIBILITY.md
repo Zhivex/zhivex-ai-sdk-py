@@ -9,6 +9,14 @@ make check
 
 `make dev` runs `uv sync --locked --all-extras`. CI uses the same lock on Python 3.11–3.14; `uv lock --check` detects metadata drift. To update dependencies, run `uv lock --upgrade`, review the diff, and rerun checks plus the compatibility matrix. Never add private indexes or tokens to the lock.
 
+## Dependency security audit
+
+`make security-check` checks the installed environment, audits a fresh resolution of every extra, and audits the locked packages. CI and release validation run this gate.
+
+The `.github/workflows/dependency-audit.yml` workflow also runs it every Monday at 06:17 UTC, so vulnerabilities disclosed between releases surface before the next pull request. GitHub notifies the maintainer of a failed scheduled run and disables scheduled workflows in public repositories after 60 days without activity. Start a run on demand with `gh workflow run dependency-audit.yml`.
+
+When the audit fails, update the affected package with `uv lock --upgrade-package <name>`, then run `make dev` and `make security-check`.
+
 ## Range validation
 
 The separate CI matrix runs all tests from fresh Python 3.11 environments:

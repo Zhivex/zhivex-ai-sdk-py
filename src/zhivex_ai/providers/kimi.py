@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._http import Fetcher, default_fetch
-from .._sse import decode_sse_json, parse_sse
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, UnsupportedFeatureError, ValidationError
 from ..messages import _chat_finish_reason, _resolve_finish_reason, tool, validate_file_part, validate_message_parts
 from ..runtime import _with_response_retry as with_retry
@@ -485,10 +485,11 @@ class KimiChatLanguageModel(LanguageModel):
 
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_call_accumulator: dict[int, dict[str, Any]] = {}
+            finished = False
             refused = False
             async for event in parse_sse(response.iter_lines()):
                 if event.data == "[DONE]":
-                    return
+                    break
                 payload = decode_sse_json(event.data)
                 choice = ((payload.get("choices") or [{}])[0] or {})
                 delta = choice.get("delta") or {}
@@ -510,6 +511,7 @@ class KimiChatLanguageModel(LanguageModel):
                         current_function["arguments"] = str(current_function.get("arguments") or "") + str(function.get("arguments") or "")
                 finish_reason = choice.get("finish_reason")
                 if finish_reason:
+                    finished = True
                     for current in tool_call_accumulator.values():
                         yield StreamToolCallEvent(tool_call=_parse_tool_call(current))
                     yield StreamFinishEvent(
@@ -517,6 +519,8 @@ class KimiChatLanguageModel(LanguageModel):
                         provider_finish_reason=finish_reason,
                         usage=_parse_usage(payload),
                     )
+            if not finished:
+                raise truncated_stream_error(self.provider)
 
         return generator()
 

@@ -8,6 +8,7 @@ import time
 import uuid
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from importlib.metadata import PackageNotFoundError, version as _package_version
 from typing import Any, Protocol
 
 from .agent import (
@@ -1135,6 +1136,13 @@ def _install_responses_routes(
     app.add_api_route("/v1/responses/{response_id}", get_endpoint, methods=["GET"])
 
 
+def _sdk_version() -> str:
+    try:
+        return _package_version("zhivex-ai-sdk")
+    except PackageNotFoundError:
+        return "0+unknown"
+
+
 def create_responses_app(
     *,
     agents: AgentResolver,
@@ -1161,7 +1169,7 @@ def create_responses_app(
         effective_limits = replace(
             effective_limits, max_request_bytes=max_request_bytes
         )
-    app = FastAPI(title="Zhivex Responses Host", version="0.25.0")
+    app = FastAPI(title="Zhivex Responses Host", version=_sdk_version())
     _install_responses_routes(
         app,
         host=ResponsesAgentHost(
@@ -1219,7 +1227,7 @@ def create_agent_playground_app(
         effective_limits = replace(
             effective_limits, max_request_bytes=max_request_bytes
         )
-    app = FastAPI(title="Zhivex Agent Playground", version="0.25.0")
+    app = FastAPI(title="Zhivex Agent Playground", version=_sdk_version())
     _install_responses_routes(
         app,
         host=ResponsesAgentHost(

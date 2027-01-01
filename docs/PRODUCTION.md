@@ -120,6 +120,8 @@ For beta fan-out coordination, `run_agent_group(..., max_concurrency=..., timeou
 
 Tool timeouts are an uncertainty boundary, not proof that an external action was rolled back. The SDK raises `ToolExecutionOutcomeUnknown` and stops the agent loop when a tool exceeds `ToolExecutionOptions.timeout_ms`. Use `ToolExecutionContext.idempotency_key` with the downstream service to reconcile the operation before retrying; Python cannot terminate a synchronous callable that is already running in a worker thread.
 
+With parallel tools and `ToolExecutionOptions(stop_on_error=True)`, the first failure prevents queued tools from starting and cancels siblings still running. The same reconciliation guidance applies to those cancelled tools.
+
 Use run stores when you need cancellation records, idempotency, replay, or auditability. Built-in stores cancel atomically and use state revisions so a late worker completion cannot overwrite `cancelled`. A store record alone does not terminate a thread or external side effect already in flight; workers and tools must still cooperate to stop promptly.
 
 ## Serverless Vs Workers

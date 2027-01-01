@@ -90,6 +90,12 @@ The SDK already exposes transport helpers that map cleanly to FastAPI:
 
 The streaming example adapts those helpers into `fastapi.responses.StreamingResponse` so the API layer stays thin.
 
+`stream_text(...)` returns before the provider responds. `to_text_stream(...)` and the body of `to_text_stream_response(...)` raise the original error when a text, object, agent or gateway stream fails. The example waits for the first chunk inside the handler, so an early failure becomes an HTTP error. A later failure aborts the connection. Use `to_ui_message_stream_response(...)` when clients need an in-band error event.
+
+`to_sse_stream(result.event_stream())` encodes error events with the exception class and a generic `message`, plus `status` and `retryable` for `ProviderHTTPError` and `retryable` for `ProviderConnectionError` and `ProviderResponseError`. Log the full error on the server through `collect()` or `on_event`.
+
+A provider stream that ends without its terminal event raises `ParseError`. Adapters that already rejected truncated streams keep their earlier error types.
+
 ### Stream and HTTP shutdown
 
 For request-owned streams, use `async with stream_text(..., stream_buffer_size=4096) as result`, or call `await result.aclose()` in the response generator's `finally` block. Closing only `result.text_stream()` or `result.event_stream()` does not stop shared production. The same explicit ownership applies to `stream_object` and `stream_agent`. Finite retention bounds event count; enforce model token/output limits separately. Consumers falling behind the retained history receive `ValidationError`; use durable application storage for unlimited replay.

@@ -11,7 +11,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import decode_sse_json, parse_sse
+from .._sse import decode_sse_json, mark_truncated, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import (
     hosted_tool,
@@ -578,7 +578,7 @@ class QwenChatLanguageModel(LanguageModel):
                 elif isinstance(event, StreamFinishEvent):
                     terminal = event
             if terminal is None or terminal.finish_reason is None:
-                raise ValidationError("Qwen Omni search stream ended without a terminal finish reason.")
+                raise mark_truncated(ValidationError("Qwen Omni search stream ended without a terminal finish reason."))
             text = "".join(text_chunks)
             message = ModelMessage(role="assistant", parts=[TextPart(text=text), *calls])
             if reasoning_chunks:
@@ -641,8 +641,12 @@ class QwenChatLanguageModel(LanguageModel):
                 calls = [_qwen_chat_tool_call(item) for item in tool_calls.values()]
                 if is_qwen4(self.model_id):
                     if not finish_reason or finish_reason == "null":
-                        raise ValidationError("Qwen4 Chat stream ended without a terminal finish reason.")
+                        raise mark_truncated(ValidationError("Qwen4 Chat stream ended without a terminal finish reason."))
                     check_qwen4_chat_calls(calls, finish_reason)
+                elif finish_reason in (None, "null"):
+                    if is_qwen_omni(self.model_id) and body.get("enable_search") and body.get("thinking_budget"):
+                        raise mark_truncated(ValidationError("Qwen Omni search stream ended without a terminal finish reason."))
+                    raise truncated_stream_error(self.provider)
                 for call in calls:
                     yield StreamToolCallEvent(tool_call=call)
                 if finish_reason is not None or usage is not None:
