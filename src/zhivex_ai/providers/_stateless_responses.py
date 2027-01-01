@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._http import Fetcher, ResponseLike
-from .._sse import parse_sse
-from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError, ZhivexAIError
+from .._sse import decode_sse_json, mark_truncated, parse_sse
+from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError, ZhivexAIError, _response_headers
 from ..messages import is_callable_tool_definition, serialize_json_value, validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
@@ -352,7 +352,7 @@ class StatelessResponsesModel:
                 raise ProviderHTTPError(
                     f"{self.profile.label} request failed with status {response.status_code}.",
                     response.status_code, response_body=await response.text(),
-                    response_headers=dict(getattr(response, "headers", None) or {}),
+                    response_headers=_response_headers(response),
                 )
             return response
 
@@ -382,7 +382,7 @@ class StatelessResponsesModel:
             async for event in parse_sse(lines, max_event_bytes=_MAX_EVENT_BYTES):
                 if event.data == "[DONE]":
                     break
-                payload = json.loads(event.data)
+                payload = decode_sse_json(event.data)
                 kind = payload.get("type") or event.event
                 index = payload.get("output_index") or 0
                 item = payload.get("item") or {}
@@ -408,7 +408,7 @@ class StatelessResponsesModel:
             close = getattr(lines, "aclose", None)
             if close is not None:
                 await close()
-        raise ZhivexAIError(f"{self.provider} Responses stream ended without a terminal event.")
+        raise mark_truncated(ZhivexAIError(f"{self.provider} Responses stream ended without a terminal event."))
 
     def _terminal(self, final: dict[str, Any], streamed: dict[int, str], phases: dict[int, str]) -> list[StreamEvent]:
         parts, finish, raw_finish = _parse(final, self.provider, self.profile)

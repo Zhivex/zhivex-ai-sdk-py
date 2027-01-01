@@ -373,13 +373,17 @@ Tool support now follows the same rule everywhere:
 - `N/A` in the portable table means model construction through `provider(...)` is disabled for that provider; native capability values belong to the separate `Native Extras` table.
 - Provider-specific hosted tools, raw Responses settings, Gemini built-in tools, and similar knobs must go through `provider.native.*`.
 - First-class hosted tool definitions are the preferred native path for OpenAI, Azure OpenAI, Gemini, Vertex, and Anthropic. Legacy raw `provider_options` payloads remain accepted where already supported for backward compatibility.
+- A forced `tool_choice` (`"required"` or `ToolChoiceName(...)`) applies only to the first step of a multi-step run. Later steps and agent handoffs use the provider default. `"auto"` and `"none"` apply to every step. `resume_agent_run(...)` does not inherit `tool_choice`; omit it on resume unless the first resumed step should force a tool again.
+- With `ToolExecutionOptions(parallel=True, stop_on_error=True)`, the first tool failure stops queued tools and cancels running siblings.
 - Hosted tools now fail fast in the shared foundation layer when they target the wrong provider, request an unsupported hosted-tool class, or use hosted-only combinations such as unsupported `tool_choice="none"` / `ToolChoiceName(...)`.
 - The `Agent Capabilities` table above is beta metadata. It documents the current hosted-tool and provider-managed approval story, but it is not a stable promise that every provider will keep identical semantics release to release.
 - Tier-1 support means the provider participates in the stable surface story, production API examples, and contract-level support assertions in this repository.
 - Tier-1 is primarily an offline contract/support classification. It does not certify that every provider, model, or operation was live-smoked for the current release SHA; live claims apply only to the exact configured smoke evidence recorded for that artifact and SHA.
 - Anthropic is part of the tier-1 text-generation story in this SDK. Claude Opus 5, Fable 5, Sonnet 5, restricted-access Mythos 5, and Opus 4.8 are cataloged. Opus 5 uses adaptive thinking by default; `ReasoningConfig(effort="low" | "medium" | "high" | "xhigh" | "max")` selects effort, while `ReasoningConfig(effort="none")` disables thinking only through `high`. Manual thinking budgets and non-default sampling are rejected for Opus 5. Forced tool choice is supported with adaptive thinking; the `auto`/`none` restriction applies only to manual extended thinking on older models.
 - Claude Opus 5, Fable 5, restricted-access Mythos 5, and Opus 4.8 accept mid-conversation `ModelMessage(role="system", ...)` sections on the Anthropic native path when they follow Anthropic's placement rules. Opus 5 does not support assistant prefill or server-side Web Fetch. Fast mode remains a native escape hatch through `provider_options={"speed": "fast"}` and the adapter adds its required beta header.
-- Anthropic `stop_reason="refusal"` is normalized as `finish_reason="refusal"` while preserving `provider_finish_reason` and `stop_details`; collected partial streaming text is discarded after a refusal. Gateway routes use `fallback_on_refusal=False` by default so a primary refusal is not re-sent to fallbacks unless the route explicitly opts in with `fallback_on_refusal=True`. Anthropic server-side fallback remains a beta raw `provider_options` escape hatch.
+- `TokenUsage.input_tokens` and `output_tokens` are inclusive totals on every provider. `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` report the cache and reasoning share when the provider supplies it; see [cost and budget guards](docs/PRODUCTION.md#cost-and-budget-guards).
+- `finish_reason` uses one vocabulary across providers: a turn that calls a tool reports `"tool-calls"`, a model refusal reports `"refusal"`, and a safety filter or blocked prompt reports `"content-filter"`. `provider_finish_reason` keeps the raw provider value. Network failures raise `ProviderConnectionError` and undecodable responses raise `ProviderResponseError`; see [retry and backoff](docs/OPERATIONS.md#retry-and-backoff).
+- Anthropic `stop_reason="refusal"` is normalized as `finish_reason="refusal"` while preserving `provider_finish_reason` and `stop_details`; collected partial streaming text is discarded after a refusal. Gateway routes treat `"refusal"` and `"content-filter"` results from every provider the same way and use `fallback_on_refusal=False` by default so a primary refusal is not re-sent to fallbacks unless the route explicitly opts in with `fallback_on_refusal=True`. Anthropic server-side fallback remains a beta raw `provider_options` escape hatch.
 - Anthropic hosted-tool helpers now default to `web_search_20260318`, `web_fetch_20260318`, and GA `code_execution_20260521`. `anthropic_mcp_server()` keeps its compatibility default; opt into current MCP with `version="current"` when the target account/model supports it.
 - OpenAI, Anthropic, Azure OpenAI, Gemini, Vertex, Qwen, Kimi, DeepSeek, Meta Model API, and vLLM now participate in the tier-1 portable text-generation contract. Meta's Stable scope is Standard `muse-spark-1.2` text, streaming, structured output, callable tools, and agent tool loops with `tool_choice="auto"`; its native/hosted extensions remain Beta.
 - vLLM is tier-1 for the SDK primitives backed by its OpenAI-compatible server. Embeddings, transcription, and realtime ASR depend on serving compatible model tasks in vLLM; vLLM custom endpoints such as tokenize, rerank, classify, and score are not SDK APIs yet.
@@ -493,6 +497,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+`mode="auto"` uses native structured output when the model supports it. Otherwise, or with `mode="prompted"`, the SDK adds the JSON Schema to the prompt. Invalid JSON raises `ParseError`, and JSON that does not match the schema raises `ValidationError`. A response wrapped in a Markdown code fence is accepted.
+
+`schema` also accepts a dict JSON Schema, for structured output and for tool inputs. The SDK checks `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `prefixItems`, length, size and numeric bounds, `allOf`, `anyOf`, `oneOf` (at least one match) and local `$ref` pointers. Other keywords, such as `pattern` and `format`, are not checked, and `null` is accepted for optional properties. Use a Pydantic model when you need stricter validation.
+
 ### Streaming
 
 ```python
@@ -517,6 +525,8 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+`text_stream()` raises the same error as `collect()` when generation fails. A provider stream that closes before its terminal event fails with `ParseError`, and tools requested in that step do not run. `event_stream()` still delivers failures as a `StreamErrorEvent`.
 
 ### Structured output streaming
 
@@ -1698,6 +1708,12 @@ These let you keep cross-cutting concerns outside provider adapters and applicat
 
 Use the file cache only on an application-owned local filesystem whose same-directory `os.replace(...)` is atomic. Cache keys are SHA-256-derived and cannot select paths, and POSIX readers use `O_NOFOLLOW` when available, but the configured directory must not be writable by untrusted users. Linux is the CI-validated support target for this cache; macOS uses the same local-filesystem path, while Windows and network/distributed mounts require deployment-specific atomicity and crash-recovery validation.
 
+`wrap_language_model(...)` keeps the portable contract of the wrapped model and runs the same middleware chain for `generate(...)` and `stream(...)`. During a stream, events reach the consumer as they arrive and `next()` resolves with the aggregated `GenerateResult` when the provider finishes. A result returned without calling `next()`, such as a cache hit, is replayed as stream events. Changes that custom middleware makes to the result after a live stream are not reflected in the events already sent. Streams read and fill the cache but are not coalesced. A stream that ends without a finish event raises `ParseError` from `next()`, so telemetry reports `generate-error` and the circuit breaker counts a failure. The cache skips those streams and results with `finish_reason="error"`.
+
+`create_circuit_breaker_middleware(...)` tracks failures separately for each provider and model. While a circuit is open, calls raise a `CircuitBreakerOpenError`, which is both a `ZhivexAIError` and a `RuntimeError` and includes `retry_after_ms`. Catch `ZhivexAIError` to handle it.
+
+Pass `observer=create_otel_agent_observer()` to `generate_text(...)` or `stream_text(...)` to emit an OpenTelemetry span for that call.
+
 For production logging, request correlation, gateway attempt tracing, and OpenTelemetry guidance, see [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
 
 ## UI And Transport
@@ -1714,7 +1730,11 @@ The Python SDK now includes helpers for UI and transport-oriented flows:
 - `to_text_stream_response(...)`
 - `to_ui_message_stream_response(...)`
 
-These are useful when wiring the SDK into web servers, SSE endpoints, or custom chat frontends.
+These are useful when wiring the SDK into web servers, SSE endpoints, or custom chat frontends. `to_text_stream_response(...)` raises stream failures while its body is consumed. `to_sse_stream(...)` encodes error events as `{"type": ..., "message": "Stream failed."}`, plus `status` and `retryable` for provider HTTP errors.
+
+`parse_ui_message_request(...)`, `deserialize_ui_message(...)`, `from_ui_message(...)` and `from_ui_messages(...)` accept the `user`, `assistant` and `tool` roles by default. Supply system instructions on the server with `system=`. Use `allowed_roles` to narrow the set, for example `allowed_roles=["user"]`, or to include `"system"` for trusted input. Malformed input raises `ParseError`; a rejected role in `from_ui_message(...)` raises `ValidationError`.
+
+`to_ui_message_stream(...)` and `to_ui_message_stream_response(...)` replace stream errors with a generic message. Pass `error_mapper=` to return a client-safe message and log the original error. Pass the `stream_object(...)` result itself so that JSON and schema failures also produce an error chunk. `collect_ui_message(...)` returns the latest assistant message of the current turn.
 
 For production-style FastAPI integration patterns, see [PRODUCTION_APIS.md](./PRODUCTION_APIS.md) and the reference apps in [`examples/integrations/`](./examples/integrations/).
 
@@ -1746,6 +1766,7 @@ The stable agent slice covers the run/result/stream lifecycle, local tools, dire
 - `create_postgres_agent_run_store(...)`
 - `create_otel_agent_observer()`
 - `create_agent_trace_artifact(...)`
+- `create_agent_trace_collector(...)`
 - `summarize_agent_trace(...)`
 - `create_agent_run_snapshot(...)`
 - `replay_agent_run(...)`
@@ -1843,9 +1864,9 @@ Built-in stores use optimistic revisions and atomic idempotency/cancellation cla
 
 Tools can suspend a run for human approval by returning `ApprovalDecision.require_human(...)` from `approval_policy`. A tool with `requires_approval=True` fails closed if the agent has no approval policy. Load the pending request with `get_pending_agent_approvals(...)`, then call `resume_agent_run(...)` after the user approves or denies the tool call. Built-in run stores atomically claim the approval before executing it, so concurrent resume attempts cannot invoke the same tool twice.
 
-Approval resume inherits the suspended agent's `tool_execution` defaults. When enabling whole-step retries, read [workflow idempotency](./docs/WORKFLOWS.md#step-retries-and-idempotency) before upgrading or retrying writes.
+Agent memory sends the full history until a summary is due and then the most recent turns; see [context window and summaries](./docs/agents/durable-state.md#context-window-and-summaries). Approval resume continues the original session, keeping its history, summary, and state, and inherits the suspended agent's `tool_execution` defaults. When enabling whole-step retries, read [workflow idempotency](./docs/WORKFLOWS.md#step-retries-and-idempotency) before upgrading or retrying writes.
 
-Safety policies compose approval, redaction, and budget defaults without mutating the original agent. Redacted prompt/messages and retained session history are used for persistence and summaries as well as provider input. Runtime instructions remain separate from the saved transcript. Budget checks run between model/tool operations and accumulate across handoffs; local children share the budget when `include_child_runs=True`. See [budget limits and overshoot](docs/OPERATIONS.md#cost-and-budgets).
+Safety policies compose approval, redaction, and budget defaults without mutating the original agent. An existing `approval_policy` stays in force alongside the safety policy, and `review_sensitive` suspends sensitive calls for human review when the agent has a `run_store` (see [built-in policies](./docs/agents/approvals.md#built-in-policies)). Redacted prompt/messages, tool results, and retained session history are used for persistence and summaries as well as provider input. Runtime instructions remain separate from the saved transcript. Budget checks run between model/tool operations and accumulate across handoffs; local children share the budget when `include_child_runs=True`. See [budget limits and overshoot](docs/OPERATIONS.md#cost-and-budgets).
 
 ```python
 from zhivex_ai import apply_safety_policy_to_agent, create_safety_policy

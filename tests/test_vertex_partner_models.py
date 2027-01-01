@@ -337,3 +337,21 @@ async def test_cyber_variants_inherit_thinking_levels():
 def test_catalog_aliases():
     entry = default_model_catalog.find(provider="vertex", model_id="claude-opus-5-6")
     assert entry.model_id == "anthropic/claude-opus-5-6" and "global" in entry.regions
+
+
+async def test_redaction_and_truncation_follow_shared_contracts():
+    from tests.test_agent_safety_hardening import LEAK, SECRET
+    from zhivex_ai._sse import is_truncated_stream_error
+    from zhivex_ai.safety import create_redaction_policy
+
+    thinking = {**THINKING, "thinking": LEAK}
+    fetch = AsyncMock(side_effect=[claude(thinking, {"type": "text", "text": LEAK}),
+                                   sse({"type": "response.output_text.delta", "delta": "a"})])
+    provider = vertex(fetch)
+    result = await generate_text(model=provider("claude-opus-5-6"), prompt="q")
+    part = create_redaction_policy().redact_messages(result.messages)[-1].parts[0]
+    assert SECRET not in part.text
+    assert part.provider_metadata["vertex_anthropic_thinking_blocks"][0]["thinking"] == LEAK
+    with pytest.raises(ZhivexAIError) as error:
+        await stream_text(model=provider("muse-ember-1.1"), prompt="q").collect()
+    assert is_truncated_stream_error(error.value)

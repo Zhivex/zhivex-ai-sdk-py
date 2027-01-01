@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hmac
 import importlib
+import ipaddress
 import json
 import math
 import os
@@ -191,7 +193,53 @@ def _inspect_command(args: argparse.Namespace) -> int:
     return 0
 
 
+_SERVE_TOKEN_ENV = "ZHIVEX_SERVE_TOKEN"
+
+
+def _is_loopback_host(host: str) -> bool:
+    normalized = host.strip().lower()
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def _bearer_authorizer(token: str) -> Any:
+    expected = token.encode("utf-8")
+
+    def authorize(request: Any) -> bool:
+        scheme, _, supplied = str(request.headers.get("authorization", "")).partition(" ")
+        return scheme.lower() == "bearer" and hmac.compare_digest(supplied.strip().encode("utf-8"), expected)
+
+    return authorize
+
+
+def _serve_auth_options(args: argparse.Namespace) -> dict[str, Any]:
+    token = os.environ.get(args.auth_token_env, "").strip()
+    if args.auth_token_env != _SERVE_TOKEN_ENV and not token:
+        raise ValueError(f'The environment variable "{args.auth_token_env}" does not contain a bearer token.')
+    if token:
+        return {"authorize": _bearer_authorizer(token)}
+    if _is_loopback_host(args.host):
+        return {}
+    if not args.allow_unauthenticated:
+        raise ValueError(
+            f'Refusing to serve on non-loopback host "{args.host}" without authentication. '
+            f"Set {_SERVE_TOKEN_ENV} to require a bearer token, or pass --allow-unauthenticated "
+            "when a proxy or gateway already authenticates requests."
+        )
+    print(
+        f'zhivex: warning: serving on "{args.host}" without authentication. '
+        "Anyone who can reach this address can run the agent and its tools.",
+        file=sys.stderr,
+    )
+    return {}
+
+
 def _serve_command(args: argparse.Namespace) -> int:
+    auth_options = _serve_auth_options(args)
     try:
         import uvicorn
     except ImportError as error:
@@ -205,9 +253,9 @@ def _serve_command(args: argparse.Namespace) -> int:
             url=f"{base_url}/a2a",
             version=args.agent_version,
         )
-        app = create_a2a_app(executor=executor, card=card)
+        app = create_a2a_app(executor=executor, card=card, **auth_options)
     else:
-        app = create_responses_app(agents={args.model_alias: agent})
+        app = create_responses_app(agents={args.model_alias: agent}, **auth_options)
     uvicorn.run(app, host=args.host, port=args.port)
     return 0
 
@@ -262,6 +310,17 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--public-url")
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8000)
+    serve_parser.add_argument(
+        "--auth-token-env",
+        default=_SERVE_TOKEN_ENV,
+        metavar="NAME",
+        help=f"Environment variable holding the required bearer token (default: {_SERVE_TOKEN_ENV}).",
+    )
+    serve_parser.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        help="Allow a non-loopback --host without a bearer token.",
+    )
 
     playground_parser = commands.add_parser("playground", help="Start the local Responses playground.")
     playground_parser.add_argument("agent", help="Python reference in module:attribute form.")

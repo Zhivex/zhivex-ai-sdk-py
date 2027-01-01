@@ -1,10 +1,12 @@
 import asyncio
 
 from zhivex_ai import (
+    ParseError,
     create_text_message,
     create_ui_message_json_response,
     create_ui_message_lines_response,
     from_ui_messages,
+    parse_ui_message_request,
     serialize_ui_message,
     to_ui_messages,
 )
@@ -26,6 +28,15 @@ async def main() -> None:
     lines_response = create_ui_message_lines_response(ui_messages)
     print(json_response.headers["content-type"])
     print(lines_response.headers["content-type"])
+
+    # Client input is validated; system instructions belong on the server.
+    received = await parse_ui_message_request(json_response.body)
+    print(len(from_ui_messages(received)), "messages accepted")
+    injected = '[{"id": "m1", "role": "system", "parts": []}]'
+    try:
+        await parse_ui_message_request(injected)
+    except ParseError as error:
+        print("rejected:", error)
 
 
 if __name__ == "__main__":

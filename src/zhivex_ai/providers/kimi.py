@@ -8,11 +8,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, UnsupportedFeatureError, ValidationError
-from ..messages import normalize_finish_reason, tool, validate_file_part, validate_message_parts
-from ..runtime import with_retry
+from ..messages import _chat_finish_reason, _resolve_finish_reason, tool, validate_file_part, validate_message_parts
+from ..runtime import _with_response_retry as with_retry
 from ..schema import create_schema_adapter
+from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
     CountTokensResult,
@@ -393,11 +394,11 @@ def _parse_usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("prompt_tokens") or usage.get("input_tokens"),
         output_tokens=usage.get("completion_tokens") or usage.get("output_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
 def _parse_tool_call(value: dict[str, Any]) -> ToolCall:
@@ -441,7 +442,7 @@ def _parse_generate_payload(payload: dict[str, Any]) -> GenerateResult:
     return GenerateResult(
         messages=[message],
         text="".join(part.text for part in message.parts if isinstance(part, TextPart)),
-        finish_reason=normalize_finish_reason(finish),
+        finish_reason=_chat_finish_reason(finish, message_payload, message.parts),
         provider_finish_reason=finish,
         usage=_parse_usage(payload),
         raw_response=payload,
@@ -452,7 +453,7 @@ def _parse_generate_payload(payload: dict[str, Any]) -> GenerateResult:
 class KimiChatLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: KIMI_CHAT_CAPABILITIES)
@@ -471,7 +472,7 @@ class KimiChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return _parse_generate_payload(await response.json())
 
     async def stream(self, input: ModelGenerateInput) -> AsyncIterable[StreamEvent]:
@@ -489,16 +490,19 @@ class KimiChatLanguageModel(LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         async def generator() -> AsyncIterable[StreamEvent]:
             tool_call_accumulator: dict[int, dict[str, Any]] = {}
+            finished = False
+            refused = False
             async for event in parse_sse(response.iter_lines()):
                 if event.data == "[DONE]":
-                    return
-                payload = json.loads(event.data)
+                    break
+                payload = decode_sse_json(event.data)
                 choice = ((payload.get("choices") or [{}])[0] or {})
                 delta = choice.get("delta") or {}
+                refused = refused or bool(delta.get("refusal"))
                 if delta.get("content"):
                     yield StreamTextDeltaEvent(text_delta=str(delta.get("content") or ""))
                 if delta.get("reasoning_content"):
@@ -516,13 +520,16 @@ class KimiChatLanguageModel(LanguageModel):
                         current_function["arguments"] = str(current_function.get("arguments") or "") + str(function.get("arguments") or "")
                 finish_reason = choice.get("finish_reason")
                 if finish_reason:
+                    finished = True
                     for current in tool_call_accumulator.values():
                         yield StreamToolCallEvent(tool_call=_parse_tool_call(current))
                     yield StreamFinishEvent(
-                        finish_reason=normalize_finish_reason(finish_reason),
+                        finish_reason=_resolve_finish_reason(finish_reason, has_tool_calls=bool(tool_call_accumulator), refused=refused),
                         provider_finish_reason=finish_reason,
                         usage=_parse_usage(payload),
                     )
+            if not finished:
+                raise truncated_stream_error(self.provider)
 
         return generator()
 
@@ -555,7 +562,7 @@ class KimiFilesClient(OpenAICompatibleFilesClient):
             timeout_ms=None,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         from .openai_compat import _normalize_openai_file
 
         return _normalize_openai_file(await response.json(), provider=self.provider)
@@ -564,7 +571,7 @@ class KimiFilesClient(OpenAICompatibleFilesClient):
 @dataclass(slots=True)
 class KimiCountTokensClient:
     provider: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
 
@@ -601,7 +608,7 @@ class KimiCountTokensClient:
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         total = payload.get("total_tokens") or payload.get("token_count") or (payload.get("data") or {}).get("total_tokens")
         details_payload = payload.get("details") or payload.get("data", {}).get("details") or []
@@ -620,7 +627,7 @@ class KimiCountTokensClient:
 
 @dataclass(slots=True)
 class KimiFormulaClient:
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     provider: str = "kimi"
@@ -638,7 +645,7 @@ class KimiFormulaClient:
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         tools = payload.get("tools") if isinstance(payload, dict) else None
         return [dict(item) for item in tools or [] if isinstance(item, dict)]
@@ -661,7 +668,7 @@ class KimiFormulaClient:
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         context = payload.get("context") if isinstance(payload, dict) else None
         if isinstance(context, dict) and ("output" in context or "encrypted_output" in context):

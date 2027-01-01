@@ -35,6 +35,15 @@ zhivex serve my_app.agents:support_agent \
   --agent-version 1.0.0
 ```
 
+Set `ZHIVEX_SERVE_TOKEN` to require `Authorization: Bearer <token>` on every request. `--auth-token-env NAME` reads the token from another variable and fails if it is empty. With A2A, the public agent card stays readable.
+
+```bash
+export ZHIVEX_SERVE_TOKEN="$(openssl rand -hex 32)"
+zhivex serve my_app.agents:support_agent --host 0.0.0.0
+```
+
+Without a token, `zhivex serve` refuses non-loopback hosts. Pass `--allow-unauthenticated` only when a proxy or gateway already authenticates requests, for example inside a container. The command then prints a warning at startup. A reverse proxy that forwards to a loopback bind also needs a token or its own authentication.
+
 For a local browser UI:
 
 ```bash
@@ -46,7 +55,7 @@ streaming endpoint as the host. The command rejects non-loopback `--host`
 values; use `zhivex serve` behind application-owned authentication and normal
 deployment controls when remote access is required.
 
-The CLI server and playground are development conveniences. They do not add authentication, TLS, distributed rate limiting, tenant-scoped persistence, secret management, audit retention, or an approval UI. Keep loopback binding for local work. Production deployments should create the app in application code, provide authorization, and run it through the organization's normal ASGI, gateway, IAM, network, and observability controls.
+The CLI server and playground are development conveniences. Apart from the optional shared bearer token in `zhivex serve`, they do not add authentication, TLS, distributed rate limiting, tenant-scoped persistence, secret management, audit retention, or an approval UI. Keep loopback binding for local work. Production deployments should create the app in application code, provide authorization, and run it through the organization's normal ASGI, gateway, IAM, network, and observability controls.
 
 ## Generate a durable application (Beta)
 

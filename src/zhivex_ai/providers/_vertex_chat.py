@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from .._http import Fetcher
-from ..errors import ProviderHTTPError, UnsupportedFeatureError
+from ..errors import ProviderHTTPError, UnsupportedFeatureError, _response_headers
 from ..messages import validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
@@ -185,6 +185,7 @@ class VertexChatLanguageModel(ChatCompletionsResultMixin):
                     f"Vertex request failed with status {response.status_code}.",
                     response.status_code,
                     response_body=await response.text(),
+                    response_headers=_response_headers(response),
                 )
             return response
 

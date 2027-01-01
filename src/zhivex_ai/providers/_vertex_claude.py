@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from typing import Any, TypeVar, cast
 
 from .._http import Fetcher, ResponseLike
-from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..types import (
     AgentCapabilities,
     CountTokensResult,
@@ -123,7 +123,7 @@ def _transport(base_url: str, model: str, fetch: Fetcher) -> Fetcher:
         if response.status_code >= 400:
             raise ProviderHTTPError(
                 f"Vertex request failed with status {response.status_code}.", response.status_code,
-                response_body=await response.text(), response_headers=dict(getattr(response, "headers", None) or {}),
+                response_body=await response.text(), response_headers=_response_headers(response),
             )
         return response
 

@@ -7,7 +7,7 @@ import os
 from typing import Any, TypeVar
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
@@ -54,7 +54,7 @@ def _sol_capabilities() -> ModelCapabilities:
 
 @dataclass
 class _OpenRouterSol(ChatCompletionsResultMixin):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     model_id: str = _SOL_ROUTE
@@ -155,6 +155,7 @@ class _OpenRouterSol(ChatCompletionsResultMixin):
                     f"OpenRouter request failed with status {response.status_code}.",
                     response.status_code,
                     response_body=await response.text(),
+                    response_headers=_response_headers(response),
                 )
             return response
 

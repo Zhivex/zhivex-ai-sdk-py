@@ -8,9 +8,9 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from .._http import Fetcher, default_fetch
-from ..errors import ConfigurationError, ProviderHTTPError, ValidationError, UnsupportedFeatureError
+from ..errors import ConfigurationError, ProviderHTTPError, ValidationError, UnsupportedFeatureError, _response_headers
 from ..realtime import CallbackRealtimeSession, RealtimeConnectionFactory, RealtimeSessionCallbacks, open_websocket_connection, unsupported_browser_token
-from ..runtime import with_retry
+from ..runtime import _with_response_retry as with_retry
 from ..types import AudioInput, TranscriptionOutput
 from ..types import AgentCapabilities, CountTokensResult, EmbedResult, EmbeddingContent, EmbeddingModel, HostedToolDefinition, ModelCapabilities, ModelGenerateInput, PortableSupport, RealtimeConnectOptions, RealtimeSession, RealtimeSessionConfig, RealtimeTokenResult, RetryOptions, TokenCountDetail
 from ._vertex_platform import VertexAgentPlatformClient, VertexModelGardenClient, VertexRagClient
@@ -167,7 +167,7 @@ class VertexEmbeddingModel(EmbeddingModel):
     provider: str
     model_id: str
     base_url: str
-    access_token: str
+    access_token: str = field(repr=False)
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: GEMINI_CAPABILITIES)
 
@@ -305,7 +305,7 @@ class VertexEmbeddingModel(EmbeddingModel):
             retry_backoff_ms=_provider_option_value(options, "retry_backoff_ms", "retryBackoffMs") or 250,
         )
         if response.status_code >= 400:
-            raise ProviderHTTPError(f"Vertex request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
+            raise ProviderHTTPError(f"Vertex request failed with status {response.status_code}.", response.status_code, response_body=await response.text(), response_headers=_response_headers(response))
         payload = await response.json()
         predictions = payload.get("predictions")
         if not isinstance(predictions, list) or len(predictions) != len(values):
@@ -491,6 +491,7 @@ def create_vertex(
                     f"Vertex request failed with status {response.status_code}.",
                     response.status_code,
                     response_body=await response.text(),
+                    response_headers=_response_headers(response),
                 )
             payload = await response.json()
             return CountTokensResult(
