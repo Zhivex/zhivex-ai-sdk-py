@@ -40,6 +40,14 @@ Use `base_url=` only for an explicitly trusted proxy. Portable calls reject `pro
 
 Portable retrieval is an SDK-owned prompt-context operation: it injects bounded document text before the user request and uses the normal Chat Completions route. It does not upload files or invoke Meta Files, hosted `web_search`, `tool_search`, or raw Responses. Those provider-native retrieval surfaces remain Beta.
 
+## Reasoning continuity
+
+Chat Completions cannot carry reasoning across turns. Requests to Muse Spark, Wonder and Ember that include tools, or replayable reasoning in their history, use the [Responses API](https://dev.meta.ai/docs/protocols/responses#reasoning-items) with `store=false` and `include=["reasoning.encrypted_content"]`. Other requests stay on Chat Completions, as do requests with `max_tokens` below 16 or with Chat-only `provider_options`. Force a route on a native model with `provider_options={"api_mode": "chat"}` or `"responses"`.
+
+Assistant text before a tool call is replayed with `phase="commentary"`. Requests with `previous_response_id` neither request nor replay encrypted reasoning.
+
+Without an explicit effort, Muse Wonder and Ember reason at `max` and Muse Spark at `high`. Set `reasoning=ReasoningConfig(effort=...)` to control cost.
+
 ## Beta Spark 1.3 update
 
 `muse-spark-1.3` is available through the existing factory and has exact-ID offline text, streaming, max reasoning, JSON Schema and tool replay tests. Set `ZHIVEX_EXAMPLE_META_MODEL=muse-spark-1.3` in the existing example. The September 2 [official announcement](https://research.meta.ai/blog/introducing-muse-spark-1-3) confirms direct Meta Model API availability. This Beta model extension does not change the Stable Standard 1.2 cohort, infer Contributor IDs, or certify a live wheel.

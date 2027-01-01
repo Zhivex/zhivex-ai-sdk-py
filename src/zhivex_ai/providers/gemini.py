@@ -111,6 +111,7 @@ from . import _gemini_4 as g4
 from ._model_families import is_later_gemini
 from . import _gemini_duplex
 from ._gemini_decisions import GeminiDecisionsClient
+from ._gemini_store import with_store_default
 from ._gemini_voices import GeminiVoicesClient
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
 from ._payload import drop_none
@@ -3326,7 +3327,12 @@ def create_gemini(
     realtime_url: str | None = None,
     auth_token_url: str | None = None,
     realtime_connection_factory: RealtimeConnectionFactory | None = None,
+    store: bool | None = False,
 ) -> ProviderBundle:
+    """Create a Gemini provider.
+
+    ``store`` controls Generate Content request logging. ``None`` keeps the project setting.
+    """
     resolved_key = (
         api_key
         or os.getenv("GEMINI_API_KEY")
@@ -3335,7 +3341,7 @@ def create_gemini(
     )
     if not resolved_key:
         raise ConfigurationError("Missing Gemini API key.")
-    requester = fetch or default_fetch
+    requester = with_store_default(fetch or default_fetch, store)
     base = base_url.rstrip("/")
     native = ProviderAdapter(
         name="gemini",

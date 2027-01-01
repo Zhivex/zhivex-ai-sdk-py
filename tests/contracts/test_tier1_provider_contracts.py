@@ -363,7 +363,7 @@ async def test_tier_1_tool_choice_contract_is_mapped(case: ProviderContractCase)
         assert request["tools"][0]["name"] == "weather"
     elif case.provider_name == "meta":
         assert request["tool_choice"] == "auto"
-        assert request["tools"][0]["function"]["name"] == "weather"
+        assert request["tools"][0]["name"] == "weather"
     elif case.response_family == "chat":
         assert request["tool_choice"] == {"type": "function", "function": {"name": "weather"}}
         assert request["tools"][0]["function"]["name"] == "weather"

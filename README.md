@@ -170,7 +170,7 @@ The internal module boundaries and validation commands are documented in [SDK ar
 
 ## January model refresh
 
-The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Kimi K3.2 Flash, Claude 5.6, GPT-6.2 Cyber, GPT-Live 1.2 and Muse Wonder and Ember. Unprofiled IDs from these families inherit a family contract, and `entry.retirement_date` exposes announced retirements.
+The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) adds Gemini Helium, Kimi K3.2 Flash, Claude 5.6, GPT-6.2 Cyber, GPT-Live 1.2 and Muse Wonder and Ember. Unprofiled IDs from these families inherit a family contract, and `entry.retirement_date` exposes announced retirements. The same guide covers [reasoning continuity across turns](docs/MODEL_REFRESH_2027_01_01.md#reasoning-continuity), [Claude thinking block binding](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding) and the [Gemini `store=False` default](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage).
 
 ## December model refresh
 

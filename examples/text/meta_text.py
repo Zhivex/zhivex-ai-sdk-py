@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 
-from zhivex_ai import create_meta, generate_text
+from zhivex_ai import ReasoningConfig, create_meta, generate_text, tool, user
 
 
 async def main() -> None:
@@ -16,6 +16,29 @@ async def main() -> None:
         max_tokens=120,
     )
     print(result.text)
+
+    # Tool loops use stateless Responses and carry reasoning across turns.
+    weather = tool(
+        name="weather",
+        description="Current weather for a city.",
+        schema={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"],
+                "additionalProperties": False},
+        execute=lambda args: {"summary": "sunny"},
+    )
+    first = await generate_text(
+        model=meta(model_id),
+        prompt="What is the weather in Buenos Aires?",
+        tools={"weather": weather},
+        reasoning=ReasoningConfig(effort="low"),
+        max_steps=3,
+    )
+    print(first.text)
+    follow_up = await generate_text(
+        model=meta(model_id),
+        messages=[*first.messages, user("Do I need an umbrella?")],
+        reasoning=ReasoningConfig(effort="low"),
+    )
+    print(follow_up.text)
 
 
 if __name__ == "__main__":

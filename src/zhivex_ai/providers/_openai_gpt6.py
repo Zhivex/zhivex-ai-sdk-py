@@ -108,6 +108,8 @@ class OpenAIGpt6LanguageModel(OpenAICompatibleLanguageModel):
                     raise UnsupportedFeatureError("OpenAI file inputs use file_id, data or url.")
         if mode == "responses":
             options = _gpt6_responses_options(input, options)
+            if self.provider == "azure-openai" and not {"previous_response_id", "conversation"} & options.keys():
+                options["include"] = list(dict.fromkeys([*options.get("include", []), "reasoning.encrypted_content"]))
             if any(part.type == "image" for message in input.messages for part in message.parts):
                 input = replace(input, messages=[
                     replace(message, parts=[

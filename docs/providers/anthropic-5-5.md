@@ -47,7 +47,8 @@ raw Messages preserves complete response blocks. Keep the conversation append-on
 while reusing signatures. Local serialization cannot verify Anthropic's account,
 model or history bindings. Inspect `raw_response.input_transformations` when using
 `thinking-binding-controls-2026-08-01`; the service can drop incompatible blocks. Streams surface reported transformations
-as provider-data events.
+as provider-data events. Choose the outcome of a failed prefix check with
+[`create_anthropic(prefix_mismatch_behavior=...)`](../MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding).
 
 Sonnet 5.5 supports mid-conversation system messages. Rich inline tools and
 per-message effort are available through raw native Messages with explicit beta

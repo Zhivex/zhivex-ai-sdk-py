@@ -59,6 +59,35 @@ Azure deployments keep exact matching. IDs outside these families behave as befo
 - **Ollama.** `OLLAMA_API_KEY` is read only for `https://ollama.com`. Pass `api_key` for any other server. Ollama ignores `tool_choice`, so `"auto"` is omitted, `"none"` withholds tools, and forced choices are rejected.
 - **vLLM.** `reasoning.budget_tokens` is sent as `thinking_token_budget`, which Responses accepts from vLLM 0.34. Streamed `response.reasoning_text` events arrive as provider data. [Realtime](https://docs.vllm.ai/en/latest/serving/online_serving/speech_to_text/) transcribes mono 16 kHz PCM16 audio. The first frame starts an utterance and `is_final=True` ends it. Set `provider_options={"language": "es", "prompt": "..."}` on the session config.
 
+## Reasoning continuity
+
+Pass `result.messages` back unchanged on the next turn. The SDK replays reasoning items, assistant messages and tool calls in the order the provider returned them, for generated and streamed turns alike. Reasoning is replayed only to the provider that produced it. A trailing reasoning item with no following message or call is dropped, except on Qwen4.
+
+| Provider | Replayed reasoning |
+| --- | --- |
+| OpenAI, Azure OpenAI | Items with `encrypted_content`, plus the message `phase`. OpenAI returns encrypted content by default. Profiled Azure GPT-6 deployments request it. For other Azure deployments, set `provider_options={"store": False, "include": ["reasoning.encrypted_content"]}`. |
+| OpenRouter | The unchanged Responses item and `phase`. `openai/gpt-6.2-sol` replays `reasoning_details` on Chat Completions. |
+| Meta | Encrypted items and `phase`. See [Meta](providers/meta.md#reasoning-continuity). |
+| Qwen | The item ID and summary. Qwen4 replays the item unchanged. |
+| vLLM | Reasoning text as one `reasoning_text` entry. |
+| Ollama | Reasoning text as one summary entry. |
+
+The `phase` is stored in `TextPart.provider_metadata["phase"]`. Streams emit a `responses_layout` provider data event that `stream_text` consumes when it assembles history. Replayed reasoning is billed as input, and stored history grows by the size of the encrypted items. Drop reasoning parts from older turns to reduce either cost.
+
+On GPT-6.2 and later, OpenAI [appends top-level `instructions` after `input`](https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra). The SDK therefore sends `system` as a `developer` message at its position in `input`, on OpenAI and Azure. Requests with `previous_response_id`, `conversation` or an explicit `instructions` or `input` override keep the top-level field, so stored conversations do not collect a copy per turn.
+
+## Claude thinking block binding
+
+Claude Fable and Mythos 5.1+ and Opus, Sonnet and Haiku 5.5+ [check that nothing before a thinking block changed](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks). Choose the outcome with `create_anthropic(prefix_mismatch_behavior="error")` or `"drop_block"`. It applies to generation, streaming, grounding and token counting on those models, and is skipped when thinking is off. On a native model, `provider_options={"thinking": {"block_binding": {"prefix_mismatch_behavior": "drop_block"}}}` overrides it for one request and combines with `reasoning=`. The SDK adds the `thinking-binding-controls-2026-08-01` beta header. Dropped blocks appear in `input_transformations`.
+
+The default leaves the choice to Anthropic, which returns a 400 on the newest models. Agent history trimming and summaries edit the prefix, so use `"drop_block"` when those are enabled. Anthropic advises against using it everywhere to hide errors.
+
+## Gemini request storage
+
+Paid Gemini projects created on or after October 26, 2026 [store Generate Content requests by default](https://aistudio.google.com/docs/logs-datasets). `create_gemini()` sends `store=false` on `generateContent`, `streamGenerateContent` and inline batch requests, including media requests that use those methods. This keeps the earlier behavior of not logging prompts, gives every project the same result, and matches the TypeScript SDK. Generate Content does not need stored state.
+
+Use `store=True` to log requests, or `store=None` to omit the field and follow the project setting. `provider_options={"store": ...}` on a native model overrides one request. Batch input files keep their own settings. Interactions and Vertex are unaffected.
+
 ## Retirement dates
 
 `ModelCatalogEntry.retirement_date` is an optional ISO `YYYY-MM-DD` date as published by the host, in the host's calendar. It is informational: availability does not change automatically, and some Google entries past that date remain `deprecated` because the host redirects them. "No sooner than" dates are omitted.

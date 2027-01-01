@@ -50,6 +50,10 @@ from ..types import (
     PortableSupport,
     RetryOptions,
 )
+from ._anthropic_binding import (
+    BINDING_BETA, PrefixMismatchBehavior, bind_thinking, has_binding, has_preserved_thinking, split_binding,
+    tool_block_extras, validate_binding,
+)
 from ._model_families import is_later_claude
 from ._payload import drop_none
 from ._native_sessions import AnthropicMessagesClient
@@ -393,6 +397,10 @@ def _extract_provider_options(provider_options: dict[str, Any] | None) -> tuple[
         if options.get("context_management") is not None:
             raise ValidationError("Anthropic compaction cannot be combined with context_management.")
         request_betas.append("compact-2026-09-04")
+    options, binding = split_binding(options)
+    if binding is not None:
+        options["_block_binding"] = binding
+        request_betas.append(BINDING_BETA)
     return options, request_betas, mcp_beta
 
 
@@ -576,6 +584,7 @@ def _map_block_parts(message: ModelMessage) -> list[dict[str, Any]]:
                     "id": part.tool_call.id,
                     "name": part.tool_call.name,
                     "input": serialize_json_value(part.tool_call.input),
+                    **tool_block_extras(part.tool_call.provider_metadata),
                     **({"toolset_name": part.tool_call.provider_metadata["toolset_name"]}
                        if part.tool_call.provider_metadata.get("toolset_name") is not None else {}),
                 }
@@ -1021,8 +1030,18 @@ def _merge_output_config(
 def _merge_thinking_config(
     mapped_thinking: dict[str, Any] | None,
     provider_options: dict[str, Any],
+    default_binding: str | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     options = dict(provider_options)
+    binding = options.pop("_block_binding", None)
+    thinking, options = _merge_thinking_type(mapped_thinking, options)
+    return bind_thinking(thinking, binding, default_binding), options
+
+
+def _merge_thinking_type(
+    mapped_thinking: dict[str, Any] | None,
+    options: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     raw_thinking = options.pop("thinking", None)
     if raw_thinking is not None and not isinstance(raw_thinking, dict):
         raise ValidationError('Provider "anthropic" expects "provider_options[\'thinking\']" to be a dict.')
@@ -1538,6 +1557,16 @@ class _AnthropicBase:
     anthropic_version: str
     fetch: Fetcher
     beta_headers: list[str] = field(default_factory=list)
+    prefix_mismatch_behavior: str | None = field(default=None, kw_only=True)
+
+    def _merge_thinking(
+        self, model_id: str, mapped: dict[str, Any] | None, options: dict[str, Any], request_betas: list[str],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        default = self.prefix_mismatch_behavior if has_preserved_thinking(model_id) else None
+        thinking, options = _merge_thinking_config(mapped, options, default)
+        if has_binding(thinking) and BINDING_BETA not in request_betas:
+            request_betas.append(BINDING_BETA)
+        return thinking, options
 
     def _headers(self, extra_beta_headers: list[str] | None = None) -> dict[str, str]:
         headers = {
@@ -1602,6 +1631,10 @@ class AnthropicCountTokensClient(_AnthropicBase, CountTokensClient):
         _validate_mid_conversation_system_messages(built_messages, model_id)
         _validate_assistant_prefill(built_messages, model_id)
         extracted_options, request_betas, mcp_beta = _extract_provider_options(provider_options)
+        if "_block_binding" in extracted_options or self.prefix_mismatch_behavior is not None:
+            thinking, extracted_options = self._merge_thinking(model_id, None, extracted_options, request_betas)
+            if thinking is not None:
+                extracted_options["thinking"] = thinking
         _validate_model_tool_choice(model_id, extracted_options.get("tool_choice"))
         mcp_beta = _merge_mcp_beta(mcp_beta, _extract_mcp_beta_from_tools(tools))
         body_tools, extracted_options = _merge_tool_payloads(
@@ -1724,7 +1757,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
             provider_options,
             effort=_map_effort(input),
         )
-        thinking, provider_options = _merge_thinking_config(_map_reasoning(input, self.model_id), provider_options)
+        thinking, provider_options = self._merge_thinking(self.model_id, _map_reasoning(input, self.model_id), provider_options, request_betas)
         _validate_final_thinking_config(self.model_id, thinking, output_config)
         manual_extended_thinking = bool(thinking and thinking.get("type") == "enabled")
         body = _validate_api_version_request(self.anthropic_version, drop_none(
@@ -1802,7 +1835,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
             provider_options,
             effort=_map_effort(input),
         )
-        thinking, provider_options = _merge_thinking_config(_map_reasoning(input, self.model_id), provider_options)
+        thinking, provider_options = self._merge_thinking(self.model_id, _map_reasoning(input, self.model_id), provider_options, request_betas)
         _validate_final_thinking_config(self.model_id, thinking, output_config)
         manual_extended_thinking = bool(thinking and thinking.get("type") == "enabled")
         response = await with_retry(
@@ -2018,7 +2051,7 @@ class AnthropicGroundedLanguageModel(_AnthropicBase, GroundedLanguageModel):
         body_tools, remaining_options = _merge_tool_payloads([web_search_tool], remaining_options)
         _validate_model_specific_tools(self.model_id, body_tools)
         output_config, remaining_options = _merge_output_config(None, remaining_options, effort=_map_effort(input))
-        thinking, remaining_options = _merge_thinking_config(_map_reasoning(input, self.model_id), remaining_options)
+        thinking, remaining_options = self._merge_thinking(self.model_id, _map_reasoning(input, self.model_id), remaining_options, request_betas)
         _validate_final_thinking_config(self.model_id, thinking, output_config)
         response = await with_retry(
             lambda: self.fetch(
@@ -2093,7 +2126,14 @@ def create_anthropic(
     anthropic_version: str = "2023-06-01",
     beta_headers: str | list[str] | tuple[str, ...] | None = None,
     fetch: Fetcher | None = None,
+    prefix_mismatch_behavior: PrefixMismatchBehavior | None = None,
 ) -> ProviderBundle:
+    """Create an Anthropic provider.
+
+    ``prefix_mismatch_behavior`` sets ``thinking.block_binding`` on models with preserved thinking.
+    """
+    if prefix_mismatch_behavior is not None:
+        validate_binding(prefix_mismatch_behavior)
     resolved_key = api_key or os.getenv("ANTHROPIC_API_KEY")
     if not resolved_key:
         raise ConfigurationError("Missing Anthropic API key.")
@@ -2109,6 +2149,7 @@ def create_anthropic(
             anthropic_version=anthropic_version,
             fetch=requester,
             beta_headers=list(resolved_betas),
+            prefix_mismatch_behavior=prefix_mismatch_behavior,
         ),
         grounded_language_model_factory=lambda model_id: AnthropicGroundedLanguageModel(
             provider="anthropic",
@@ -2118,6 +2159,7 @@ def create_anthropic(
             anthropic_version=anthropic_version,
             fetch=requester,
             beta_headers=list(resolved_betas),
+            prefix_mismatch_behavior=prefix_mismatch_behavior,
         ),
         files_client_factory=lambda: AnthropicFilesClient(
             api_key=resolved_key,
@@ -2134,6 +2176,7 @@ def create_anthropic(
             anthropic_version=anthropic_version,
             fetch=requester,
             beta_headers=list(resolved_betas),
+            prefix_mismatch_behavior=prefix_mismatch_behavior,
         ),
     )
     native.messages_client_factory = lambda: _ValidatedAnthropicMessagesClient(

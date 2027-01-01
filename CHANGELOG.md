@@ -27,6 +27,8 @@ Related documents:
 - Added local validation for the opt-in `create_anthropic(anthropic_version="2026-10-21")`, which rejects the sampling parameters and content blocks that version removed. The default remains `2023-06-01`.
 - Added the DeepSeek [Files API client](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections) at `provider.files()` and `FilePart(file_id=...)` input on `deepseek-flash`.
 - Qwen4 accepts PDF input. Claude Haiku 5.5 accepts `reasoning.effort="none"`. vLLM maps `reasoning.budget_tokens` to `thinking_token_budget`.
+- `create_anthropic(prefix_mismatch_behavior=...)` sets [Claude thinking block binding](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding) on portable and native models. The SDK adds the required beta header.
+- `create_gemini(store=...)` controls [Gemini request logging](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage).
 
 ### Changed
 
@@ -42,6 +44,11 @@ Related documents:
 - OpenRouter `openai/gpt-6.2-sol` uses native structured output by default and sets `provider.require_parameters` for JSON requests. Pass `mode="prompted"` to keep the previous behavior.
 - Ollama no longer sends `tool_choice` or `parallel_tool_calls`. `"none"` withholds tools, and required or named tool choice raises `UnsupportedFeatureError`.
 - vLLM realtime is transcription-only. It rejects text, tools, audio output, browser tokens and audio other than mono 16 kHz PCM16.
+- Responses adapters [replay reasoning across turns](docs/MODEL_REFRESH_2027_01_01.md#reasoning-continuity) in its original order. Replayed reasoning counts toward input tokens on later turns.
+- On GPT-6.2 and later, `system` is sent as a `developer` message in `input`, where it is eligible for prompt caching. Set `provider_options={"instructions": ...}` on a native model to keep top-level instructions.
+- Meta Muse tool loops use stateless Responses (`store=false`) so reasoning carries across turns. Use `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions. Meta Responses requests now ask for encrypted reasoning.
+- Gemini Generate Content requests send `store=false` by default, which overrides project-level logging. Pass `create_gemini(store=None)` to keep the project setting.
+- Profiled Azure GPT-6 deployments request `reasoning.encrypted_content`.
 
 ### Fixed
 
@@ -54,6 +61,8 @@ Related documents:
 - `create_ollama(base_url="https://ollama.com/v1")` reads `OLLAMA_API_KEY`.
 - OpenRouter Responses forwards `tool_choice="required"`.
 - Responses streams emit `response.reasoning_text.delta` and `.done` as provider data events.
+- OpenAI replays encrypted reasoning before the output it produced and keeps each message `phase`. Azure, OpenRouter, Meta, Qwen, vLLM and Ollama no longer drop reasoning between turns, and streamed turns keep it too.
+- Anthropic `thinking.block_binding` combines with `reasoning=`. Replayed tool blocks keep `server_name` and non-default `caller`.
 
 ### Deprecated
 

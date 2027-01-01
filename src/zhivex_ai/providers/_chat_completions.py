@@ -33,6 +33,7 @@ from ..types import (
     ToolCallPart,
     ToolResultPart,
 )
+from ._chat_reasoning import chat_reasoning_details, merge_reasoning_details
 from ._payload import drop_none
 
 
@@ -62,6 +63,7 @@ def chat_messages(
         content = []
         calls = []
         reasoning = []
+        details: list[dict[str, Any]] = []
         for part in message.parts:
             if isinstance(part, TextPart):
                 content.append({"type": "text", "text": part.text})
@@ -100,7 +102,10 @@ def chat_messages(
                     part.data.get("reasoning_content"), str
                 ):
                     reasoning.append(part.data["reasoning_content"])
-        if content or calls or reasoning:
+                extra = chat_reasoning_details(part.data, provider) if isinstance(part.data, dict) else None
+                if extra:
+                    details.append(extra)
+        if content or calls or reasoning or details:
             result.append(
                 drop_none(
                     {
@@ -110,6 +115,7 @@ def chat_messages(
                         else content,
                         "tool_calls": calls or None,
                         "reasoning_content": "".join(reasoning) or None,
+                        **merge_reasoning_details(details),
                     }
                 )
             )
@@ -184,6 +190,9 @@ class ChatCompletionsResultMixin(ABC):
                     data={"reasoning_content": message["reasoning_content"]},
                 )
             )
+        details = chat_reasoning_details(message, self.provider)
+        if details:
+            parts.append(ProviderDataPart(provider=self.provider, data=details))
         calls = _validated_calls(message.get("tool_calls") or [], self.provider, choice.get("finish_reason"))
         parts.extend(ToolCallPart(tool_call=call) for call in calls)
         return GenerateResult(
@@ -224,6 +233,9 @@ class ChatCompletionsResultMixin(ABC):
                                 provider=self.provider,
                                 data={"reasoning_content": delta["reasoning_content"]},
                             )
+                        details = chat_reasoning_details(delta, self.provider)
+                        if details:
+                            yield StreamProviderDataEvent(provider=self.provider, data=details)
                         for item in delta.get("tool_calls") or []:
                             current = calls.setdefault(
                                 item.get("index", 0),
