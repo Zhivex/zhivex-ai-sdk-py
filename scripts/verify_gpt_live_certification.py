@@ -28,7 +28,7 @@ def verify(report, *, wheel, root, run_id=None, revision=None, attempt=None):
             raise ValueError(code)
 
     require(report.get('schema_version') == 1 and report.get('provider') == 'openai'
-            and report.get('model') == 'gpt-live-1' and report.get('backend_model') == 'gpt-5.6-luna', 'wrong_target')
+            and report.get('model') == 'gpt-live-1.1' and report.get('backend_model') == 'gpt-5.6-luna', 'wrong_target')
     timestamp = datetime.fromisoformat(report['created_at'])
     now = datetime.now(timezone.utc)
     require(timestamp.tzinfo is not None and now - timedelta(days=7) <= timestamp <= now + timedelta(minutes=5), 'stale_evidence')

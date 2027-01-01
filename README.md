@@ -386,7 +386,7 @@ Tool support now follows the same rule everywhere:
 - Gemini and Vertex are portable for the core contract. Both support `gemini-4-carbon` for text; `gemini-3.6-flash` and `gemini-3.5-flash-lite` retain exact offline-contract evidence and reject unsupported custom sampling and prefilled assistant turns before dispatch. Gemini Developer API guidance also tracks GA Interactions-only `gemini-omni-1.2-flash`, Transcribe, and `gemini-3.1-flash-lite-image`; Vertex supports Omni 1.2 through native Interactions and retains the older Preview ID; see the [Vertex guide](docs/providers/vertex.md). Gemini built-in tools remain native-only entrypoints.
 - Gemini function-calling preserves Google `functionCall.id` / `functionResponse.id` for Gemini 3 tool loops, while continuing to preserve `thoughtSignature` for reasoning-aware tool handoffs.
 - Gateway routing emits exactly one terminal `on_attempt` payload for each executed retry or skipped target. Terminal events carry deterministic `attemptId`, `phase="finished"`, `terminal=True`, typed `errorType`, measured `latencyMs`, retry/target indexes, and a machine-readable `reason` for policy skips or refusals; observer failures do not change provider outcomes. A configured `model_catalog` actively ranks fallbacks from typed recommendations and supplies capability, availability, and cost evidence through `result.route_decision.target_evidence`; cataloged models never use `pro`/`flash`/`lite` name heuristics. Cost ceilings and required capabilities fail closed when their catalog evidence is missing. Uncataloged routes retain the legacy scoring path, and unknown-price targets remain eligible when no ceiling is configured. Use `GatewayConfig(fail_on_missing_adapter=True)` for production routes where a missing provider adapter should fail fast instead of falling through to a fallback. See [docs/GATEWAY.md](./docs/GATEWAY.md) for behavior and migration guidance.
-- Bedrock, OpenRouter, and Ollama remain available, but only through `provider.native` until they satisfy the portable contract end to end.
+- Bedrock, OpenRouter, and Ollama remain available, but only through `provider.native` until they satisfy the portable contract end to end. Bedrock Converse has no `none` tool choice, so `tool_choice="none"` omits the tools and sends earlier tool calls and results as text.
 - Qwen catalog guidance now starts with GA `qwen3.8-max` for pay-as-you-go Singapore. Text, streaming, image understanding, function tools, all seven portable reasoning efforts, and the five announced built-ins use the current `/compatible-mode/v1/responses` route. Mixed vision input follows Qwen's current Responses `input_text` / `input_image` content contract; the legacy `/api/v2/apps/protocols/compatible-mode/v1` route is not used.
 - `qwen3.8-max` transparently selects Chat Completions for native JSON Schema output, `FilePart` image/video inputs, or `ReasoningConfig.budget_tokens`, because those operations are not part of Qwen Responses. Structured output disables thinking, video uses `video_url`, and Chat reasoning state is preserved as Qwen `provider-data` for replay. Qwen hosted helpers cover `web_search`, `web_extractor`, `code_interpreter`, `web_search_image`, and `image_search`; Web Extractor still requires Web Search. Alibaba redirects the deprecated `qwen3.8-max-preview` ID to `qwen3.8-max`.
 - Qwen native support also includes raw `provider.responses()`, Files, Batch, Qwen3-ASR, and DashScope TTS. File Search is exposed as a hosted Responses tool with `vector_store_ids`, not as a lifecycle client. Explicit reasoning-enabled requests must leave forced tool choice on `auto`; when no reasoning mode is selected, the `qwen3.8-max` adapter disables its default thinking only as needed to honor portable forced tool choice. Batch model availability is regional: Singapore currently documents the stable `qwen-max`, `qwen-plus`, `qwen-flash`, and `qwen-turbo` aliases.
@@ -1376,7 +1376,7 @@ provider = create_azure_openai(
 )
 ```
 
-The SDK does not depend on `azure-identity`; install it in your application if you want to use `DefaultAzureCredential`.
+The SDK does not depend on `azure-identity`; install it in your application if you want to use `DefaultAzureCredential`. Requests use the versionless `/openai/v1` API; the `api_version` argument is deprecated and can be removed.
 
 Qwen/Alibaba Cloud Model Studio native usage:
 
@@ -1637,17 +1637,18 @@ Notes:
 - Some providers support a capability only for specific model IDs even when the adapter exposes the factory.
 - `create_gemini().files()` exposes the Gemini Files API. `create_vertex()` does not expose a hosted files client; on Vertex, pass `FilePart(file_uri="gs://...")` or inline media instead.
 - `create_anthropic().tokens()` exposes Anthropic message token counting.
+- Anthropic defaults to 16000 output tokens on thinking models, and `anthropic_version="2026-10-21"` opts in to the newer API version. See [defaults and content mapping](docs/providers/tier-1.md#defaults-and-content-mapping) for this and for Gemini media and history handling.
 - `anthropic_web_search_tool(...)`, `anthropic_web_fetch_tool(...)`, `anthropic_mcp_server(...)`, and `anthropic_code_execution_tool(...)` build the current hosted-tool payloads for Claude-native runs.
 - `create_gemini().tokens()` and `create_vertex().tokens()` expose token counting clients.
 - `create_gemini().caches()` exposes Gemini explicit context caching through `cachedContents`; pass the returned cache name with `provider_options={"cached_content": cache.name}` or `provider_options={"cachedContent": cache.name}`.
 - `create_gemini().file_search_stores()` exposes Gemini File Search store management.
 - `embed_content(...)` and `embed_content_many(...)` accept text plus `TextPart`, `ImagePart`, and `FilePart` values for Gemini Embedding 2 style multimodal embeddings; `embed(...)` and `embed_many(...)` remain text-compatible.
-- `create_gemini().images()` covers current Gemini/Nano Banana image models such as `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, and `gemini-3-pro-image` through `generateContent`. The legacy Imagen `predict` transport remains implemented for compatibility, but Imagen 4 is deprecated and no longer catalog guidance.
+- `create_gemini().images()` covers current Gemini/Nano Banana image models such as `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, and `gemini-3-pro-image` through `generateContent`. The default is `gemini-3.1-flash-lite-image` (1K output). Retired `imagen-*` IDs raise `UnsupportedFeatureError`.
 - `create_vertex().images()` mirrors Google image routes through Vertex publisher model endpoints.
 - `create_gemini().videos()` and `create_vertex().videos()` expose Veo long-running operation creation, polling, and download helpers, including the current `veo-3.1-*` model IDs where available.
 - `create_gemini().media()` and `create_vertex().media()` expose Lyria-style native audio/music generation where the Google model route supports it, including `lyria-3-pro-preview` and `lyria-3-clip-preview`.
 - `create_gemini().realtime_model("gemini-3.5-live-translate-preview")` exposes Gemini Live Translate with typed `RealtimeSessionConfig(translation_target_language_code="es", translation_echo_target_language=True, input_audio_media_type="audio/pcm;rate=16000", output_audio_media_type="audio/pcm")` setup. Live Translate is audio-only; text input, tools, and instructions fail fast for that model. The catalog tracks `gemini-3.7-flash` as the latest regular-generation reference while retaining exact evidence for `gemini-3.6-flash` and `gemini-3.5-flash-lite`.
-- `create_gemini().batches()` exposes Gemini Batch API generation and embedding jobs.
+- `create_gemini().batches()` exposes Gemini Batch API generation and embedding jobs. Generation batches default to `gemini-3.5-flash-lite`.
 - `create_gemini().interactions()` exposes Gemini Interactions and Deep Research polling/streaming helpers as a raw beta client, including GA `gemini-omni-1.2-flash` payloads on the Gemini Developer API. The deprecated `gemini-omni-flash-preview` remains a separate lifecycle record through its announced shutdown window. Deep Research payloads default to background storage; Vertex supports Omni 1.2 through native Interactions and retains the older Preview ID; see the [Vertex guide](docs/providers/vertex.md).
 - `create_openai().file_search_stores()` exposes OpenAI Vector Store / File Search management.
 - `create_azure_openai().file_search_stores()` exposes Azure OpenAI Vector Store / File Search management through the versionless `/openai/v1` endpoint and works with either API key or Entra ID authentication.
@@ -2095,7 +2096,7 @@ Realtime event consumers can import every normalized event variant from
 `zhivex_ai.live`, including `RealtimeGoAwayEvent` and
 `RealtimeSessionResumptionEvent`; these notifications are Stable.
 
-GPT-Live `gpt-live-1` uses a separate native WebSocket path with durable Agent client delegation. See the [GPT-Live contract and certification scope](docs/agents/gpt-live.md); it is not an alias for `realtime_model()`.
+GPT-Live `gpt-live-1.1` uses a separate native WebSocket path with durable Agent client delegation. See the [GPT-Live contract and certification scope](docs/agents/gpt-live.md); it is not an alias for `realtime_model()`.
 
 Vertex's catalog distinguishes restricted targets: Gemini 3.8 Flash Cyber is
 `limited` and has no function/hosted tool support; Robotics ER 2 remains

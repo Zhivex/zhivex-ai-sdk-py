@@ -12,7 +12,8 @@ from zhivex_ai import ReasoningConfig, aclose_default_clients, create_anthropic,
 
 
 async def main() -> None:
-    provider = create_anthropic()
+    # API version 2026-10-21 removes temperature, top_p and top_k.
+    provider = create_anthropic(anthropic_version="2026-10-21")
     try:
         opus = await generate_text(
             model=provider("claude-opus-5-5"),
@@ -39,8 +40,7 @@ async def main() -> None:
         sonnet56 = await generate_text(
             model=provider("claude-sonnet-5-6"),
             prompt="Rewrite this concisely: We will try again if the operation fails.",
-            reasoning=ReasoningConfig(effort="low"),
-            max_tokens=2048,
+            reasoning=ReasoningConfig(effort="low"),  # max_tokens defaults to 16000
         )
         print(sonnet56.text)
     finally:

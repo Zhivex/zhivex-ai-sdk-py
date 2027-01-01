@@ -180,36 +180,19 @@ class GeminiProviderTests(IsolatedAsyncioTestCase):
         self.assertIn("/models/gemini-3.1-flash-image:generateContent?key=test", requests[0]["url"])
         self.assertEqual(requests[0]["json"]["generationConfig"]["responseModalities"], ["IMAGE"])
 
-    async def test_gemini_imagen_generation_client_uses_predict(self) -> None:
-        requests: list[dict[str, Any]] = []
+    async def test_gemini_rejects_retired_imagen_models(self) -> None:
+        requests: list[str] = []
 
-        async def fetch(
-            url: str, *, headers: dict[str, str], json_body: dict[str, Any], timeout_ms: int | None, stream: bool = False
-        ):
-            requests.append({"url": url, "json": json_body})
-            return FakeResponse(
-                status_code=200,
-                payload={
-                    "predictions": [
-                        {"bytesBase64Encoded": "img-b64", "mimeType": "image/png", "revisedPrompt": "better prompt"}
-                    ]
-                },
-            )
+        async def fetch(url: str, **kwargs: Any):
+            requests.append(url)
+            return FakeResponse(status_code=200, payload={})
 
-        provider = create_gemini(api_key="test", fetch=fetch)
-        result = await provider.images().generate(
-            prompt="Robot holding a red skateboard",
-            model="imagen-4.0-generate-001",
-            size="2K",
-            extra_body={"parameters": {"sampleCount": 2, "aspectRatio": "16:9"}},
-        )
-
-        self.assertEqual(result.images[0].b64_json, "img-b64")
-        self.assertEqual(result.images[0].revised_prompt, "better prompt")
-        self.assertIn("/models/imagen-4.0-generate-001:predict?key=test", requests[0]["url"])
-        self.assertEqual(requests[0]["json"]["parameters"]["sampleCount"], 2)
-        self.assertEqual(requests[0]["json"]["parameters"]["aspectRatio"], "16:9")
-        self.assertEqual(requests[0]["json"]["parameters"]["imageSize"], "2K")
+        images = create_gemini(api_key="test", fetch=fetch).images()
+        with self.assertRaisesRegex(UnsupportedFeatureError, "retired"):
+            await images.generate(prompt="Robot", model="imagen-4.0-generate-001")
+        with self.assertRaisesRegex(UnsupportedFeatureError, "retired"):
+            await images.edit(prompt="Robot", image=b"png", model="imagen-4.0-generate-001")
+        self.assertEqual(requests, [])
 
     async def test_gemini_embedding_2_accepts_multimodal_content(self) -> None:
         requests: list[dict[str, Any]] = []

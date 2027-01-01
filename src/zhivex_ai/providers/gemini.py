@@ -316,7 +316,13 @@ def _map_file_part(part: FilePart) -> dict[str, Any]:
     if part.file_id is not None:
         raise ValidationError('Provider "gemini" does not support "file_id". Use "file_uri" instead.')
     if part.data is not None:
-        return {"inlineData": {"mimeType": part.media_type or "application/octet-stream", "data": part.data}}
+        data, media_type = part.data, part.media_type
+        if data.startswith("data:"):
+            header, separator, data = data[len("data:"):].partition(",")
+            if not separator or not header.endswith(";base64"):
+                raise ValidationError("Gemini inline files require base64 data URLs.")
+            media_type = media_type or header.removesuffix(";base64").lower()
+        return {"inlineData": {"mimeType": media_type or "application/octet-stream", "data": data}}
     file_uri = part.file_uri or part.url
     if file_uri is None:
         raise ValidationError('Provider "gemini" requires "file_uri" or "url" for remote file references.')
@@ -326,12 +332,23 @@ def _map_file_part(part: FilePart) -> dict[str, Any]:
     return {"fileData": payload}
 
 
+_IMAGE_EXTENSION_TYPES = {
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
+    "gif": "image/gif", "heic": "image/heic", "heif": "image/heif",
+}
+
+
 def _map_part(part: Any) -> dict[str, Any]:
     if part.type == "text":
         return {"text": part.text}
     if part.type == "image":
         data = part.image
         media_type = part.media_type or "image/jpeg"
+        if data[:8].lower().startswith(("https://", "http://", "gs://")):
+            if not part.media_type:
+                extension = urlparse(data).path.rsplit(".", 1)[-1].lower()
+                media_type = _IMAGE_EXTENSION_TYPES.get(extension, media_type)
+            return {"fileData": {"mimeType": media_type, "fileUri": data}}
         if data.startswith("data:") and ";base64," in data:
             header, body = data[len("data:"):].split(";base64,", 1)
             media_type = part.media_type or header.lower()
@@ -396,11 +413,6 @@ def _map_messages(messages: list[ModelMessage], model_id: str = "") -> list[dict
                 mapped = _map_part(part)
                 if part.type == "text" and message.role == "assistant" and part.provider_metadata.get("thought_signature"):
                     mapped["thoughtSignature"] = part.provider_metadata["thought_signature"]
-                if part.type == "file" and part.data and part.data.startswith("data:"):
-                    header, separator, data = part.data.partition(",")
-                    if not separator or not header.endswith(";base64"):
-                        raise ValidationError("Gemini 4 inline files require base64 data URLs.")
-                    mapped["inlineData"]["data"] = data
                 parts.append(mapped)
             if parts:
                 if message.role == "tool" and previous_role == "tool":
@@ -409,14 +421,15 @@ def _map_messages(messages: list[ModelMessage], model_id: str = "") -> list[dict
                     contents.append({"role": "model" if message.role == "assistant" else "user", "parts": parts})
                 previous_role = message.role
         return contents
-    return [
-        {
-            "role": "model" if message.role == "assistant" else "user",
-            "parts": [_map_part(part) for part in message.parts],
-        }
-        for message in messages
-        if message.role != "system"
-    ]
+    mapped_messages: list[dict[str, Any]] = []
+    for message in messages:
+        if message.role == "system":
+            continue
+        # Opaque provider data, such as history from another provider, has no Gemini form.
+        parts = [_map_part(part) for part in message.parts if part.type != "provider-data"]
+        if parts or not message.parts:
+            mapped_messages.append({"role": "model" if message.role == "assistant" else "user", "parts": parts})
+    return mapped_messages
 
 
 def _google_search_tool() -> dict[str, Any]:
@@ -1938,7 +1951,7 @@ def _gemini_realtime_parse_event(payload: dict[str, Any], *, background: bool = 
 def _parse_assistant_message(candidate: dict[str, Any] | None, *, long_decode: bool = False) -> ModelMessage:
     parts: list[ContentPart] = []
     for index, part in enumerate(((candidate or {}).get("content") or {}).get("parts", [])):
-        if long_decode and part.get("thought") is True:
+        if part.get("thought") is True:
             continue
         if part.get("text"):
             signature = _part_thought_signature(part) if long_decode else None
@@ -2023,7 +2036,7 @@ def _grounding_source(chunk: dict[str, Any]) -> GroundingSource | None:
     return None
 
 
-def _extract_grounding(candidates: list[dict[str, Any]], *, long_decode: bool) -> _Grounding:
+def _extract_grounding(candidates: list[dict[str, Any]]) -> _Grounding:
     result = _Grounding()
     source_by_url: dict[str, int] = {}
     offset = 0
@@ -2051,7 +2064,7 @@ def _extract_grounding(candidates: list[dict[str, Any]], *, long_decode: bool) -
         # concatenated visible text and retains original positions in provider_metadata.
         part_offsets: dict[int, int] = {}
         for index, part in enumerate((candidate.get("content") or {}).get("parts") or []):
-            if long_decode and part.get("thought") is True:
+            if part.get("thought") is True:
                 continue
             part_offsets[index] = offset
             offset += len((part.get("text") or "").encode("utf-8"))
@@ -2187,7 +2200,7 @@ class GeminiLanguageModel(LanguageModel):
                     candidate = (payload.get("candidates") or [None])[0]
                     parts = ((candidate or {}).get("content") or {}).get("parts", [])
                     for part_index, part in enumerate(parts, start=part_offset):
-                        if self.model_id in g4.LONG_DECODE and part.get("thought") is True:
+                        if part.get("thought") is True:
                             continue
                         if part.get("text"):
                             signature = _part_thought_signature(part) if self.model_id in g4.LONG_DECODE else None
@@ -2438,7 +2451,7 @@ class GeminiGroundedLanguageModel(GroundedLanguageModel):
         payload = await g4.generate_content(send, model_id=self.model_id, grounding_candidates=grounding_candidates) if long_decode else await (await send()).json()
         candidate = (payload.get("candidates") or [None])[0]
         assistant_message = _parse_assistant_message(candidate, long_decode=long_decode)
-        grounding = _extract_grounding(grounding_candidates or [candidate or {}], long_decode=long_decode)
+        grounding = _extract_grounding(grounding_candidates or [candidate or {}])
         usage = payload.get("usageMetadata") or {}
         return GroundedGenerateResult(
             messages=[assistant_message],
@@ -2534,6 +2547,13 @@ class GeminiEmbeddingModel(EmbeddingModel):
         return EmbedResult(embeddings=[item["values"] for item in payload.get("embeddings") or []], raw_response=payload)
 
 
+def _reject_imagen(model_id: str) -> None:
+    raise UnsupportedFeatureError(
+        f'Imagen model "{model_id}" is retired upstream. Use a Gemini image model such as '
+        '"gemini-3.1-flash-lite-image" or "gemini-nano-banana-3".'
+    )
+
+
 @dataclass(slots=True)
 class GeminiImagesClient(ImagesClient):
     provider: str
@@ -2562,39 +2582,27 @@ class GeminiImagesClient(ImagesClient):
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
         del quality, output_format, moderation, user
-        model_id = model or "gemini-2.5-flash-image"
+        model_id = model or "gemini-3.1-flash-lite-image"
         if model_id.startswith("imagen-"):
-            parameters = dict((extra_body or {}).get("parameters") or {})
-            if size:
-                parameters.setdefault("imageSize", size)
-            response = await self.fetch(
-                self._url(model_id, "predict"),
-                headers={"content-type": "application/json"},
-                json_body={
-                    "instances": [{"prompt": prompt, **dict((extra_body or {}).get("instance") or {})}],
-                    "parameters": parameters,
-                },
-                timeout_ms=None,
-            )
-        else:
-            generation_config = deepcopy((extra_body or {}).get("generationConfig") or {})
-            if model_id == "gemini-nano-banana-3" and background:
-                generation_config.setdefault("imageConfig", {})["background"] = background.upper()
-            generation_config.setdefault("responseModalities", ["IMAGE"])
-            if size:
-                generation_config.setdefault("imageConfig", {})["imageSize"] = size
-            response = await self.fetch(
-                self._url(model_id, "generateContent"),
-                headers={"content-type": "application/json"},
-                json_body=drop_none(
-                    {
-                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": generation_config,
-                        **{key: value for key, value in dict(extra_body or {}).items() if key not in {"generationConfig", "parameters", "instance"}},
-                    }
-                ),
-                timeout_ms=None,
-            )
+            _reject_imagen(model_id)
+        generation_config = deepcopy((extra_body or {}).get("generationConfig") or {})
+        if model_id == "gemini-nano-banana-3" and background:
+            generation_config.setdefault("imageConfig", {})["background"] = background.upper()
+        generation_config.setdefault("responseModalities", ["IMAGE"])
+        if size:
+            generation_config.setdefault("imageConfig", {})["imageSize"] = size
+        response = await self.fetch(
+            self._url(model_id, "generateContent"),
+            headers={"content-type": "application/json"},
+            json_body=drop_none(
+                {
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": generation_config,
+                    **{key: value for key, value in dict(extra_body or {}).items() if key not in {"generationConfig", "parameters", "instance"}},
+                }
+            ),
+            timeout_ms=None,
+        )
         if response.status_code >= 400:
             raise ProviderHTTPError(f"{self.provider} request failed with status {response.status_code}.", response.status_code, response_body=await response.text())
         return self._normalize_images(await response.json())
@@ -2619,9 +2627,9 @@ class GeminiImagesClient(ImagesClient):
         extra_body: dict[str, Any] | None = None,
     ) -> ImagesResult:
         del image_filenames, mask_filename, quality, output_format, moderation, user
-        model_id = model or "gemini-2.5-flash-image"
+        model_id = model or "gemini-3.1-flash-lite-image"
         if model_id.startswith("imagen-"):
-            raise UnsupportedFeatureError('Provider "gemini" exposes Imagen generation through images().generate; edit uses Gemini image models.')
+            _reject_imagen(model_id)
         images = image if isinstance(image, list) else [image]
         media_types = image_media_type if isinstance(image_media_type, list) else [image_media_type] * len(images)
         parts: list[dict[str, Any]] = [{"text": prompt}]
@@ -2702,19 +2710,6 @@ class GeminiImagesClient(ImagesClient):
 
     def _normalize_images(self, payload: dict[str, Any]) -> ImagesResult:
         images: list[ProviderImage] = []
-        for prediction in payload.get("predictions") or []:
-            if not isinstance(prediction, dict):
-                continue
-            b64_json = prediction.get("bytesBase64Encoded") or prediction.get("imageBytes") or prediction.get("image", {}).get("imageBytes")
-            images.append(
-                ProviderImage(
-                    provider=self.provider,
-                    b64_json=str(b64_json) if b64_json else None,
-                    media_type=prediction.get("mimeType") or "image/png",
-                    revised_prompt=prediction.get("prompt") or prediction.get("revisedPrompt"),
-                    metadata=dict(prediction),
-                )
-            )
         for candidate in payload.get("candidates") or []:
             for part in ((candidate.get("content") or {}).get("parts") or []):
                 if part.get("thought") is True:
@@ -2890,7 +2885,7 @@ class GeminiBatchesClient(BatchesClient):
         return f"{self.base_url}/{path.lstrip('/')}{separator}key={self.api_key}"
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        model = str(body.get("model") or body.get("model_id") or "gemini-2.5-flash")
+        model = str(body.get("model") or body.get("model_id") or "gemini-3.5-flash-lite")
         payload = {key: value for key, value in body.items() if key not in {"model", "model_id"}}
         response = await self.fetch(
             self._url(f"models/{model}:batchGenerateContent"),

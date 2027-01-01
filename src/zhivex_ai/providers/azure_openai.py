@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import json
+import warnings
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from inspect import isawaitable
@@ -380,7 +381,7 @@ def create_azure_openai(
     *,
     api_key: str | None = None,
     endpoint: str | None = None,
-    api_version: str = "2024-10-21",
+    api_version: str | None = None,
     entra_token: str | None = None,
     entra_token_provider: AzureOpenAITokenProvider | None = None,
     fetch: Fetcher | None = None,
@@ -398,6 +399,13 @@ def create_azure_openai(
     if not resolved_endpoint:
         raise ConfigurationError("Missing Azure OpenAI endpoint.")
     # Azure OpenAI v1 uses versionless /openai/v1 endpoints and rejects api-version query params.
+    if api_version is not None:
+        warnings.warn(
+            'create_azure_openai(api_version=...) is deprecated and has no effect: requests use the '
+            'versionless /openai/v1 API. Remove the argument.',
+            DeprecationWarning,
+            stacklevel=2,
+        )
     base_url = f"{resolved_endpoint.rstrip('/')}/openai/v1"
     auth = _AzureOpenAIAuth(
         api_key=resolved_key,

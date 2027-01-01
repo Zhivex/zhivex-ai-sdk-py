@@ -107,6 +107,9 @@ _CLAUDE_52 = ("claude-fable-5-2", "claude-mythos-5-2")
 _CLAUDE_56 = ("claude-opus-5-6", "claude-sonnet-5-6")
 _CLAUDE_56_ADVISORS = ("claude-opus-5", "claude-fable-5", "claude-mythos-5")
 _SCHEMA_ENFORCEMENT_FAILED = "schema_enforcement_failed"
+_ANTHROPIC_VERSION_2026_10_21 = "2026-10-21"
+_DEFAULT_MAX_TOKENS = 1024
+_DEFAULT_THINKING_MAX_TOKENS = 16000
 _ANTHROPIC_THINKING_BLOCK_TYPES = {"thinking", "redacted_thinking"}
 _ANTHROPIC_FILES_BETA = "files-api-2025-04-14"
 _ANTHROPIC_MCP_BETA = "mcp-client-2025-04-04"
@@ -1085,6 +1088,54 @@ def _validate_final_thinking_config(
             )
 
 
+def _default_max_tokens(model_id: str, thinking: dict[str, Any] | None) -> int:
+    """Leave room for thinking, which counts against max_tokens."""
+    thinking = thinking or {}
+    if thinking.get("type") == "enabled":
+        budget = thinking.get("budget_tokens")
+        return max(_DEFAULT_THINKING_MAX_TOKENS, (budget if isinstance(budget, int) else 0) + _DEFAULT_MAX_TOKENS)
+    if thinking.get("type") == "disabled":
+        return _DEFAULT_MAX_TOKENS
+    if thinking or _is_anthropic_adaptive_thinking_model(model_id):
+        return _DEFAULT_THINKING_MAX_TOKENS
+    return _DEFAULT_MAX_TOKENS
+
+
+def _has_user_citations(block: Any) -> bool:
+    if not isinstance(block, dict):
+        return False
+    if block.get("type") == "text":
+        return bool(block.get("citations"))
+    content = block.get("content")
+    return block.get("type") == "search_result" and isinstance(content, list) and any(map(_has_user_citations, content))
+
+
+def _validate_api_version_request(version: str | None, body: dict[str, Any]) -> dict[str, Any]:
+    """Reject request shapes removed by Messages API version 2026-10-21."""
+    if version != _ANTHROPIC_VERSION_2026_10_21:
+        return body
+    hint = f'API version "{version}"'
+    fallback = 'or set anthropic_version="2023-06-01".'
+    removed = [key for key in ("temperature", "top_p", "top_k") if body.get(key) is not None]
+    if removed:
+        raise UnsupportedFeatureError(f'Anthropic {hint} does not accept {", ".join(removed)}. Omit them {fallback}')
+    for message in body.get("messages") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        if message.get("role") == "assistant" and any(
+            isinstance(block, dict) and block.get("type") == "document" for block in content
+        ):
+            raise UnsupportedFeatureError(
+                f"Anthropic {hint} does not accept document blocks in assistant messages. Send them in a user message {fallback}"
+            )
+        if message.get("role") == "user" and any(map(_has_user_citations, content)):
+            raise UnsupportedFeatureError(
+                f"Anthropic {hint} does not accept citations on user text blocks. Remove them {fallback}"
+            )
+    return body
+
+
 def _validate_model_specific_tools(model_id: str, tools: list[dict[str, Any]] | None) -> None:
     normalized = model_id.strip().lower()
     if _uses_current_claude_contract(normalized):
@@ -1557,7 +1608,7 @@ class AnthropicCountTokensClient(_AnthropicBase, CountTokensClient):
             mcp_servers=_extract_mcp_servers_from_tools(tools),
         )
         _validate_model_specific_tools(model_id, body_tools)
-        body = drop_none(
+        body = _validate_api_version_request(self.anthropic_version, drop_none(
             {
                 "model": model_id,
                 "system": _system_prompt_from_messages(built_messages, model_id),
@@ -1565,7 +1616,7 @@ class AnthropicCountTokensClient(_AnthropicBase, CountTokensClient):
                 "tools": body_tools,
                 **extracted_options,
             }
-        )
+        ))
         response = await with_retry(
             lambda: self.fetch(
                 f"{self.base_url}/messages/count_tokens",
@@ -1674,7 +1725,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
         thinking, provider_options = _merge_thinking_config(_map_reasoning(input, self.model_id), provider_options)
         _validate_final_thinking_config(self.model_id, thinking, output_config)
         manual_extended_thinking = bool(thinking and thinking.get("type") == "enabled")
-        body = drop_none(
+        body = _validate_api_version_request(self.anthropic_version, drop_none(
             {
                 "model": self.model_id,
                 "system": _system_prompt_from_messages(input.messages, self.model_id),
@@ -1686,12 +1737,12 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                     model_id=self.model_id,
                 ),
                 "temperature": input.temperature,
-                "max_tokens": input.max_tokens or 1024,
+                "max_tokens": input.max_tokens or _default_max_tokens(self.model_id, thinking),
                 "output_config": output_config,
                 **provider_options,
                 "thinking": thinking,
             }
-        )
+        ))
         response = await with_retry(
             lambda: self.fetch(
                 f"{self.base_url}/messages",
@@ -1764,7 +1815,7 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                         mcp_beta=mcp_beta,
                     )
                 ),
-                json_body=drop_none(
+                json_body=_validate_api_version_request(self.anthropic_version, drop_none(
                     {
                         "model": self.model_id,
                         "system": _system_prompt_from_messages(input.messages, self.model_id),
@@ -1776,13 +1827,13 @@ class AnthropicLanguageModel(_AnthropicBase, LanguageModel):
                             model_id=self.model_id,
                         ),
                         "temperature": input.temperature,
-                        "max_tokens": input.max_tokens or 1024,
+                        "max_tokens": input.max_tokens or _default_max_tokens(self.model_id, thinking),
                         "stream": True,
                         "output_config": output_config,
                         **provider_options,
                         "thinking": thinking,
                     }
-                ),
+                )),
                 timeout_ms=input.timeout_ms,
                 stream=True,
             ),
@@ -1979,19 +2030,19 @@ class AnthropicGroundedLanguageModel(_AnthropicBase, GroundedLanguageModel):
                         mcp_beta=mcp_beta,
                     )
                 ),
-                json_body=drop_none(
+                json_body=_validate_api_version_request(self.anthropic_version, drop_none(
                     {
                         "model": self.model_id,
                         "system": _system_prompt_from_messages(input.messages, self.model_id),
                         "messages": _map_messages(input.messages, self.model_id),
                         "tools": body_tools,
                         "temperature": input.temperature,
-                        "max_tokens": input.max_tokens or 1024,
+                        "max_tokens": input.max_tokens or _default_max_tokens(self.model_id, thinking),
                         "output_config": output_config,
                         **remaining_options,
                         "thinking": thinking,
                     }
-                ),
+                )),
                 timeout_ms=input.timeout_ms,
             ),
             max_retries=input.max_retries or 0,
@@ -2021,6 +2072,7 @@ class _ValidatedAnthropicMessagesClient(AnthropicMessagesClient):
 
     async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
         model_id = str(body.get("model") or "")
+        _validate_api_version_request(self.headers.get("anthropic-version"), body)
         if not _uses_current_claude_contract(model_id):
             return await super().create(body, options)
         _validate_model_tool_choice(model_id, body.get("tool_choice"))
