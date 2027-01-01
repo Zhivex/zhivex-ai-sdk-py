@@ -92,7 +92,7 @@ The streaming example adapts those helpers into `fastapi.responses.StreamingResp
 
 `stream_text(...)` returns before the provider responds. `to_text_stream(...)` and the body of `to_text_stream_response(...)` raise the original error when a text, object, agent or gateway stream fails. The example waits for the first chunk inside the handler, so an early failure becomes an HTTP error. A later failure aborts the connection. Use `to_ui_message_stream_response(...)` when clients need an in-band error event.
 
-`to_sse_stream(result.event_stream())` encodes error events with the exception class and a generic `message`, plus `status` and `retryable` for `ProviderHTTPError`. Log the full error on the server through `collect()` or `on_event`.
+`to_sse_stream(result.event_stream())` encodes error events with the exception class and a generic `message`, plus `status` and `retryable` for `ProviderHTTPError` and `retryable` for `ProviderConnectionError` and `ProviderResponseError`. Log the full error on the server through `collect()` or `on_event`.
 
 A provider stream that ends without its terminal event raises `ParseError`. Adapters that already rejected truncated streams keep their earlier error types.
 

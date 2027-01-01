@@ -7,7 +7,7 @@ from typing import Any
 
 from ._http import ResponseLike
 from ._streaming import OwnedStream
-from .errors import ParseError, ProviderHTTPError, _response_headers
+from .errors import ParseError, ProviderConnectionError, ProviderHTTPError, ProviderResponseError, _response_headers
 from .types import UIMessage, UIMessageChunk
 from .ui import (
     deserialize_ui_message,
@@ -72,9 +72,13 @@ async def _parse_sse_events(lines: AsyncIterable[str], *, max_event_bytes: int =
 
 def _serialize_sse_error(error: BaseException) -> dict[str, Any]:
     # SSE payloads reach end users, so exception text and provider bodies stay server-side.
-    payload: dict[str, Any] = {"type": type(error).__name__, "message": "Stream failed."}
+    # Report the public class for private compatibility subclasses.
+    public = next((cls for cls in type(error).__mro__ if not cls.__name__.startswith("_")), type(error))
+    payload: dict[str, Any] = {"type": public.__name__, "message": "Stream failed."}
     if isinstance(error, ProviderHTTPError):
         payload.update(status=error.status, retryable=error.retryable)
+    elif isinstance(error, (ProviderConnectionError, ProviderResponseError)):
+        payload["retryable"] = error.retryable
     return payload
 
 
