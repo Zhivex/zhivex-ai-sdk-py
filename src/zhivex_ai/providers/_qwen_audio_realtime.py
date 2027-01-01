@@ -125,7 +125,8 @@ class QwenAudioRealtimeSession(_QwenVoiceSession):
         await self.send_native({"type": "response.cancel"})
 
     async def send_audio(self, frame: AudioFrame) -> None:
-        await self.send_native({"type": "input_audio_buffer.append", "audio": _b64(pcm_frame(frame, 16000))})
+        if frame.data or not (frame.is_final and self._manual):
+            await self.send_native({"type": "input_audio_buffer.append", "audio": _b64(pcm_frame(frame, 16000))})
         if frame.is_final and self._manual:
             await self.send_native({"type": "input_audio_buffer.commit"})
             await self._respond()
