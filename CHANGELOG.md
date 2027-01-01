@@ -54,6 +54,7 @@ Related documents:
 
 ### Fixed
 
+- Claude 5.6 streams keep hidden structured-output text blocks in the same form as `generate(...)`, so redaction policies cover them.
 - `to_sse_stream(...)` reports `retryable` for `ProviderConnectionError` and `ProviderResponseError` and names the public class of private error subclasses.
 - Gateway structured output calls now record refusals and content filters as `provider_refusal`, and `stream_object(...)` falls back on them when `fallback_on_refusal=True`.
 - Updated the development-only `docutils` lock entry from 0.23 to 0.23.2 to fix CVE-2026-144963 and CVE-2026-144966 and restore `make security-check`.

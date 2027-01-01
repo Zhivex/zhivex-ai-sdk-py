@@ -1639,8 +1639,9 @@ async def _gate_later_claude_stream(
                 if structured and isinstance(item, StreamTextDeltaEvent) and (
                     index != last_text or reason == _SCHEMA_ENFORCEMENT_FAILED
                 ):
-                    yield StreamProviderDataEvent(provider="anthropic", data={
-                        "type": "raw_content_block", "block": {"type": "text", "text": item.text_delta},
+                    # Same shape as generate(), so redaction covers the hidden text.
+                    yield StreamTextDeltaEvent(text_delta="", provider_metadata={
+                        "anthropic_raw_block": {"type": "text", "text": item.text_delta},
                     })
                     continue
                 yield item
