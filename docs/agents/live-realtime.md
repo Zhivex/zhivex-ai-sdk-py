@@ -128,5 +128,5 @@ these notifications to manage connections; the runtime does not reconnect or
 replay external effects automatically.
 
 The [September compatibility report](../releases/2026-09-18-realtime-stable-candidate.md)
-documents the original Stable proposal. The [0.31.0 release checks](../releases/0.31.0.md#verification-and-publication)
+documents the original Stable proposal. The [0.32.0 release checks](../releases/0.32.0.md#verification-and-publication)
 covered text and agent operations. Realtime provider sessions require separate validation.

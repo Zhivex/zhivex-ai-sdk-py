@@ -27,7 +27,7 @@ These areas define the Python product boundary and the path toward GA.
 | Grounded text | Yes | Yes | Yes | provider-dependent | stable |
 | Gateway fallback | Yes | Yes | Yes | provider-dependent | stable |
 | Tier-1 provider adapters | Yes | Yes | Yes | optional | stable provider story |
-| Meta Model API adapter | Yes: Stable `create_meta` + Standard `muse-spark-1.2` portable text/tools; native extras remain Beta | Yes | Yes | opt-in path; release certification pending exact artifact evidence | stable tier-1 scope with beta native extras |
+| Meta Model API adapter | Yes: Stable `create_meta` + Standard `muse-spark-1.2` portable text/tools; native extras remain Beta | Yes | Yes | opt-in path; five Standard operations passed on the [0.32.0 wheel](releases/0.32.0.md#verification-and-publication) | stable tier-1 scope with beta native extras |
 | Agent core runtime | Yes | Yes | Yes | provider-dependent | stable |
 | Typed agent DX (deps, outputs, hooks, middleware) | Yes | Yes | Yes | provider-dependent | stable |
 | Agent run stores and replay | Yes | Yes | Yes | N/A | Stable for Postgres/run-state/replay and local stores within documented deployment limits |

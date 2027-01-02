@@ -19,9 +19,12 @@ Related documents:
 
 ## Unreleased
 
-## 0.32.0 — Unreleased
+## 0.32.0 — 2027-01-02
 
-See the [upgrade guidance](docs/releases/0.32.0.md#upgrading) before moving from 0.31.0.
+Published on [PyPI](https://pypi.org/project/zhivex-ai-sdk/0.32.0/) from
+[`v0.32.0`](https://github.com/Zhivex/zhivex-ai-sdk-py/tree/v0.32.0).
+See the [upgrade guidance](docs/releases/0.32.0.md#upgrading) before moving from 0.31.0 and the
+[release workflow](https://github.com/Zhivex/zhivex-ai-sdk-py/actions/runs/53229182967).
 
 ### Added
 
