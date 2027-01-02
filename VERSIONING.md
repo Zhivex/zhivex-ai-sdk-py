@@ -89,6 +89,9 @@ The package root is a compatibility aggregator for the current Beta release line
 - `zhivex_ai.decisions`
 - `zhivex_ai.workflows`
 - `zhivex_ai.integrations.protocols`
+- `zhivex_ai.integrations.responses`
+- `zhivex_ai.beta.*`
+- `zhivex_ai.live`
 - `zhivex_ai.experimental`
 
 Existing top-level imports keep their documented stability level. Recommending a focused namespace is not a removal or promotion. New Beta or Experimental symbols should not be added to the package root by default; adding one requires an explicit compatibility rationale, stability-manifest entry, changelog coverage, documentation, and contract tests.
@@ -239,3 +242,7 @@ OpenRouter speech for dedicated TTS models now uses `/audio/speech` and defaults
 - OpenAI, Azure OpenAI, OpenRouter, Meta, Qwen, vLLM and Ollama replay reasoning from earlier turns, which adds input tokens. Drop reasoning parts from history to avoid that.
 - On GPT-6.2 and later, `system` travels as a `developer` message. Set `provider_options["instructions"]` on a native model to keep the top-level field.
 - Meta Muse tool loops use stateless Responses. Set `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions.
+
+## Focused Beta namespaces
+
+The `zhivex_ai.beta` submodules re-export the Beta root exports that had no focused namespace. They return the same objects, change no stability level, and leave every root import working without warnings. [STABILITY.md](./STABILITY.md) lists the recommended namespace for each export, generated from `src/zhivex_ai/api_stability.py`.

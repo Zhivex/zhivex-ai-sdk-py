@@ -21,6 +21,8 @@ Related documents:
 
 ### Added
 
+- Added an offline quickstart, `examples/agents/quickstart_offline.py`, and a CI check that rejects retired or deprecated models in examples.
+- Added `zhivex_ai.beta` namespaces for the Beta root exports that had no focused import path. Root imports keep working. `STABILITY.md` export lists are now generated from `src/zhivex_ai/api_stability.py`.
 - Added a weekly [catalog drift check](docs/providers/catalog-refresh.md#upstream-drift-checks) that compares the catalog with OpenRouter, the Anthropic Models API and the TypeScript SDK catalog.
 - Added 48 optional [per-model certification targets](docs/PROVIDER_CERTIFICATION.md#per-model-targets) for recently reviewed language models, including OpenRouter and Ollama.
 - Added [30 catalog entries](docs/MODEL_REFRESH_2027_01_01.md#catalog-completion) for OpenAI, Gemini, Vertex, Qwen, OpenRouter and Ollama, and completed prices and token limits for existing OpenAI, Anthropic, Gemini, Kimi, DeepSeek and Qwen entries. Gemini 4 schedules its January 12, 2027 cache-write rate.
@@ -66,6 +68,7 @@ Related documents:
 
 ### Changed
 
+- Shortened `README.md` and moved longer recipes to `docs/guides/`. [docs/OPERATIONS.md](docs/OPERATIONS.md) now consolidates `PRODUCTION_APIS.md` and `docs/PRODUCTION.md`, which link to it.
 - Retired `kimi-k2`, `kimi-k2.5` and `moonshot-v1-*` and deprecated Gemini `gemini-3.1-flash-image` in favor of `gemini-nano-banana-3`. Gateways using the default catalog skip the retired Kimi IDs and now have costs for more routes, including `gpt-6-astra`, Kimi K3 and DeepSeek.
 - The gateway retries streams that end without a terminal event before any output is committed, matching dropped connections, and records them as `transport_error`.
 - Package metadata now declares the MIT license as a PEP 639 SPDX expression (`License-Expression: MIT`) and omits the deprecated license classifier. The license terms are unchanged.
@@ -121,6 +124,7 @@ Related documents:
 
 ### Fixed
 
+- Corrected the Gemini TTS migration deadline to January 30, 2027, updated documentation portal links, and replaced outdated model IDs in examples.
 - `observer=` on `generate_object(...)` and `stream_object(...)` opens a `zhivex.generate_object` or `zhivex.stream_object` span that fails on JSON parsing and schema validation errors.
 - `to_ui_message_stream(...)` emits an error chunk when a `stream_object(...)` result fails JSON parsing or schema validation.
 - Middleware now treats a stream that ends without a finish event as a `ParseError` failure, so telemetry reports `generate-error` and the circuit breaker counts it. The cache middleware also skips results with `finish_reason="error"`.

@@ -58,7 +58,7 @@ def _resolve_model_factory() -> tuple[Callable[[str], object], str, str]:
         if not api_key:
             raise RuntimeError("Set OPENAI_API_KEY to use PROVIDER=openai.")
         factory = create_openai(api_key=api_key)
-        return factory, provider, model or "gpt-5.4-nano"
+        return factory, provider, model or "gpt-6-luna"
 
     if provider == "gemini":
         api_key = os.getenv("GOOGLE_API_KEY")

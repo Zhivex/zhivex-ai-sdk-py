@@ -31,7 +31,9 @@ The repository also contains extension areas for teams that need them. They do n
 - `zhivex_ai.model_profiles`: Beta per-model capability and base model declarations
 - `zhivex_ai.decisions`: Beta cross-provider classification and scoring
 - `zhivex_ai.workflows`: declarative workflows, durable graphs, checkpoints, leases, and external-engine adapter contracts
-- `zhivex_ai.integrations.protocols`: A2A, AG-UI, and Responses-compatible hosting adapters
+- `zhivex_ai.integrations.protocols`: A2A and AG-UI adapters
+- `zhivex_ai.integrations.responses`: Responses-compatible hosting adapters
+- `zhivex_ai.beta.*`: Beta agent extensions, audio, foundation helpers, middleware, model metadata, native tools, observability, packaged skills, and UI messages
 - `zhivex_ai.live`: Stable normalized realtime and live-agent contracts
 - `zhivex_ai.experimental`: provider-native live and non-portable provider experiments
 

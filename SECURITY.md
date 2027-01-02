@@ -19,7 +19,7 @@ Use the repository private advisory flow or the maintainer security channel used
 
 ## HTTP Exposure
 
-- `parse_ui_message_request(...)` and the UI message converters reject client-supplied `system` messages. Keep conversation history on the server when clients are untrusted; see [client-supplied UI messages](./PRODUCTION_APIS.md#client-supplied-ui-messages).
+- `parse_ui_message_request(...)` and the UI message converters reject client-supplied `system` messages. Keep conversation history on the server when clients are untrusted; see [client-supplied UI messages](./docs/OPERATIONS.md#client-supplied-ui-messages).
 - UI message streams send a generic error message. Return only client-safe text from `error_mapper`.
 - `zhivex serve` binds to loopback by default. Other hosts require a bearer token in `ZHIVEX_SERVE_TOKEN` or the explicit `--allow-unauthenticated` flag.
 
@@ -96,6 +96,5 @@ The SDK helps identify and gate these paths with approval policies, redaction po
 
 ## Related Guides
 
-- [docs/PRODUCTION.md](./docs/PRODUCTION.md)
 - [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md)
 - [docs/OPERATIONS.md](./docs/OPERATIONS.md)

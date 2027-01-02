@@ -67,7 +67,7 @@ For exact-artifact certification, `ZHIVEX_SMOKE_PORTABLE_CERTIFICATION=1` execut
 | Meta Model API | `MODEL_API_KEY`, `ZHIVEX_SMOKE_META_MODEL=muse-spark-1.2`; optional `META_BASE_URL` or `ZHIVEX_SMOKE_META_BASE_URL` |
 | vLLM | `ZHIVEX_SMOKE_VLLM_MODEL`; optional `ZHIVEX_SMOKE_VLLM_BASE_URL`, `ZHIVEX_SMOKE_VLLM_API_KEY` or `VLLM_API_KEY` |
 
-Optional Google media smoke checks are gated behind `ZHIVEX_SMOKE_GOOGLE_MEDIA=1` plus the relevant Gemini or Vertex image/video/media model IDs, such as `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3.5-live-translate-preview`, Vertex `veo-3.1-generate-001`, Vertex `veo-3.1-fast-generate-001`, `lyria-3-pro-preview`, or `lyria-3-clip-preview`.
+Optional Google media smoke checks are gated behind `ZHIVEX_SMOKE_GOOGLE_MEDIA=1` plus the relevant Gemini or Vertex image/video/media model IDs, such as `gemini-3.1-flash-lite-image`, Vertex `gemini-3.1-flash-image`, `gemini-3.5-live-translate-preview`, Vertex `veo-3.1-generate-001`, Vertex `veo-3.1-fast-generate-001`, `lyria-3-pro-preview`, or `lyria-3-clip-preview`.
 
 ## Focused Example
 

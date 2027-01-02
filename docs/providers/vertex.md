@@ -831,23 +831,19 @@ This is Beta SDK support for an upstream Preview model, with integration-only
 baseline evidence. Long sessions, reconnect/resumption, vocabulary accuracy,
 multiple languages and production load remain unverified.
 
-### Gemini Omni 1.1 Flash Preview on Vertex
+### Gemini Omni Flash on Vertex
 
-Vertex uses the distinct Preview ID `gemini-omni-1.1-flash-preview` and
-`native.interactions()`. Do not substitute the Developer API GA ID or call Veo's
-`predictLongRunning` protocol for this model.
+`gemini-omni-1.1-flash-preview` is deprecated. Use `gemini-omni-1.2-flash` with
+`location="global"`. Omni models use the Interactions API; see
+[Omni video](media.md#omni-video) for options.
 
 ```python
-from zhivex_ai.types import RetryOptions
-
-result = await vertex.native.interactions().create({
-    "model": "gemini-omni-1.1-flash-preview",
-    "store": False,
-    "background": False,
-    "input": [{"type": "text", "text": "A blue ball rolls across a white floor."}],
-    "response_format": [{"type": "video", "duration": "3s", "resolution": "360p"}],
-    "generation_config": {"video_config": {"task": "text_to_video"}},
-}, RetryOptions(timeout_ms=230000, max_retries=0))
+videos = vertex.native.videos()
+job = await videos.generate(
+    prompt="A blue ball rolls across a white floor.",
+    model="gemini-omni-1.2-flash",
+    config={"duration": 3, "resolution": "360p", "task": "text_to_video"},
+)
 ```
 
 [Google's protocol reference](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/generate-videos-from-text).

@@ -218,6 +218,7 @@ class ReleaseArtifactToolingTests(TestCase):
         for namespace in [
             "zhivex_ai.evals",
             "zhivex_ai.decisions",
+            "zhivex_ai.beta.models",
             "zhivex_ai.experimental",
             "zhivex_ai.integrations.protocols",
             "zhivex_ai.integrations.responses",

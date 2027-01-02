@@ -1,7 +1,7 @@
 PYTHON := .venv/bin/python
 RELEASE_ARTIFACT_FLAGS ?=
 
-.PHONY: dev test test-contract test-architecture test-provider-contracts test-agent-contracts test-core test-providers test-examples test-agents test-evals test-docs test-release test-cov lint typecheck public-stub-check smoke smoke-agents compile lock-check catalog-freshness-check catalog-drift-check certification-check support-matrix-check security-check check build release-install-check release-evidence release-metadata-check release-check clean
+.PHONY: dev test test-contract test-architecture test-provider-contracts test-agent-contracts test-core test-providers test-examples test-agents test-evals test-docs test-release test-cov lint typecheck public-stub-check smoke smoke-agents compile lock-check catalog-freshness-check catalog-drift-check certification-check support-matrix-check stability-docs-check example-models-check security-check check build release-install-check release-evidence release-metadata-check release-check clean
 
 dev:
 	uv sync --locked --all-extras
@@ -28,7 +28,7 @@ test-providers:
 	$(PYTHON) -m pytest tests/test_openai_provider.py tests/test_anthropic_provider.py tests/test_azure_openai_provider.py tests/test_gemini_provider.py tests/test_vllm_provider.py tests/test_bedrock_provider.py tests/test_deepseek_provider.py tests/test_kimi_provider.py tests/test_meta_provider.py tests/test_ollama_provider.py tests/test_qwen_provider.py tests/test_qwen_omni.py tests/test_qwen_realtime.py tests/test_hosted_tools.py tests/test_realtime.py -q
 
 test-examples:
-	$(PYTHON) -m pytest tests/test_small_business_loan_example.py tests/test_hr_candidate_selection_example.py tests/test_workflow_examples.py tests/test_operations_hardening_example.py tests/test_production_examples.py -q
+	$(PYTHON) -m pytest tests/test_small_business_loan_example.py tests/test_hr_candidate_selection_example.py tests/test_workflow_examples.py tests/test_operations_hardening_example.py tests/test_production_examples.py tests/test_docs_contracts.py -q
 
 test-agents:
 	$(PYTHON) -m pytest tests/test_gpt_live.py tests/test_gpt_live_certification.py tests/test_realtime.py tests/test_agent.py tests/test_agent_dx.py tests/test_agent_extensions.py tests/test_agent_persistence_compatibility.py tests/test_local_store_stable_contract.py tests/test_agent_evaluation.py tests/test_agent_safety_runtime.py tests/test_tool_dx_guardrails.py tests/test_tool_timeout_safety.py tests/test_postgres_agent_runtime.py tests/test_platform_parity.py tests/test_protocols.py tests/test_responses_host.py tests/test_workflow.py tests/test_workflow_graph.py tests/test_workflow_state.py tests/test_workflow_adapters.py tests/test_skills.py tests/test_skill_packages.py tests/contracts/test_agent_runtime_contracts.py -q
@@ -37,7 +37,7 @@ test-evals:
 	$(PYTHON) -m pytest tests/test_agent_evaluation.py tests/test_cli.py -q
 
 test-docs:
-	$(PYTHON) -m pytest tests/test_docs_onboarding.py tests/test_operations_docs.py -q
+	$(PYTHON) -m pytest tests/test_docs_onboarding.py tests/test_operations_docs.py tests/test_docs_contracts.py -q
 
 test-release:
 	$(PYTHON) -m pytest tests/test_release_artifacts.py tests/test_release_artifacts_architecture.py tests/test_live_smoke.py tests/test_provider_certification.py -q
@@ -76,6 +76,12 @@ certification-check:
 support-matrix-check:
 	$(PYTHON) scripts/generate_support_matrix.py --check-docs
 
+stability-docs-check:
+	$(PYTHON) scripts/generate_stability_docs.py --check
+
+example-models-check:
+	$(PYTHON) scripts/check_example_models.py
+
 security-check:
 	$(PYTHON) -m pip check
 	$(PYTHON) scripts/audit_dependencies.py
@@ -84,7 +90,7 @@ security-check:
 lock-check:
 	uv lock --check
 
-check: lock-check compile lint typecheck test-architecture certification-check support-matrix-check test-cov
+check: lock-check compile lint typecheck test-architecture certification-check support-matrix-check stability-docs-check example-models-check test-cov
 
 build:
 	rm -rf dist build

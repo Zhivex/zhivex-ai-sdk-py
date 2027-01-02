@@ -6,7 +6,6 @@ Related examples:
 
 - `examples/integrations/observability.py`
 - `examples/integrations/operations_hardening.py`
-- [../PRODUCTION_APIS.md](../PRODUCTION_APIS.md)
 - [../STABILITY.md](../STABILITY.md)
 - [AGENTS.md](./AGENTS.md)
 - [OPERATIONS.md](./OPERATIONS.md)

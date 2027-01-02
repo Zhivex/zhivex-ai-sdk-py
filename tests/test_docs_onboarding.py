@@ -14,6 +14,15 @@ class DocsOnboardingTests(TestCase):
     def test_examples_use_only_documented_public_namespaces(self) -> None:
         focused_namespaces = {
             "zhivex_ai.live",
+            "zhivex_ai.beta.agents",
+            "zhivex_ai.beta.audio",
+            "zhivex_ai.beta.foundation",
+            "zhivex_ai.beta.middleware",
+            "zhivex_ai.beta.models",
+            "zhivex_ai.beta.native",
+            "zhivex_ai.beta.observability",
+            "zhivex_ai.beta.skills",
+            "zhivex_ai.beta.ui",
             "zhivex_ai.evals",
             "zhivex_ai.experimental",
             "zhivex_ai.experimental.providers",
@@ -61,7 +70,7 @@ class DocsOnboardingTests(TestCase):
             "docs/TROUBLESHOOTING.md",
             "docs/PARITY_MATRIX.md",
             "docs/SCOPE.md",
-            "PRODUCTION_APIS.md",
+            "docs/OPERATIONS.md",
             "CONTRIBUTING.md",
             ".env.example",
         ]
@@ -138,7 +147,7 @@ class DocsOnboardingTests(TestCase):
 
     def test_filesystem_mcp_examples_are_pinned_scoped_and_policy_gated(self) -> None:
         sources = [
-            (ROOT / "README.md").read_text("utf-8"),
+            (ROOT / "docs/guides/agents.md").read_text("utf-8"),
             (ROOT / "examples/agents/mcp_tools.py").read_text("utf-8"),
         ]
 

@@ -16,7 +16,7 @@ This folder contains runnable Python examples for the core agent journey and the
 - `dev/`: provider-specific smoke tests used while iterating locally.
 - Tier-1 providers: `text/tier1_providers.py` runs the portable text path for whichever tier-1 provider credentials and `ZHIVEX_EXAMPLE_*_MODEL` values are configured. Set `ZHIVEX_EXAMPLE_AZURE_OPENAI_BASE_MODEL` to map a custom Azure deployment through the Beta `zhivex_ai.model_profiles` API.
 
-Focused extension APIs are imported from `zhivex_ai.workflows`, `zhivex_ai.evals`, `zhivex_ai.integrations`, and `zhivex_ai.experimental`. Top-level imports remain available for compatibility.
+Focused extension APIs are imported from `zhivex_ai.workflows`, `zhivex_ai.evals`, `zhivex_ai.integrations`, `zhivex_ai.beta`, and `zhivex_ai.experimental`. Top-level imports remain available for compatibility.
 
 ## Live Smoke
 
@@ -30,7 +30,7 @@ export ZHIVEX_SMOKE_AZURE_OPENAI_MODEL=your-azure-openai-deployment
 export ZHIVEX_SMOKE_VERTEX_MODEL=your-vertex-model
 export ZHIVEX_SMOKE_QWEN_MODEL=qwen3.8-max
 export ZHIVEX_SMOKE_KIMI_MODEL=your-kimi-model
-export ZHIVEX_SMOKE_DEEPSEEK_MODEL=deepseek-v4-flash
+export ZHIVEX_SMOKE_DEEPSEEK_MODEL=deepseek-flash
 export ZHIVEX_SMOKE_META_MODEL=muse-spark-1.2
 export ZHIVEX_SMOKE_OLLAMA_MODEL=your-local-ollama-model
 export ZHIVEX_SMOKE_VLLM_MODEL=your-local-vllm-model
@@ -39,11 +39,13 @@ make smoke
 ```
 
 It only runs providers that have the required credentials and model IDs in the environment. You can restrict the run with `ZHIVEX_SMOKE_PROVIDERS=openai,anthropic,azure-openai,gemini,vertex,qwen,kimi,deepseek,meta,vllm`.
-Optional Gemini/Vertex media smoke checks are gated behind `ZHIVEX_SMOKE_GOOGLE_MEDIA=1` plus the matching image, video, or media model ID environment variable, such as `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, Vertex `veo-3.1-generate-001`, Vertex `veo-3.1-fast-generate-001`, `lyria-3-pro-preview`, or `lyria-3-clip-preview`.
+Optional Gemini/Vertex media smoke checks are gated behind `ZHIVEX_SMOKE_GOOGLE_MEDIA=1` plus the matching image, video, or media model ID environment variable, such as `gemini-3.1-flash-lite-image`, Vertex `gemini-3.1-flash-image`, Vertex `veo-3.1-generate-001`, Vertex `veo-3.1-fast-generate-001`, `lyria-3-pro-preview`, or `lyria-3-clip-preview`.
 Ollama uses `http://localhost:11434/v1` by default for smoke runs and can be pointed elsewhere with `ZHIVEX_SMOKE_OLLAMA_BASE_URL`.
 vLLM uses `http://localhost:8000/v1` by default and can be pointed elsewhere with `ZHIVEX_SMOKE_VLLM_BASE_URL` and `ZHIVEX_SMOKE_VLLM_API_KEY`.
 Qwen uses `DASHSCOPE_API_KEY` or `QWEN_API_KEY`; optional checks are enabled by `ZHIVEX_SMOKE_QWEN_EMBEDDING_MODEL`, `ZHIVEX_SMOKE_QWEN_ASR_MODEL` plus `ZHIVEX_SMOKE_QWEN_ASR_AUDIO_PATH`, and `ZHIVEX_SMOKE_QWEN_TTS_MODEL`.
 Meta uses `MODEL_API_KEY` plus an explicit `ZHIVEX_SMOKE_META_MODEL`; `muse-spark-1.2` Standard remains the recommended Tier-1 target for sensitive data. Both 0.32.0 publication workflows require Standard. Meta retired the Contributor API route.
+
+It only runs providers that have the required credentials and model IDs configured, and you can scope it with `ZHIVEX_SMOKE_PROVIDERS=openai,anthropic,azure-openai,gemini,vertex,qwen,kimi,deepseek,meta,vllm`. Run `ZHIVEX_SMOKE_PROVIDERS=openai make smoke-agents` for the strict agent-first gate: every explicitly selected provider must execute its generation smoke and a real `run_agent(...)` loop that calls a local nonce-validation tool exactly once, consumes its result, and finishes successfully. Without a selector, strict mode keeps the local-development rule that at least one configured provider must execute. `ZHIVEX_SMOKE_PORTABLE_CERTIFICATION=1` executes streaming and structured output with synthetic markers; vLLM also executes portable retrieval, while Qwen, Kimi, and DeepSeek record retrieval as unsupported rather than successful. Secret values, authenticated URLs, paths, query strings, prompts, and model responses are excluded from retained evidence; protected certification logs use allowlisted diagnostic codes. PyPI and TestPyPI publication additionally require the protected `release-smoke` GitHub environment; its configured provider subset runs from the exact verified wheel before the Trusted Publisher job can start. The separate manual `Tier-1 provider certification` workflow covers both cohorts one target at a time from the exact published wheel: HU7 (OpenAI, Anthropic, Azure OpenAI, Gemini, Vertex) and HU8 (Qwen, Kimi, DeepSeek, Meta Standard, vLLM). Missing credentials or deployments are retained as explicit blockers and do not remove providers from Tier-1 or invalidate successful targets. The 0.32.0 release policy pins `gpt-6-luna` and Standard `muse-spark-1.2` for synthetic canaries. Earlier Contributor evidence cannot certify Standard. Local HU8 exact-wheel results remain integration evidence until the protected workflow runs. Tier-1 setup details live in [docs/providers/tier-1.md](../docs/providers/tier-1.md), and the evidence contract lives in [docs/PROVIDER_CERTIFICATION.md](../docs/PROVIDER_CERTIFICATION.md). Optional Google media smoke checks are gated behind `ZHIVEX_SMOKE_GOOGLE_MEDIA=1` and model IDs such as `ZHIVEX_SMOKE_GEMINI_IMAGE_MODEL`, `ZHIVEX_SMOKE_GEMINI_VIDEO_MODEL`, `ZHIVEX_SMOKE_GEMINI_MEDIA_MODEL`, `ZHIVEX_SMOKE_VERTEX_IMAGE_MODEL`, `ZHIVEX_SMOKE_VERTEX_VIDEO_MODEL`, and `ZHIVEX_SMOKE_VERTEX_MEDIA_MODEL`. Ollama smoke runs default to `http://localhost:11434/v1` and can be redirected with `ZHIVEX_SMOKE_OLLAMA_BASE_URL`. Qwen smoke uses `DASHSCOPE_API_KEY` or `QWEN_API_KEY`, supports `ZHIVEX_SMOKE_QWEN_BASE_URL` and `ZHIVEX_SMOKE_QWEN_RESPONSES_BASE_URL` overrides, and can optionally validate embeddings, ASR, and TTS with `ZHIVEX_SMOKE_QWEN_EMBEDDING_MODEL`, `ZHIVEX_SMOKE_QWEN_ASR_MODEL` plus `ZHIVEX_SMOKE_QWEN_ASR_AUDIO_PATH`, and `ZHIVEX_SMOKE_QWEN_TTS_MODEL`. Kimi smoke uses `MOONSHOT_API_KEY` or `KIMI_API_KEY`, with optional `MOONSHOT_BASE_URL` or `ZHIVEX_SMOKE_KIMI_BASE_URL`. DeepSeek smoke uses `DEEPSEEK_API_KEY` and `ZHIVEX_SMOKE_DEEPSEEK_MODEL`, with optional `DEEPSEEK_BASE_URL` or `ZHIVEX_SMOKE_DEEPSEEK_BASE_URL`. Meta smoke uses `MODEL_API_KEY` and an explicit `ZHIVEX_SMOKE_META_MODEL`; use `muse-spark-1.2` Standard for sensitive smoke data and do not infer formal certification until that exact protected run is recorded.
 
 If a realtime example fails on macOS with `ssl.SSLCertVerificationError: CERTIFICATE_VERIFY_FAILED`, that usually means the local Python install is missing CA roots. You can work around it per-command with:
 
@@ -76,9 +78,10 @@ The FastAPI examples also require:
 pip install "zhivex-ai-sdk[api]"
 ```
 
-Suggested core path if you are new to the SDK:
+Suggested core path if you are new to the SDK. The first example runs offline; CI rejects examples that use retired or deprecated catalog models (`make example-models-check`):
 
 ```bash
+.venv/bin/python examples/agents/quickstart_offline.py
 .venv/bin/python examples/agents/quickstart_agent.py
 .venv/bin/python examples/agents/agent_basic.py
 .venv/bin/python examples/agents/typed_agent.py
@@ -145,6 +148,7 @@ Experimental realtime example:
 ### Agents
 
 ```bash
+.venv/bin/python examples/agents/quickstart_offline.py
 .venv/bin/python examples/agents/quickstart_agent.py
 .venv/bin/python examples/agents/agent_basic.py
 .venv/bin/python examples/agents/typed_agent.py
@@ -237,6 +241,7 @@ uvicorn examples.production.fastapi_agent_api:app --reload
 
 | Example | Mode | Requirements | Command | Verification |
 | --- | --- | --- | --- | --- |
+| `agents/quickstart_offline.py` | offline | dev env | `.venv/bin/python examples/agents/quickstart_offline.py` | `make test-examples` |
 | `agents/quickstart_agent.py` | live | `OPENAI_API_KEY` | `.venv/bin/python examples/agents/quickstart_agent.py` | `ZHIVEX_SMOKE_PROVIDERS=openai ZHIVEX_SMOKE_AGENTS=1 make smoke` |
 | `agents/durable_graph_workflow.py` | offline | dev env | `.venv/bin/python examples/agents/durable_graph_workflow.py` | `make test-examples` |
 | `agents/structured_workflow_outputs.py` | offline | dev env | `.venv/bin/python examples/agents/structured_workflow_outputs.py` | `make test-examples` |

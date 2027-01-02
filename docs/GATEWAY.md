@@ -168,4 +168,4 @@ For production APIs:
 - keep fallback order explicit and reviewed
 - prefer tier-1 providers for long-term public contracts
 
-See [../PRODUCTION_APIS.md](../PRODUCTION_APIS.md), `examples/integrations/fastapi_gateway_api.py`, and `examples/production/fastapi_agent_api.py` for API wiring.
+See [OPERATIONS.md](./OPERATIONS.md), `examples/integrations/fastapi_gateway_api.py`, and `examples/production/fastapi_agent_api.py` for API wiring.

@@ -199,6 +199,8 @@ def _smoke_code(expected_version: str) -> str:
         )
         from zhivex_ai.experimental import stream_live_agent as experimental_stream_live_agent
         from zhivex_ai.live import stream_live_agent as stable_stream_live_agent
+        from zhivex_ai.beta.models import default_model_catalog as beta_catalog
+        assert beta_catalog is zhivex_ai.default_model_catalog
         from zhivex_ai.decisions import PredicateQuestion, create_decision_model
         from zhivex_ai.integrations.protocols import A2AAgentExecutor, ProtocolLimits, create_a2a_agent_card
         from zhivex_ai.integrations.responses import InMemoryResponsesEventStore, ResponsesAgentHost

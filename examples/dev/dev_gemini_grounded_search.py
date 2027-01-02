@@ -19,7 +19,7 @@ load_dotenv_if_available()
 async def main() -> None:
     gemini = create_gemini(api_key=os.getenv("GOOGLE_API_KEY"))
     result = await generate_grounded_text(
-        model=gemini.grounded_language_model("gemini-3-flash-preview"),
+        model=gemini.grounded_language_model("gemini-3.8-flash"),
         prompt="Find one recent fact about AI infrastructure and cite the source.",
     )
 

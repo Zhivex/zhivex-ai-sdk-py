@@ -172,7 +172,7 @@ Runtime middleware is outermost, then call middleware, then agent middleware. Mi
 - Memory, checkpoints, and production Postgres state: [agents/durable-state.md](./agents/durable-state.md)
 - Local, remote, and MCP registries: [agents/tool-registries.md](./agents/tool-registries.md)
 - Durable DAG, functional-step, resume/fork, and declarative workflow orchestration: [WORKFLOWS.md](./WORKFLOWS.md)
-- Backend production defaults: [PRODUCTION.md](./PRODUCTION.md)
+- Backend production defaults: [OPERATIONS.md](./OPERATIONS.md)
 - Security boundaries for tools, MCP, and skills: [../SECURITY.md](../SECURITY.md)
 
 ## Runtime Shape

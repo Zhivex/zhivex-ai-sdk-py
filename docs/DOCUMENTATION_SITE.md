@@ -7,14 +7,14 @@ frontend, generated reference, documentation tests and Vercel deployment.
 ## Reader entrypoints
 
 - [Python getting started](https://sdk.zhivex.ai/doc/python/getting-started)
-- [Python 0.28.3 guides](https://sdk.zhivex.ai/doc/python/0.28.3/index)
-- [Python 0.28.3 reference and symbol search](https://sdk.zhivex.ai/doc/python/0.28.3/reference/index)
+- [Python 0.30.0 guides](https://sdk.zhivex.ai/doc/python/0.30.0/index)
+- [Python 0.30.0 reference and symbol search](https://sdk.zhivex.ai/doc/python/0.30.0/reference/index)
 - [Release notes](https://sdk.zhivex.ai/doc/releases)
 
 The versioned reference describes a published wheel, not the current checkout.
-The links above target Python 0.28.3 (`59580d2`). For later releases, consult
-the repository notes for [0.28.4](releases/0.28.4.md), [0.29.0](releases/0.29.0.md),
-[0.30.0](releases/0.30.0.md) and [0.31.0](releases/0.31.0.md).
+The links above target Python 0.30.0. For later releases, consult
+the repository notes for [0.31.0](releases/0.31.0.md) and the
+[0.32.0 candidate](releases/0.32.0.md).
 This repository does not build or deploy sdk.zhivex.ai.
 The package remains Beta; individual public APIs retain Stable/Beta/Experimental
 labels. Documentation checks do not certify live provider availability.

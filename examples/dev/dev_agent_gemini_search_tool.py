@@ -36,7 +36,7 @@ async def main() -> None:
             "Use the search_web tool for any request that needs fresh information. "
             "After using the tool, answer concisely and include the returned sources when helpful."
         ),
-        model=openai("gpt-5.4-nano"),
+        model=openai("gpt-6-luna"),
         tools={
             "search_web": tool(
                 name="search_web",

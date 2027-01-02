@@ -18,7 +18,7 @@ Primary product docs live in:
 - `VERSIONING.md`
 - `SUPPORT.md`
 - `CHANGELOG.md`
-- `PRODUCTION_APIS.md`
+- `docs/OPERATIONS.md`
 - `docs/OBSERVABILITY.md`
 
 Read those before changing public behavior.
@@ -28,6 +28,7 @@ Read those before changing public behavior.
 - `src/zhivex_ai/`: SDK implementation
 - `src/zhivex_ai/providers/`: provider adapters and provider-specific helpers
 - `tests/`: contract, runtime, transport, gateway, and provider tests
+- `docs/guides/`: longer usage recipes that used to live in `README.md`
 - `examples/`: runnable reference examples by feature area
 - `scripts/`: support scripts such as support-matrix generation and live smoke runs
 
@@ -45,15 +46,17 @@ High-value modules:
 
 This repo has a deliberately narrow stable surface.
 
-- Supported production imports should use `zhivex_ai` for the Stable core or a documented focused namespace such as `zhivex_ai.evals`, `zhivex_ai.workflows`, `zhivex_ai.integrations.protocols`, or `zhivex_ai.experimental`; implementation-module deep imports remain unsupported.
+- Supported production imports should use `zhivex_ai` for the Stable core or a documented focused namespace such as `zhivex_ai.evals`, `zhivex_ai.workflows`, `zhivex_ai.integrations.protocols`, `zhivex_ai.beta.*`, or `zhivex_ai.experimental`; implementation-module deep imports remain unsupported.
 - Treat `src/zhivex_ai/__init__.py` as the public contract boundary.
 - `tests/test_public_contract.py` enforces that the documented stable exports remain available.
+- `src/zhivex_ai/api_stability.py` declares each root export once. After editing it, run `python scripts/generate_stability_docs.py` to refresh `STABILITY.md` and `python scripts/generate_public_stub.py` to refresh the stub.
+- Every Beta or Experimental root export needs a focused namespace.
 - If you change the stable surface, update `README.md`, `STABILITY.md`, `VERSIONING.md`, `CHANGELOG.md`, and the contract tests in the same change.
 - Do not silently rename, remove, or repurpose stable exports.
 
 Stable APIs currently center on:
 
-- tier-1 provider factories: OpenAI, Anthropic, Azure OpenAI, Gemini, Vertex, Qwen, Kimi/Moonshot, DeepSeek, vLLM
+- tier-1 provider factories: OpenAI, Anthropic, Azure OpenAI, Gemini, Vertex, Qwen, Kimi/Moonshot, DeepSeek, Meta Model API, vLLM
 - foundation primitives: text, streaming, structured output, embeddings, grounded text
 - agent runtime: `Agent`, `run_agent`, `stream_agent`, `resume_agent`
 - gateway contracts
@@ -101,7 +104,7 @@ If you touch `agent.py` or runtime behavior:
 If you touch gateway or HTTP/SSE helpers:
 
 - preserve API-facing response semantics
-- keep production examples aligned with the recommended patterns in `PRODUCTION_APIS.md`
+- keep production examples aligned with the recommended patterns in `docs/OPERATIONS.md`
 - update `tests/test_gateway.py`, `tests/test_transport.py`, and any affected example apps
 
 ### Observability
@@ -117,6 +120,8 @@ Examples are part of the product story, not filler.
 
 - keep examples runnable and representative of current APIs
 - prefer updating an existing example over adding a near-duplicate
+- use current catalog models; `make example-models-check` rejects retired and deprecated IDs
+- keep `README.md` short and put longer recipes in `docs/guides/`
 - if a user-facing workflow changes, update the relevant example and top-level docs together
 
 ## Development Workflow
@@ -135,6 +140,8 @@ make test-cov
 make lint
 make typecheck
 make compile
+make stability-docs-check
+make example-models-check
 make check
 ```
 
@@ -176,7 +183,7 @@ User-visible changes should usually update more than code.
 - Update `STABILITY.md` when stability classification changes.
 - Update `SUPPORT.md` when the support scope changes.
 - Update `VERSIONING.md` when deprecation or compatibility policy changes.
-- Update `PRODUCTION_APIS.md` or `docs/OBSERVABILITY.md` when operational guidance changes.
+- Update `docs/OPERATIONS.md` or `docs/OBSERVABILITY.md` when operational guidance changes.
 
 ## Practical Guardrails
 
