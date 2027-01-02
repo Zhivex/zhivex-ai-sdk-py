@@ -78,7 +78,7 @@ Check current Meta account, region, retention, zero-data-retention, model availa
 
 Shared provider contracts and Meta-specific tests exercise requests, responses, SSE streaming, tools, structured output, continuation, hosted tools, validation, errors, retries, and URL safety with fake transports. This makes the Stable Standard surface contract-supported; it does not prove authenticated service behavior for a release artifact.
 
-The 0.32.0 publication workflows require generation, streaming, structured output, portable retrieval and an agent tool loop on `muse-spark-1.2` Standard. Each check uses the installed wheel and records its SHA-256. Earlier Contributor runs apply only to their original model and wheel.
+The [0.32.0 release checks](../releases/0.32.0.md#verification-and-publication) passed generation, streaming, structured output, portable retrieval and an agent tool loop on `muse-spark-1.2` Standard. The checks used the installed wheel and recorded its SHA-256. Earlier Contributor runs apply only to their original model and wheel.
 
 To run an opt-in live generation and agent-tool smoke with the Standard model:
 

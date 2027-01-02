@@ -24,7 +24,7 @@ To publish new results in the support matrix, replace `docs/provider-certificati
 
 The 0.22.0 records are preserved unchanged. Evaluate them explicitly with `--policy docs/releases/0.22.0-certification-policy.json`; they are not inputs to the current 0.23.0 matrix. The current policy intentionally starts with fresh 0.23.0 results, so an older protected record cannot hide a newer release's missing certification.
 
-The protected publication canaries have their own narrower policy, `docs/provider-release-canary-policy.json`: OpenAI Luna generation/agent-tool and Meta Standard generation/streaming/structured-output/retrieval/agent-tool. The OpenAI check covers only two operations. From 0.32.0, both publication workflows require new Standard evidence for Meta. The normalized Contributor record was extracted from the retained [0.23.0 publication run](https://github.com/Zhivex/zhivex-ai-sdk-py/actions/runs/33983320649), preserving its timestamp and published wheel identity.
+The protected publication canaries have their own narrower policy, `docs/provider-release-canary-policy.json`: OpenAI Luna generation/agent-tool and Meta Standard generation/streaming/structured-output/retrieval/agent-tool. The OpenAI check covers only two operations. From 0.32.0, both publication workflows require new Standard evidence for Meta. The [0.32.0 publication record](releases/0.32.0.md#verification-and-publication) covers that wheel only. The normalized Contributor record was extracted from the retained [0.23.0 publication run](https://github.com/Zhivex/zhivex-ai-sdk-py/actions/runs/33983320649), preserving its timestamp and published wheel identity.
 
 ## Commands
 

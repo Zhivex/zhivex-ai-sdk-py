@@ -10,7 +10,7 @@ Zhivex AI SDK for Python is an async-first runtime for building reliable agents 
 [Quickstart](./docs/QUICKSTART.md) · [Agent guide](./docs/AGENTS.md) ·
 [Python documentation](https://sdk.zhivex.ai/doc/python/getting-started)
 
-Version 0.32.0 corrects agent history, approvals and streaming, normalizes results and token usage across providers, and adds coverage for new text, media and decision models. **Before upgrading**, read the [0.32.0 upgrade guide](docs/releases/0.32.0.md#upgrading). From versions earlier than 0.31.0, also finish or reconcile in-flight retryable agent steps as described in the [0.31.0 upgrade guide](docs/releases/0.31.0.md#upgrading).
+Version 0.32.0 was published on [PyPI](https://pypi.org/project/zhivex-ai-sdk/0.32.0/) on 2027-01-02 (UTC). It corrects agent history, approvals and streaming, normalizes results and token usage across providers, and adds coverage for new text, media and decision models. **Before upgrading**, read the [0.32.0 upgrade guide](docs/releases/0.32.0.md#upgrading). The release notes also list the [verified distribution hashes](docs/releases/0.32.0.md#verification-and-publication). From versions earlier than 0.31.0, also finish or reconcile in-flight retryable agent steps as described in the [0.31.0 upgrade guide](docs/releases/0.31.0.md#upgrading).
 
 ## Quick Start
 
@@ -136,6 +136,8 @@ pip install "zhivex-ai-sdk[ag-ui]"
 pip install "zhivex-ai-sdk[otel]"
 pip install "zhivex-ai-sdk[docx]"
 ```
+
+To install the exact [0.32.0 release](https://pypi.org/project/zhivex-ai-sdk/0.32.0/), run `python -m pip install "zhivex-ai-sdk==0.32.0"`.
 
 ## Supported Providers
 
