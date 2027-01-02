@@ -61,7 +61,7 @@ def chat_messages(
 ) -> list[dict[str, Any]]:
     result = []
     for message in messages:
-        content = []
+        content: list[dict[str, Any]] = []
         calls = []
         reasoning = []
         details: list[dict[str, Any]] = []

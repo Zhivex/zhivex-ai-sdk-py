@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, cast
 
 from .._http import Fetcher
 from ..errors import ProviderHTTPError, UnsupportedFeatureError, _response_headers
@@ -93,6 +93,7 @@ def _body(model_id: str, input: ModelGenerateInput, stream: bool) -> dict[str, A
             raise UnsupportedFeatureError(
                 "Vertex Chat Completions accepts client function tools, not Gemini hosted tools."
             )
+        definition = cast(Any, definition)
         mapped_tools.append(
             {
                 "type": "function",

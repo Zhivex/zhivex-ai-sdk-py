@@ -665,7 +665,7 @@ class A2AAgentExecutor:
         if active is not None and not active.done():
             internal_run_id = self._internal_run_ids.get(task_id)
             if internal_run_id is not None and self.agent.run_store is not None:
-                asyncio.create_task(
+                asyncio.create_task(  # noqa: RUF006 - best-effort cancellation
                     cancel_agent_run(
                         self.agent.run_store,
                         internal_run_id,

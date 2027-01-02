@@ -33,7 +33,7 @@ def _chat_file(part: FilePart) -> dict[str, Any]:
 class _OpenAIChat(ChatCompletionsResultMixin):
     model: OpenAICompatibleLanguageModel
     @property
-    def provider(self) -> str:
+    def provider(self) -> str:  # type: ignore[override]
         return self.model.provider
 
     async def _send(self, input: ModelGenerateInput, stream: bool) -> ResponseLike:

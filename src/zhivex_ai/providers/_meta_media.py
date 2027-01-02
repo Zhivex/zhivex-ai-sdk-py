@@ -96,7 +96,7 @@ def parse_segmentation(text: str) -> list[MetaSegment]:
     parts = _FRAME.split(text)
     if parts[0].strip():
         raise ParseError("Unrecognized Meta segmentation output.")
-    for frame, body in zip(parts[1::2], parts[2::2]):
+    for frame, body in zip(parts[1::2], parts[2::2], strict=False):
         if _RECORD.sub("", body).strip(" ,\r\n"):
             raise ParseError("Unrecognized Meta segmentation record.")
         for object_id, box, _, rows, columns, marker, payload in _RECORD.findall(body):

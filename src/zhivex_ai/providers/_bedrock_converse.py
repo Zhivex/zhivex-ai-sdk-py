@@ -9,7 +9,7 @@ import re
 from collections.abc import AsyncIterable, AsyncIterator
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, cast
 
 from ..errors import ConfigurationError, UnsupportedFeatureError, ValidationError
 from ..messages import serialize_json_value, validate_message_parts
@@ -199,11 +199,11 @@ def _tool_config(profile: BedrockProfile, input: ModelGenerateInput, thinking: A
     if forced and isinstance(thinking, dict) and thinking.get("type") == "enabled":
         raise UnsupportedFeatureError("Claude manual extended thinking does not support forced tool choice.")
     tools: list[dict[str, Any]] = []
-    for definition, tool in zip((input.tools or {}).values(), config["tools"]):
+    for definition, tool in zip((input.tools or {}).values(), config["tools"], strict=False):
         spec = tool["toolSpec"]
         if getattr(definition, "strict", None) and profile.structured:
             spec["strict"] = True
-            spec["inputSchema"] = {"json": _schema(profile, definition.schema)}
+            spec["inputSchema"] = {"json": _schema(profile, cast(Any, definition).schema)}
         tools.append(tool)
         marker = getattr(definition, "cache_control", None)
         if marker and profile.family in ("claude", "ergo"):

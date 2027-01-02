@@ -175,7 +175,7 @@ def _answer(name: str, question: DecisionQuestion, raw: Any, probability_key: st
         choice = raw.get("choice")
         if not isinstance(choice, str) or choice not in keys:
             _invalid(f'answer "{name}" chose an unknown option')
-        return ChoiceAnswer(choice, dict(zip(keys, _distribution(raw.get("probabilities"), keys, name))), confidence)
+        return ChoiceAnswer(choice, dict(zip(keys, _distribution(raw.get("probabilities"), keys, name), strict=False)), confidence)
     levels = list(question.levels)
     probabilities = _distribution(raw.get("probabilities"), [str(i) for i in range(len(levels))], name)
     score = _number(raw.get("score"), f'score of "{name}"', len(levels) - 1)
@@ -228,7 +228,7 @@ def _openai_answers(payload: dict[str, Any], questions: dict[str, DecisionQuesti
     if not isinstance(raw_answers, list) or len(raw_answers) != len(questions):
         _invalid("answer count does not match the questions")
     answers: dict[str, DecisionAnswer] = {}
-    for (name, question), raw in zip(questions.items(), raw_answers):
+    for (name, question), raw in zip(questions.items(), raw_answers, strict=False):
         if not isinstance(raw, dict) or raw.get("name") != name:
             _invalid(f'expected an answer for "{name}"')
         if raw.get("type") == "refusal":

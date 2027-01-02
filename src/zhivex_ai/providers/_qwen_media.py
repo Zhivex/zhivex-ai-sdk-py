@@ -172,7 +172,8 @@ class QwenTasksClient:
         results = [obj(result) for result in items(task.output.get("results"))]
         if not results:
             raise ParseError("Qwen returned no transcription results.")
-        documents, texts = [], []
+        documents: list[Any] = []
+        texts: list[str] = []
         for result in results:
             if result.get("subtask_status") != "SUCCEEDED":
                 raise provider_failure("qwen", "transcription", result)

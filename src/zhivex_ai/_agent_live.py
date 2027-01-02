@@ -928,7 +928,7 @@ def stream_live_agent_impl(
                 effective_hooks, error_context, live_agent, failure_error
             )
             await emit_agent(AgentErrorEvent(error=failure_error))
-            raise failure_error
+            raise failure_error  # noqa: B904 - re-raises the handled failure
 
         finally:
             if live_session is not None:

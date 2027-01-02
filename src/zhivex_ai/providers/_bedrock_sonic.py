@@ -54,7 +54,7 @@ _RATES = (8000, 16000, 24000)
 _MEDIA = ("audio/pcm", "audio/lpcm", "audio/l16")
 _OPTIONS = ("inferenceConfiguration", "history", "realtime_url", "headers", "protocol")
 _DEFAULT_INSTRUCTIONS = "You are a helpful voice assistant. Keep your responses short and conversational."
-_END = {"event": {"streamEnd": {}}}
+_END: dict[str, Any] = {"event": {"streamEnd": {}}}
 _SILENCE_SECONDS = 0.064
 
 

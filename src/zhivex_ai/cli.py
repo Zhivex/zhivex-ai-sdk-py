@@ -138,7 +138,7 @@ async def _eval_command(args: argparse.Namespace) -> int:
     ):
         raise _CompatValueError("--max-mean-latency-ms must be a finite non-negative number.")
     if args.output_json and args.output_junit:
-        if Path(args.output_json).resolve() == Path(args.output_junit).resolve():
+        if Path(args.output_json).resolve() == Path(args.output_junit).resolve():  # noqa: ASYNC240 - one-off CLI argument check
             raise _CompatValueError("--output-json and --output-junit must use different paths.")
 
     dataset = _read_dataset(args.dataset)

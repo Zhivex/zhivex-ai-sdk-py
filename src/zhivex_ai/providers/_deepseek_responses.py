@@ -6,7 +6,7 @@ import json
 from collections.abc import AsyncIterable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, cast
 
 from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from .._usage import with_openai_usage_details
@@ -112,7 +112,7 @@ def _body(model_id: str, base_url: str, input: ModelGenerateInput, *, stream: bo
     for key in _CHAT_ONLY:
         if key in options:
             raise UnsupportedFeatureError(f'DeepSeek Responses does not support "{key}".')
-    native = {key: options.pop(key) for key in ("reasoning", "text", "instructions") if key in options}
+    native: dict[str, Any] = {key: options.pop(key) for key in ("reasoning", "text", "instructions") if key in options}
     options.pop("store", None)
     if "user_id" in options:
         options["user"] = options.pop("user_id")
@@ -122,7 +122,7 @@ def _body(model_id: str, base_url: str, input: ModelGenerateInput, *, stream: bo
     tools = dict(input.tools or {})
     searches = [key for key, tool in tools.items() if is_hosted_tool_definition(tool) and tool.type == "web_search"]
     for key in searches:
-        tool = tools.pop(key)
+        tool = cast(Any, tools.pop(key))
         if (model_id != "deepseek-v4-pro" or tool.provider not in (None, "deepseek") or tool.config
                 or tool.requires_approval or len(searches) > 1):
             raise UnsupportedFeatureError('DeepSeek "web_search" takes no options and requires deepseek-v4-pro.')
@@ -142,7 +142,7 @@ def _body(model_id: str, base_url: str, input: ModelGenerateInput, *, stream: bo
                       replace(input, provider_options=options, structured_output=None, tools=tools or None),
                       stream=False)
     chat.pop("messages")
-    body = {**chat, **native, "input": [item for message in input.messages for item in _input_items(message)]}
+    body: dict[str, Any] = {**chat, **native, "input": [item for message in input.messages for item in _input_items(message)]}
     if "max_tokens" in body:
         body["max_output_tokens"] = body.pop("max_tokens")
     thinking, effort = body.pop("thinking", None), body.pop("reasoning_effort", None)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 from ..errors import ValidationError
 
@@ -29,7 +29,7 @@ def has_preserved_thinking(model_id: str) -> bool:
     return version >= ((5, 1) if match[1] in ("fable", "mythos") else (5, 5))
 
 
-def has_binding(thinking: Any) -> bool:
+def has_binding(thinking: Any) -> TypeGuard[dict[str, Any]]:
     return isinstance(thinking, dict) and thinking.get("block_binding") is not None
 
 
