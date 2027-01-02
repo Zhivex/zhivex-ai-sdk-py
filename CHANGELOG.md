@@ -69,6 +69,7 @@ Related documents:
 
 ### Changed
 
+- Split internals of `agent.py`, `gateway.py` and `providers/openai_compat.py` into focused private modules without behavior changes. Existing imports and pickle paths are unchanged. Ruff and mypy now check the whole package with broader rules.
 - Agent, tool, evaluation, skill, protocol and CLI failures that raised `RuntimeError` or `ValueError` now also derive from `ZhivexAIError`, as do guardrail tripwire errors. Existing handlers, messages, error codes and retry behavior are unchanged.
 - Shortened `README.md` and moved longer recipes to `docs/guides/`. [docs/OPERATIONS.md](docs/OPERATIONS.md) now consolidates `PRODUCTION_APIS.md` and `docs/PRODUCTION.md`, which link to it.
 - Retired `kimi-k2`, `kimi-k2.5` and `moonshot-v1-*` and deprecated Gemini `gemini-3.1-flash-image` in favor of `gemini-nano-banana-3`. Gateways using the default catalog skip the retired Kimi IDs and now have costs for more routes, including `gpt-6-astra`, Kimi K3 and DeepSeek.

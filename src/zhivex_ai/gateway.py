@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import asyncio
+from ._gateway_execution import _GatewayOutcome, _run_gateway_route
 import time
 from collections.abc import Callable
-from functools import partial
 from typing import Any, Literal as Literal, TypeVar
 
 from .catalog import (
@@ -15,7 +14,6 @@ from .errors import ValidationError
 from .generate_object import generate_object, stream_object
 from .generate_text import generate_text, stream_text
 from .providers.base import resolve_provider_adapter
-from .runtime import execution_scope, retry_after_exceeds_limit, retry_delay_ms, retry_sleep
 from .types import FinishReason as FinishReason, TokenUsage as TokenUsage
 from ._gateway_contracts import (
     GatewayProviderId as GatewayProviderId,
@@ -103,296 +101,23 @@ def create_gateway(config: GatewayConfig):
             task_intent: GatewayTaskIntent,
             run: Any,
             stream: _GatewayStreamResult | None = None,
-        ) -> tuple[
-            Any,
-            GatewayProviderId,
-            str,
-            list[GatewayAttempt],
-            GatewayRouteDecision,
-            float,
-        ]:
-            async with execution_scope(config.total_timeout_ms, retry_jitter=config.retry_jitter) as budget:
-                attempts: list[GatewayAttempt] = []
-                started_at = time.monotonic()
-                ordered_targets = _order_targets(
-                    routing_mode, task_intent, primary, fallbacks or [], config
-                )
-                route_decision = create_route_decision(
-                    routing_mode,
-                    task_intent,
-                    ordered_targets,
-                    config=config,
-                    required_capabilities=required_capabilities,
-                )
-                refusal_result: (
-                    tuple[
-                        Any,
-                        GatewayProviderId,
-                        str,
-                        list[GatewayAttempt],
-                        GatewayRouteDecision,
-                        float,
-                    ]
-                    | None
-                ) = None
-
-                async def record_skipped_attempt(
-                    target: GatewayModelTarget,
-                    target_index: int,
-                    error_message: str,
-                    reason: _GatewayAttemptReason,
-                ) -> None:
-                    attempts.append(
-                        GatewayAttempt(
-                            provider=target.provider,
-                            model_id=target.model_id,
-                            ok=False,
-                            latency_ms=0,
-                            error_message=error_message,
-                            retryable=False,
-                            reason=reason,
-                            error_type="policy_skip",
-                        )
-                    )
-                    await _emit_attempt(config.on_attempt, attempts[-1], 0, target_index)
-
-                for target_index, target in enumerate(ordered_targets):
-                    catalog_entry = _find_catalog_entry(config, target)
-                    if (
-                        catalog_entry is not None
-                        and catalog_entry.availability == "retired"
-                    ):
-                        replacement = (
-                            f' Use "{catalog_entry.replacement_model_id}" instead.'
-                            if catalog_entry.replacement_model_id
-                            else ""
-                        )
-                        await record_skipped_attempt(
-                            target,
-                            target_index,
-                            f"Skipped because the catalog marks this model as retired.{replacement}",
-                            "model_unavailable",
-                        )
-                        continue
-                    if (
-                        catalog_entry is not None
-                        and catalog_entry.api_surface != "language"
-                    ):
-                        await record_skipped_attempt(
-                            target,
-                            target_index,
-                            f'Skipped because catalog surface "{catalog_entry.api_surface}" is not language generation.',
-                            "unsupported_api_surface",
-                        )
-                        continue
-                    adapter = config.adapters.get(target.provider)
-                    if adapter is None:
-                        await record_skipped_attempt(
-                            target,
-                            target_index,
-                            f'No adapter registered for provider "{target.provider}".',
-                            "missing_adapter",
-                        )
-                        if config.fail_on_missing_adapter:
-                            raise _final_gateway_error(attempts)
-                        continue
-                    cost_budget_reason = _cost_budget_reason(
-                        config, max_cost_per_1k_tokens, target
-                    )
-                    if cost_budget_reason is not None:
-                        await record_skipped_attempt(
-                            target,
-                            target_index,
-                            (
-                                "Skipped because model cost is unknown under the configured budget."
-                                if cost_budget_reason == "cost_unknown"
-                                else "Skipped because model cost exceeds the configured budget."
-                            ),
-                            cost_budget_reason,
-                        )
-                        continue
-                    if _messages_require_vision(messages) and not _target_supports_vision(
-                        adapter, target, config
-                    ):
-                        await record_skipped_attempt(
-                            target,
-                            target_index,
-                            "Skipped because the request contains images and the target does not support vision input.",
-                            "vision_unsupported",
-                        )
-                        continue
-                    if not _supports_required_capabilities(
-                        adapter, target, required_capabilities, config
-                    ):
-                        await record_skipped_attempt(
-                            target,
-                            target_index,
-                            "Skipped because model capabilities do not satisfy the request.",
-                            "capability_mismatch",
-                        )
-                        continue
-                    for retry in range(max(0, config.max_retries) + 1):
-                        if budget is not None:
-                            budget.remaining_seconds()
-                        attempt_started_ns = time.monotonic_ns()
-                        previous_attempt_count = len(attempts)
-                        try:
-                            timeout_ms = config.attempt_timeouts_ms.get(target.provider, config.attempt_timeout_ms)
-                            async with asyncio.timeout(timeout_ms / 1000) as attempt_timeout:
-                                operation = partial(run, adapter, target, messages, system_prompt, temperature, max_tokens)
-                                if stream is None:
-                                    result = await _maybe_await(operation())
-                                else:
-                                    result = await stream.consume(
-                                        operation,
-                                        first_event_timeout=attempt_timeout,
-                                        fallback_on_refusal=config.fallback_on_refusal,
-                                        idle_timeout_ms=config.stream_idle_timeout_ms,
-                                    )
-                            if budget is not None:
-                                budget.remaining_seconds()
-                            latency_ms = _attempt_latency_ms(attempt_started_ns)
-                            if _is_refusal_result(result):
-                                attempts.append(
-                                    GatewayAttempt(
-                                        provider=target.provider,
-                                        model_id=target.model_id,
-                                        ok=False,
-                                        latency_ms=latency_ms,
-                                        error_message="Provider returned refusal stop reason.",
-                                        retryable=False,
-                                        reason="provider_refusal",
-                                        error_type="refusal",
-                                    )
-                                )
-                                await _emit_attempt(
-                                    config.on_attempt, attempts[-1], retry, target_index
-                                )
-                                if config.fallback_on_refusal and not (stream and stream.committed):
-                                    refusal_result = (
-                                        result,
-                                        target.provider,
-                                        target.model_id,
-                                        attempts,
-                                        route_decision,
-                                        started_at,
-                                    )
-                                    break
-                                return (
-                                    result,
-                                    target.provider,
-                                    target.model_id,
-                                    attempts,
-                                    route_decision,
-                                    started_at,
-                                )
-                            attempts.append(
-                                GatewayAttempt(
-                                    provider=target.provider,
-                                    model_id=target.model_id,
-                                    ok=True,
-                                    latency_ms=latency_ms,
-                                )
-                            )
-                            await _emit_attempt(
-                                config.on_attempt, attempts[-1], retry, target_index
-                            )
-                            return (
-                                result,
-                                target.provider,
-                                target.model_id,
-                                attempts,
-                                route_decision,
-                                started_at,
-                            )
-                        except asyncio.CancelledError:
-                            if stream is not None and len(attempts) == previous_attempt_count:
-                                expired = budget is not None and time.monotonic() >= budget.deadline
-                                interrupted = GatewayAttempt(
-                                    provider=target.provider,
-                                    model_id=target.model_id,
-                                    ok=False,
-                                    latency_ms=_attempt_latency_ms(attempt_started_ns),
-                                    error_type="timeout" if expired else "cancelled",
-                                    error_message="Request deadline exhausted." if expired else "Stream cancelled.",
-                                )
-                                attempts.append(interrupted)
-                                await _emit_attempt(
-                                    config.on_attempt, interrupted, retry, target_index, interrupted=True,
-                                )
-                            raise
-                        except Exception as error:
-                            normalized = _normalize_error(error)
-                            latency_ms = _attempt_latency_ms(attempt_started_ns)
-                            declined = _is_refusal_result(getattr(error, "_zhivex_generation", None))
-                            if declined:
-                                # A declined structured answer has no JSON to parse.
-                                attempts.append(
-                                    GatewayAttempt(
-                                        provider=target.provider,
-                                        model_id=target.model_id,
-                                        ok=False,
-                                        latency_ms=latency_ms,
-                                        error_message="Provider returned refusal stop reason.",
-                                        retryable=False,
-                                        reason="provider_refusal",
-                                        error_type="refusal",
-                                    )
-                                )
-                                await _emit_attempt(config.on_attempt, attempts[-1], retry, target_index)
-                                if budget is not None:
-                                    budget.remaining_seconds()
-                                if stream is not None and stream.committed:
-                                    raise
-                                break
-                            timeout_ms = config.attempt_timeouts_ms.get(
-                                target.provider, config.attempt_timeout_ms
-                            )
-                            error_message = _safe_attempt_error_message(
-                                error, normalized, target, timeout_ms
-                            )
-                            if (
-                                stream is not None and stream.committed and idle_timeout_ms is not None
-                                and isinstance(error, asyncio.TimeoutError)
-                            ):
-                                error_message = (
-                                    f'Gateway stream for "{target.provider}/{target.model_id}" '
-                                    f"was idle for more than {idle_timeout_ms} ms."
-                                )
-                            attempts.append(
-                                GatewayAttempt(
-                                    provider=target.provider,
-                                    model_id=target.model_id,
-                                    ok=False,
-                                    latency_ms=latency_ms,
-                                    error_message=error_message,
-                                    retryable=normalized.retryable and not (stream is not None and stream.committed),
-                                    error_type=_attempt_error_type(error),
-                                )
-                            )
-                            await _emit_attempt(
-                                config.on_attempt, attempts[-1], retry, target_index
-                            )
-                            if budget is not None:
-                                budget.remaining_seconds()
-                            if stream is not None and stream.committed:
-                                raise
-                            if (
-                                retry < max(0, config.max_retries)
-                                and normalized.retryable
-                                and not retry_after_exceeds_limit(error)
-                            ):
-                                await retry_sleep(retry_delay_ms(
-                                    error, attempt=retry, retry_backoff_ms=config.retry_backoff_ms,
-                                    exponential=False,
-                                ))
-                                continue
-                            break
-                if budget is not None:
-                    budget.remaining_seconds()
-                if refusal_result is not None:
-                    return refusal_result
-                raise _final_gateway_error(attempts)
+        ) -> _GatewayOutcome:
+            return await _run_gateway_route(
+                config,
+                idle_timeout_ms,
+                messages=messages,
+                primary=primary,
+                fallbacks=fallbacks,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                required_capabilities=required_capabilities,
+                max_cost_per_1k_tokens=max_cost_per_1k_tokens,
+                routing_mode=routing_mode,
+                task_intent=task_intent,
+                run=run,
+                stream=stream,
+            )
 
         def _build_response(
             self,
@@ -645,7 +370,15 @@ def create_gateway(config: GatewayConfig):
             operation_options: dict[str, Any] | None = None,
             **routing: Any,
         ) -> _StreamT:
-            def open_stream(adapter, target, messages, system_prompt, temperature, max_tokens, **stream_options):
+            def open_stream(
+                adapter: Any,
+                target: GatewayModelTarget,
+                messages: list[GatewayMessage],
+                system_prompt: str | None,
+                temperature: float | None,
+                max_tokens: int | None,
+                **stream_options: Any,
+            ) -> Any:
                 return open_operation(
                     model=resolve_provider_adapter(adapter).language_model(target.model_id),
                     messages=gateway_messages_to_model_messages(messages, system_prompt),

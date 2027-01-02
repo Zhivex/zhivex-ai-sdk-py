@@ -156,6 +156,42 @@ check_untyped_defs = true
 disallow_untyped_defs = false
 warn_return_any = false
 warn_unused_configs = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = [
+  "zhivex_ai.agent",
+  "zhivex_ai.providers.openai_compat",
+  "zhivex_ai._agent_approvals",
+  "zhivex_ai._agent_budget",
+  "zhivex_ai._agent_context",
+  "zhivex_ai._agent_contracts",
+  "zhivex_ai._agent_execution",
+  "zhivex_ai._agent_guardrail_messages",
+  "zhivex_ai._agent_live",
+  "zhivex_ai._agent_live_run",
+  "zhivex_ai._agent_memory",
+  "zhivex_ai._agent_orchestration",
+  "zhivex_ai._agent_persistence",
+  "zhivex_ai._agent_provider_events",
+  "zhivex_ai._agent_run_state",
+  "zhivex_ai._agent_segment",
+  "zhivex_ai._agent_skills",
+  "zhivex_ai._agent_streams",
+  "zhivex_ai._agent_tool_pipeline",
+  "zhivex_ai._agent_tools",
+  "zhivex_ai._gateway_attempts",
+  "zhivex_ai._gateway_contracts",
+  "zhivex_ai._gateway_execution",
+  "zhivex_ai._gateway_routing",
+  "zhivex_ai._gateway_streams",
+  "zhivex_ai.providers._openai_compat_http",
+  "zhivex_ai.providers._openai_compat_realtime",
+  "zhivex_ai.providers._openai_compat_requests",
+  "zhivex_ai.providers._openai_compat_resources",
+]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
 
 [tool.uv]
 required-version = ">=0.12.4"

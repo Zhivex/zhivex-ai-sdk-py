@@ -47,4 +47,4 @@ Existing realtime imports remain available; only opening the default websocket c
 
 ## Incremental provider lint boundary
 
-`make lint` additionally checks openai_compat, _payload, and _url_security using import ordering (I), bugbear (B), async checks (ASYNC), and safe simplification rules SIM101/SIM103/SIM114. The first cohort is deliberately scoped to shared providers; global Ruff rules are unchanged. Imports are sorted without runtime behavior changes, no new ignores were introduced, and mypy already covers this boundary without skipped provider imports.
+`make lint` applies bugbear (B), async checks (ASYNC), Pylint errors (PLE), RUF006 and safe simplification rules SIM101/SIM103/SIM114 across `src`. ASYNC109, B004, B009 and B010 are disabled because they conflict with established patterns in the SDK. Tests and examples keep the default rules. Import ordering (I) covers openai_compat, its `_openai_compat_*` modules, _payload, _url_security and the extracted agent and gateway modules. `make typecheck` runs mypy over the whole package with strict equality, and requires annotated definitions in the agent runtime and the extracted modules.

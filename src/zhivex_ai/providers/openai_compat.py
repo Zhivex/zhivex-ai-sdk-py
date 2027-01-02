@@ -277,12 +277,14 @@ from ._openai_responses_normalization import (
     _normalize_tool_call_input,
     _parse_output_item,
     _parse_provider_data_output_item,
-    _parse_provider_data_value as _parse_provider_data_value,
     _parse_response_finish_reason,
     _parse_responses_message,
     _parse_responses_usage,
     _provider_managed_tool_call,
     _response_reference_part,
+)
+from ._openai_responses_normalization import (
+    _parse_provider_data_value as _parse_provider_data_value,
 )
 from ._payload import drop_none
 from ._qwen4 import is_qwen4

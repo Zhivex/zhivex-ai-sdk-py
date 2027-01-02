@@ -13,7 +13,7 @@ test-contract:
 	$(PYTHON) -m pytest tests/test_public_contract.py tests/test_api_stability.py tests/test_provider_support.py tests/test_agent_capabilities.py tests/contracts/test_tier1_provider_contracts.py -q
 
 test-architecture:
-	$(PYTHON) -m pytest tests/test_architecture_boundaries.py tests/test_provider_architecture.py -q
+	$(PYTHON) -m pytest tests/test_architecture_boundaries.py tests/test_provider_architecture.py tests/test_module_split.py -q
 
 test-provider-contracts:
 	$(PYTHON) -m pytest tests/contracts/test_tier1_provider_contracts.py -q
@@ -46,7 +46,7 @@ test-cov:
 	$(PYTHON) -m pytest --cov=src/zhivex_ai --cov-report=term-missing:skip-covered --cov-fail-under=80 -q
 
 lint:
-	$(PYTHON) -m ruff check src/zhivex_ai/providers/openai_compat.py src/zhivex_ai/providers/_openai_responses_normalization.py src/zhivex_ai/providers/_payload.py src/zhivex_ai/providers/_url_security.py --extend-select I
+	$(PYTHON) -m ruff check src/zhivex_ai/providers/openai_compat.py src/zhivex_ai/providers/_openai_compat_*.py src/zhivex_ai/_gateway_*.py src/zhivex_ai/_agent_live_run.py src/zhivex_ai/_agent_orchestration.py src/zhivex_ai/_agent_provider_events.py src/zhivex_ai/_agent_segment.py src/zhivex_ai/_agent_tool_pipeline.py src/zhivex_ai/providers/_openai_responses_normalization.py src/zhivex_ai/providers/_payload.py src/zhivex_ai/providers/_url_security.py --extend-select I
 	$(PYTHON) -m ruff check src tests examples
 
 typecheck: public-stub-check

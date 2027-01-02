@@ -29,12 +29,30 @@ flowchart TD
 | `_tool_execution` | Shared sync/async callable dispatch without retaining request closures, and per-attempt workflow tool identities |
 | `_agent_tools` | Local/HTTP/MCP runtimes, discovery and tool fingerprints |
 | `_agent_execution` | Cancellation, lifecycle hooks, instructions and context preparation |
+| `_agent_orchestration` | Per-run state across handoffs: claiming, completion, suspension and failure handling |
+| `_agent_segment` | Per-segment model lifecycle, stream events, provider-managed approvals and memory |
+| `_agent_tool_pipeline` | Guardrail, approval and execution stages of wrapped tool calls |
+| `_agent_provider_events` | Parsing of provider-managed approvals and tool traces |
 | `_agent_approvals` | Approval policy normalization and approved-tool execution |
 | `_agent_skills` | Skill selection, activation and event emission |
 | `_agent_run_state` | Durable state projections, result reconstruction and checkpoints |
 | `_agent_memory` | In-memory memory and checkpoint stores |
 | `_agent_persistence`, `agent_state`, `_postgres_store` | Serialization, durable stores, pool ownership and schema initialization |
-| `_agent_streams`, `_agent_live` | Stream ownership and realtime execution |
+| `_agent_streams`, `_agent_live`, `_agent_live_run` | Stream ownership and realtime execution |
+
+`gateway.py` keeps `create_gateway` and its public methods. `providers/openai_compat.py` keeps the model classes and the provider factory. Both re-export everything that moved, and moved objects keep their original module identity:
+
+| Internal module | Responsibility |
+| --- | --- |
+| `_gateway_contracts` | Gateway messages, targets, attempts, responses and configuration |
+| `_gateway_routing` | Target ordering, scoring, cost and capability checks |
+| `_gateway_attempts` | Usage normalization, error classification and attempt reporting |
+| `_gateway_execution` | Target admission, retries and fallback for one request |
+| `_gateway_streams` | Gateway stream result wrappers |
+| `providers/_openai_compat_http` | Shared request URLs and error parsing |
+| `providers/_openai_compat_requests` | Responses request, tool and schema mapping |
+| `providers/_openai_compat_resources` | Files, images, uploads, moderations, batches, containers, skills and stores clients |
+| `providers/_openai_compat_realtime` | Realtime protocol mapping |
 
 Contracts do not import the agent runtime or run-state implementations at execution time. Storage implementations do not call back into `agent.py`. Type-only references are permitted for annotations. The portable foundation and agent helpers cannot import hosting, CLI, evaluations, workflows or experimental extensions. The existing observer and emitter hooks remain the incremental event-export boundary.
 

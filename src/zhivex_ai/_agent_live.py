@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Iterable
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 from ._agent_budget import after_tool, before_tool, enter_budget_scope, exit_budget_scope
+from ._agent_live_run import (
+    _LiveRun,
+    _attach_live_resume_state,
+    _live_session_config,
+    _live_tool_timeout_ms,
+    _unknown_live_tool_result,
+    _validate_live_tool_execution,
+)
 from ._agent_context import _text_from_message as _text_from_message
 from ._agent_contracts import AgentCancellationToken as AgentCancellationToken
 from ._agent_contracts import AgentContext as AgentContext
@@ -40,7 +48,6 @@ from ._agent_execution import (
 )
 from ._agent_execution import (
     _execution_error,
-    _record_trace_event,
     _strip_runtime_system_messages,
     create_agent_session,
 )
@@ -62,8 +69,6 @@ from ._agent_execution import _repair_tool_result_order
 from ._agent_memory import _restore_session_memory
 from ._agent_run_state import (
     _agent_run_result_from_state,
-    _agent_run_state_from_result,
-    _agent_run_state_from_suspension,
     _replace_assistant_messages,
 )
 from ._agent_skills import _emit_skill_events as _emit_skill_events
@@ -74,13 +79,11 @@ from ._agent_skills import _skill_system_message as _skill_system_message
 from ._agent_streams import LiveAgentStreamResult
 from ._agent_tools import ToolRegistry as ToolRegistry
 from ._streaming import DEFAULT_STREAM_BUFFER_SIZE, Broadcast
-from .agent_state import AgentRunState, PendingApproval
 from .errors import AgentRunCancelled, ToolExecutionSuspended, UnsupportedFeatureError, ValidationError, _CompatRuntimeError
 from .messages import create_text_message, is_callable_tool_definition, tool_result_part
 from .runtime import current_execution_budget, execution_scope
 from .skills import SkillRegistry, SkillSet
 from .types import (
-    GenerateTextStep,
     ModelMessage,
     RealtimeAudioOutputEvent,
     RealtimeConnectOptions,
@@ -95,9 +98,7 @@ from .types import (
     RealtimeToolResultEvent,
     RealtimeTranscriptEvent,
     ToolCall,
-    ToolCallPart,
     ToolChoiceName,
-    ToolExecutionError,
     ToolExecutionOptions,
     ToolExecutionResult,
     ToolSet,
@@ -160,11 +161,7 @@ def stream_live_agent_impl(
     async def emit_live(event: RealtimeEvent) -> None:
         await broadcast.publish(event)
 
-    if tool_execution is not None and tool_execution.timeout_ms is not None:
-        if tool_execution.timeout_ms <= 0:
-            raise ValidationError(
-                'The "tool_execution.timeout_ms" field must be greater than zero.'
-            )
+    _validate_live_tool_execution(tool_execution)
 
     async def run_live_impl(
         request: AgentRunRequest[Any, Any],
@@ -178,14 +175,7 @@ def stream_live_agent_impl(
         live_tool_execution = (
             tool_execution if tool_execution is not None else live_agent.tool_execution
         )
-        if (
-            live_tool_execution is not None
-            and live_tool_execution.timeout_ms is not None
-        ):
-            if live_tool_execution.timeout_ms <= 0:
-                raise ValidationError(
-                    'The "tool_execution.timeout_ms" field must be greater than zero.'
-                )
+        _validate_live_tool_execution(live_tool_execution)
         if (
             live_agent.memory is not None
             and not resolved_session.messages
@@ -204,33 +194,11 @@ def stream_live_agent_impl(
             started_at_ms=started_at_ms,
             orchestration_path=[live_agent.name],
         )
-
-        async def emit_agent(event: AgentEvent) -> None:
-            _record_trace_event(trace, event, live_agent.trace_event_limit)
-            await broadcast.publish(event)
-
-        initial_state = AgentRunState(
-            run_id=run_id,
-            agent_name=live_agent.name,
-            provider=str(getattr(live_agent.model, "provider", "")),
-            model_id=str(getattr(live_agent.model, "model_id", "")),
-            session_id=resolved_session.id,
-            parent_run_id=parent_run_id,
-            idempotency_key=idempotency_key,
-            started_at_ms=started_at_ms,
-            updated_at_ms=started_at_ms,
-            metadata={"orchestration_path": [live_agent.name], "realtime": True},
-        )
         from .safety import _redaction_policies
 
         policies = _redaction_policies(
             [*live_agent.input_guardrails, *live_agent.output_guardrails]
         )
-
-        def retained_text(text: str) -> str:
-            for policy in policies:
-                text = policy.redact_text(text)
-            return text
 
         # Input guardrails can replace the session history. Never persist a
         # stale snapshot, including when an earlier hook fails.
@@ -248,63 +216,28 @@ def stream_live_agent_impl(
         resolved_instructions: str | None = None
         live_session: Any = None
 
-        async def check_cancelled() -> None:
-            await _raise_if_agent_run_cancelled(
-                run_store=live_agent.run_store,
-                run_id=run_id,
-                cancellation_token=live_cancellation_token,
-            )
-
-        def remaining_wall_seconds() -> float | None:
-            max_wall_time_ms = live_agent.run_limits.max_wall_time_ms
-            if max_wall_time_ms is None:
-                return None
-            return max_wall_time_ms / 1000 - (time.monotonic() - live_started)
-
-        async def await_boundary(awaitable: Awaitable[Any]) -> Any:
-            task = asyncio.ensure_future(
-                _await_with_agent_cancellation(
-                    awaitable,
-                    cancellation_token=live_cancellation_token,
-                    run_id=run_id,
-                )
-            )
-            try:
-                while not task.done():
-                    await check_cancelled()
-                    remaining = remaining_wall_seconds()
-                    if remaining is not None and remaining <= 0:
-                        task.cancel()
-                        await asyncio.gather(task, return_exceptions=True)
-                        raise _CompatRuntimeError("Agent run exceeded max wall time.")
-                    await asyncio.wait(
-                        {task},
-                        timeout=min(0.25, remaining) if remaining is not None else 0.25,
-                    )
-                return task.result()
-            except BaseException:
-                if not task.done():
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
-                raise
-
-        async def persist_cancelled(reason: str | None) -> AgentRunState | None:
-            if live_agent.run_store is None:
-                return None
-            current = await live_agent.run_store.load(run_id)
-            if current is None or current.status == "cancelled":
-                return current
-            cancelled = replace(
-                current,
-                status="cancelled",
-                cancellation_reason=reason,
-                updated_at_ms=_now_ms(),
-                finished_at_ms=_now_ms(),
-            )
-            try:
-                return await _persist_agent_run_state(live_agent.run_store, cancelled)
-            except AgentRunCancelled:
-                return await live_agent.run_store.load(run_id)
+        run = _LiveRun(
+            live_agent=live_agent,
+            resolved_session=resolved_session,
+            run_id=run_id,
+            started_at_ms=started_at_ms,
+            live_started=live_started,
+            trace=trace,
+            broadcast=broadcast,
+            policies=policies,
+            effective_hooks=effective_hooks,
+            live_deps=live_deps,
+            live_cancellation_token=live_cancellation_token,
+            parent_run_id=parent_run_id,
+            idempotency_key=idempotency_key,
+        )
+        initial_state = run.initial_state()
+        emit_agent = run.emit_agent
+        retained_text = run.retained_text
+        check_cancelled = run.check_cancelled
+        remaining_wall_seconds = run.remaining_wall_seconds
+        await_boundary = run.await_boundary
+        persist_cancelled = run.persist_cancelled
 
         try:
             if live_agent.run_store is not None:
@@ -437,56 +370,15 @@ def stream_live_agent_impl(
                 emit=emit_agent,
                 hooks=effective_hooks,
             )
-            instruction_base = (
-                realtime_config.instructions
-                if realtime_config is not None
-                and realtime_config.instructions is not None
-                else resolved_instructions
-            )
-            combined_instructions = instruction_base
-            supplemental_instructions = [
-                *(
-                    _skill_system_message(item.skill)
-                    for item in active_skill_activations
-                ),
-                *(
-                    [structured_output_instructions]
-                    if structured_output_instructions
-                    else []
-                ),
-            ]
-            if supplemental_instructions:
-                combined_instructions = "\n\n".join(
-                    [
-                        text
-                        for text in [instruction_base, *supplemental_instructions]
-                        if text
-                    ]
-                )
-            live_config = realtime_config or RealtimeSessionConfig(
-                instructions=combined_instructions,
-                tools=wrapped_tools or None,
-                tool_choice=cast(Any, tool_choice),
+            live_config = _live_session_config(
+                realtime_config,
+                resolved_instructions=resolved_instructions,
+                active_skill_activations=active_skill_activations,
+                structured_output_instructions=structured_output_instructions,
+                wrapped_tools=wrapped_tools,
+                tool_choice=tool_choice,
                 provider_options=provider_options,
             )
-            if realtime_config is not None:
-                live_config = replace(
-                    live_config,
-                    instructions=combined_instructions,
-                    tools=live_config.tools
-                    if live_config.tools is not None
-                    else (wrapped_tools or None),
-                    tool_choice=(
-                        live_config.tool_choice
-                        if live_config.tool_choice is not None
-                        else cast(Any, tool_choice)
-                    ),
-                    provider_options=(
-                        live_config.provider_options
-                        if live_config.provider_options is not None
-                        else provider_options
-                    ),
-                )
 
             live_model = cast(RealtimeModel, live_agent.model)
             live_session = await await_boundary(
@@ -593,33 +485,12 @@ def stream_live_agent_impl(
                         or not is_callable_tool_definition(definition)
                         or definition.execute is None
                     ):
-                        tool_result = ToolExecutionResult(
-                            tool_call_id=event.tool_call.id,
-                            tool_name=event.tool_call.name,
-                            error=ToolExecutionError(
-                                message=f'Unknown realtime tool "{event.tool_call.name}".'
-                            ),
-                            is_error=True,
-                        )
+                        tool_result = _unknown_live_tool_result(event.tool_call)
                     else:
                         from .generate_text import _execute_tool
 
                         await check_cancelled()
-                        tool_timeout_ms = (
-                            live_tool_execution.timeout_ms
-                            if live_tool_execution is not None
-                            else None
-                        )
-                        remaining = remaining_wall_seconds()
-                        if remaining is not None:
-                            if remaining <= 0:
-                                raise _CompatRuntimeError("Agent run exceeded max wall time.")
-                            remaining_ms = max(1, int(remaining * 1000))
-                            tool_timeout_ms = (
-                                remaining_ms
-                                if tool_timeout_ms is None
-                                else min(tool_timeout_ms, remaining_ms)
-                            )
+                        tool_timeout_ms = _live_tool_timeout_ms(live_tool_execution, remaining_wall_seconds())
                         try:
                             tool_result = await _execute_tool(
                                 event.tool_call,
@@ -627,23 +498,15 @@ def stream_live_agent_impl(
                                 timeout_ms=tool_timeout_ms,
                             )
                         except ToolExecutionSuspended as suspended:
-                            resume_messages = _strip_runtime_system_messages(
-                                input_messages, resolved_instructions
+                            _attach_live_resume_state(
+                                suspended,
+                                event.tool_call,
+                                input_messages=input_messages,
+                                resolved_instructions=resolved_instructions,
+                                resolved_session=resolved_session,
+                                transcript=transcript,
+                                tool_results=tool_results,
                             )
-                            setattr(suspended, "_context_indexes", list(range(len(resume_messages))))
-                            transcript_offset = len(resolved_session.messages)
-                            resume_messages.extend(transcript[transcript_offset:])
-                            resume_messages.append(
-                                ModelMessage(
-                                    role="assistant",
-                                    parts=[ToolCallPart(tool_call=event.tool_call)],
-                                )
-                            )
-                            suspended.messages = resume_messages
-                            suspended.tool_results = [
-                                *tool_results,
-                                *suspended.tool_results,
-                            ]
                             raise
                         await check_cancelled()
                     after_tool(is_error=tool_result.is_error)
@@ -721,38 +584,9 @@ def stream_live_agent_impl(
             resolved_session.messages = _strip_runtime_system_messages(
                 transcript, resolved_instructions
             )
-            if live_agent.memory is not None and _should_refresh_summary(
-                live_agent.memory, resolved_session
-            ):
-                resolved_session.summary = await live_agent.memory.summarize(
-                    session_id=resolved_session.id,
-                    state=AgentMemoryState(
-                        messages=list(resolved_session.messages),
-                        summary=resolved_session.summary,
-                        metadata={
-                            **dict(resolved_session.metadata),
-                            "state": dict(resolved_session.state),
-                        },
-                    ),
-                    agent=live_agent,
-                )
-                await emit_agent(
-                    AgentSummaryUpdateEvent(summary=resolved_session.summary)
-                )
-            if live_agent.memory is not None:
-                await live_agent.memory.save(
-                    resolved_session.id,
-                    AgentMemoryState(
-                        messages=list(resolved_session.messages),
-                        summary=resolved_session.summary,
-                        metadata={
-                            **dict(resolved_session.metadata),
-                            "state": dict(resolved_session.state),
-                        },
-                    ),
-                )
+            await run.persist_memory()
 
-            trace.finished_at_ms = _now_ms()
+            finished_at_ms = trace.finished_at_ms = _now_ms()
             result: AgentRunResult[AgentOutputT] = AgentRunResult(
                 run_id=run_id,
                 agent_name=live_agent.name,
@@ -766,108 +600,14 @@ def stream_live_agent_impl(
                 orchestration_path=list(trace.orchestration_path),
                 output=cast(AgentOutputT, parsed_output),
             )
-            await _call_agent_hooks(
-                effective_hooks,
-                "on_agent_end",
-                context,
-                live_agent,
-                result,
-                reverse=True,
-            )
-            run_state = _agent_run_state_from_result(
-                result=result,
-                agent=live_agent,
-                parent_run_id=parent_run_id,
-                idempotency_key=idempotency_key,
-                started_at_ms=started_at_ms,
-                finished_at_ms=trace.finished_at_ms,
-            )
-            if live_agent.run_store is not None:
-                run_state = await _persist_agent_run_state(
-                    live_agent.run_store, run_state
-                )
-            result.state = run_state
-            await emit_agent(
-                AgentFinishEvent(
-                    run_id=run_id,
-                    session_id=resolved_session.id,
-                    text=last_assistant_text,
-                    finish_reason="stop",
-                )
-            )
+            await run.complete(result, context, finished_at_ms)
             return result
         except ToolExecutionSuspended as suspended:
-            suspended_at_ms = _now_ms()
-            trace.finished_at_ms = suspended_at_ms
-            pending = cast(PendingApproval, suspended.pending_approval)
-            run_state = _agent_run_state_from_suspension(
-                run_id=run_id,
-                agent_name=live_agent.name,
-                session_id=resolved_session.id,
-                agent=live_agent,
-                parent_run_id=parent_run_id,
-                idempotency_key=idempotency_key,
-                started_at_ms=started_at_ms,
-                suspended_at_ms=suspended_at_ms,
-                suspended=suspended,
-                orchestration_path=list(trace.orchestration_path),
-                session=resolved_session,
-                context_indexes=getattr(suspended, "_context_indexes", None),
-            )
-            suspended_result: AgentRunResult[AgentOutputT] = AgentRunResult(
-                run_id=run_id,
-                agent_name=live_agent.name,
-                session=resolved_session,
-                text="",
-                finish_reason="tool-calls",
-                steps=list(cast(list[GenerateTextStep], suspended.steps)),
-                messages=list(cast(list[ModelMessage], suspended.messages)),
-                tool_results=list(
-                    cast(list[ToolExecutionResult], suspended.tool_results)
-                ),
-                trace=trace,
-                orchestration_path=list(trace.orchestration_path),
-                state=run_state,
-                provider_finish_reason=pending.reason,
-            )
-            if context is not None:
-                await _call_agent_hooks(
-                    effective_hooks,
-                    "on_agent_end",
-                    context,
-                    live_agent,
-                    suspended_result,
-                    reverse=True,
-                )
-            if live_agent.run_store is not None:
-                run_state = await _persist_agent_run_state(
-                    live_agent.run_store, run_state
-                )
-                suspended_result.state = run_state
-            await emit_agent(
-                AgentFinishEvent(
-                    run_id=run_id,
-                    session_id=resolved_session.id,
-                    text="",
-                    finish_reason="tool-calls",
-                )
-            )
-            return suspended_result
+            return cast(AgentRunResult[AgentOutputT], await run.suspend(suspended, context))
         except AgentRunCancelled as error:
             trace.finished_at_ms = _now_ms()
             await persist_cancelled(error.reason)
-            error_context = context or AgentContext(
-                run_id=run_id,
-                session_id=resolved_session.id,
-                agent_name=live_agent.name,
-                deps=live_deps,
-                session=resolved_session,
-                cancellation_token=live_cancellation_token,
-            )
-            await _call_error_hooks_preserving(
-                effective_hooks, error_context, live_agent, error
-            )
-            await emit_agent(AgentErrorEvent(error=error))
+            await run.report_error(context, error)
             raise
         except BaseException as caught:
             if isinstance(caught, asyncio.CancelledError):
@@ -881,53 +621,14 @@ def stream_live_agent_impl(
                 transcript = list(resolved_session.messages)
                 for policy in policies:
                     transcript = policy.redact_messages(transcript)
-            trace.finished_at_ms = _now_ms()
+            finished_at_ms = trace.finished_at_ms = _now_ms()
             resolved_session.messages = _strip_runtime_system_messages(
                 transcript, resolved_instructions
             )
-            if live_agent.run_store is not None:
-                failed_result: AgentRunResult[Any] = AgentRunResult(
-                    run_id=run_id,
-                    agent_name=live_agent.name,
-                    session=resolved_session,
-                    text=retained_text(last_assistant_text),
-                    finish_reason="error",
-                    steps=[],
-                    messages=list(resolved_session.messages),
-                    tool_results=list(tool_results),
-                    trace=trace,
-                    orchestration_path=list(trace.orchestration_path),
-                )
-                try:
-                    await _persist_agent_run_state(
-                        live_agent.run_store,
-                        _agent_run_state_from_result(
-                            result=failed_result,
-                            agent=live_agent,
-                            parent_run_id=parent_run_id,
-                            idempotency_key=idempotency_key,
-                            started_at_ms=started_at_ms,
-                            finished_at_ms=trace.finished_at_ms,
-                            error=retained_text(str(failure_error)),
-                        ),
-                    )
-                except AgentRunCancelled as cancelled:
-                    await emit_agent(AgentErrorEvent(error=cancelled))
-                    raise cancelled from failure_error
+            await run.persist_failure(failure_error, last_assistant_text, tool_results, finished_at_ms)
             if not live_session_future.done():
                 live_session_future.set_exception(failure_error)
-            error_context = context or AgentContext(
-                run_id=run_id,
-                session_id=resolved_session.id,
-                agent_name=live_agent.name,
-                deps=live_deps,
-                session=resolved_session,
-                cancellation_token=live_cancellation_token,
-            )
-            await _call_error_hooks_preserving(
-                effective_hooks, error_context, live_agent, failure_error
-            )
-            await emit_agent(AgentErrorEvent(error=failure_error))
+            await run.report_error(context, failure_error)
             raise failure_error  # noqa: B904 - re-raises the handled failure
 
         finally:
