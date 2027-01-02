@@ -8,11 +8,14 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from .._http import ResponseLike
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError
 
 NEON = "gemini-4-neon"
-LONG_DECODE = (NEON, "gemini-4-carbon")
+HELIUM = "gemini-helium"
+# Helium shares Neon's continuation protocol and serving defaults.
+NEON_FAMILY = (NEON, HELIUM)
+LONG_DECODE = (*NEON_FAMILY, "gemini-4-carbon", "gemini-4-hydrogen")
 LIVE = "gemini-4-live"
 LIVE_TRANSLATE = "gemini-4-live-translate"
 TRANSCRIBE = "gemini-transcribe-1"
@@ -25,8 +28,21 @@ THINKING_LEVELS = {
     "gemini-4-argon": ("low", "medium", "high"),
     "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
     NEON: ("low", "medium", "high", "xhigh"),
+    HELIUM: ("minimal", "low", "medium", "high", "xhigh"),
 }
-IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", NEON}
+# Vertex cyber variants share their base model's thinking levels. Google does not
+# document their continuation or caching behavior, so only the levels are inherited.
+CYBER_THINKING_LEVELS = {
+    f"{model_id}-cyber-permissive": THINKING_LEVELS[model_id]
+    for model_id in ("gemini-4-argon", "gemini-4-carbon", NEON, HELIUM)
+}
+CYBER_LOCATIONS = {
+    f"{model_id}-cyber-permissive": locations for model_id, locations in (
+        ("gemini-4-argon", ("global", "us", "eu")), ("gemini-4-carbon", ("global", "us")),
+        (NEON, ("global", "us", "eu")), (HELIUM, ("global", "us")),
+    )
+}
+IMPLICIT_CACHE_ONLY = {"gemini-4-carbon", "gemini-4-hydrogen", *NEON_FAMILY}
 MAX_SEGMENT_TOKENS = 65_536
 MAX_CONTEXT_TOKENS = 1_048_576
 SAMPLING_KEYS = {
@@ -42,6 +58,17 @@ SAMPLING_KEYS = {
     "frequencyPenalty",
     "frequency_penalty",
 }
+
+
+def vertex_locations(model_id: str) -> tuple[str, ...]:
+    if model_id in CYBER_LOCATIONS:
+        return CYBER_LOCATIONS[model_id]
+    return ("global", "us") if model_id == HELIUM else ("global", "us", "eu")
+
+
+def vertex_location_error(model_id: str) -> str:
+    *leading, last = vertex_locations(model_id)
+    return f"Vertex {model_id} requires location {', '.join(leading)}, or {last}."
 
 
 def validate_settings(model_id: str, config: dict[str, Any]) -> None:
@@ -148,6 +175,7 @@ def _usage(total: dict[str, int], segment: dict[str, Any]) -> None:
         ("totalTokenCount", "total_token_count"),
         ("thoughtsTokenCount", "thoughts_token_count"),
         ("cachedContentTokenCount", "cached_content_token_count"),
+        ("toolUsePromptTokenCount", "tool_use_prompt_token_count"),
     ):
         value = segment.get(field, segment.get(alias))
         if isinstance(value, int):
@@ -239,7 +267,7 @@ async def stream_content(
                 if event.data == "[DONE]":
                     break
                 try:
-                    payload = json.loads(event.data)
+                    payload = decode_sse_json(event.data)
                 except ValueError as error:
                     raise _invalid("returned invalid streaming JSON") from error
                 if not isinstance(payload, dict) or "error" in payload:
@@ -309,7 +337,7 @@ async def _interaction_frames(
             async for frame in frames:
                 if frame.data == "[DONE]":
                     continue
-                payload = json.loads(frame.data)
+                payload = decode_sse_json(frame.data)
                 if not isinstance(payload, dict):
                     raise _invalid("returned invalid Interactions streaming data")
                 kind = payload.get("event_type") or frame.event

@@ -47,6 +47,18 @@ def main() -> None:
             rate = entry.pricing.for_date(day)
             assert rate is not None
             print(day, entry.provider, rate.currency, rate.output_per_1m_tokens, "per 1M output tokens")
+    retiring = default_model_catalog.find("qwen", "qwen3.5-plus")
+    assert retiring is not None
+    print(retiring.model_id, "retires on", retiring.retirement_date, "->", retiring.replacement_model_id)
+    neon = default_model_catalog.find("gemini", "gemini-4-neon")
+    assert neon is not None and neon.pricing is not None
+    scheduled = neon.pricing.for_date(date(2027, 1, 12))
+    assert scheduled is not None
+    print(neon.model_id, scheduled.cache_write_per_1m_tokens, "per 1M cache-write tokens from", scheduled.effective_from)
+    live = default_model_catalog.find("openai", "gpt-live-1.2")
+    music = default_model_catalog.find("gemini", "lyria-4")
+    assert live is not None and live.pricing is not None and music is not None and music.pricing is not None
+    print(live.model_id, live.pricing.per_minute, "per minute;", music.model_id, music.pricing.per_request, "per request")
 
 
 if __name__ == "__main__":

@@ -12,9 +12,10 @@ from copy import deepcopy
 from typing import Any
 
 from .._http import ResponseLike
-from .._sse import parse_sse
+from .._sse import decode_sse_json, mark_truncated, parse_sse
 from ..errors import ValidationError
-from ..messages import normalize_finish_reason
+from ..messages import _resolve_finish_reason, normalize_finish_reason
+from .._usage import with_openai_usage_details
 from ..types import (
     FilePart,
     GenerateResult,
@@ -33,6 +34,7 @@ from ..types import (
     ToolCallPart,
     ToolResultPart,
 )
+from ._chat_reasoning import chat_reasoning_details, merge_reasoning_details
 from ._payload import drop_none
 
 
@@ -59,9 +61,10 @@ def chat_messages(
 ) -> list[dict[str, Any]]:
     result = []
     for message in messages:
-        content = []
+        content: list[dict[str, Any]] = []
         calls = []
         reasoning = []
+        details: list[dict[str, Any]] = []
         for part in message.parts:
             if isinstance(part, TextPart):
                 content.append({"type": "text", "text": part.text})
@@ -100,7 +103,10 @@ def chat_messages(
                     part.data.get("reasoning_content"), str
                 ):
                     reasoning.append(part.data["reasoning_content"])
-        if content or calls or reasoning:
+                extra = chat_reasoning_details(part.data, provider) if isinstance(part.data, dict) else None
+                if extra:
+                    details.append(extra)
+        if content or calls or reasoning or details:
             result.append(
                 drop_none(
                     {
@@ -110,6 +116,7 @@ def chat_messages(
                         else content,
                         "tool_calls": calls or None,
                         "reasoning_content": "".join(reasoning) or None,
+                        **merge_reasoning_details(details),
                     }
                 )
             )
@@ -120,11 +127,11 @@ def _usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage")
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("prompt_tokens"),
         output_tokens=usage.get("completion_tokens"),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
 def _call(item: dict[str, Any], provider: str) -> ToolCall:
@@ -153,7 +160,7 @@ def _validated_calls(
     items: Iterable[dict[str, Any]], provider: str, finish: str | None
 ) -> list[ToolCall]:
     calls = [_call(item, provider) for item in items]
-    if calls and finish not in ("tool_calls", "stop"):
+    if calls and normalize_finish_reason(finish) not in ("tool-calls", "stop"):
         raise ValidationError(f"{provider} returned an incomplete tool call.")
     if len({call.id for call in calls}) != len(calls):
         raise ValidationError(f"{provider} returned duplicate tool call IDs.")
@@ -184,12 +191,17 @@ class ChatCompletionsResultMixin(ABC):
                     data={"reasoning_content": message["reasoning_content"]},
                 )
             )
+        details = chat_reasoning_details(message, self.provider)
+        if details:
+            parts.append(ProviderDataPart(provider=self.provider, data=details))
         calls = _validated_calls(message.get("tool_calls") or [], self.provider, choice.get("finish_reason"))
         parts.extend(ToolCallPart(tool_call=call) for call in calls)
         return GenerateResult(
             messages=[ModelMessage(role="assistant", parts=parts)],
             text=text,
-            finish_reason=normalize_finish_reason(choice.get("finish_reason")),
+            finish_reason=_resolve_finish_reason(
+                choice.get("finish_reason"), has_tool_calls=bool(calls), refused=bool(message.get("refusal")),
+            ),
             provider_finish_reason=choice.get("finish_reason"),
             usage=_usage(payload),
             raw_response=payload,
@@ -201,13 +213,14 @@ class ChatCompletionsResultMixin(ABC):
         async def events() -> AsyncIterable[StreamEvent]:
             calls: dict[int, dict[str, Any]] = {}
             finish = None
+            refused = False
             usage = None
             lines = response.iter_lines()
             try:
                 async for event in parse_sse(lines):
                     if event.data == "[DONE]":
                         break
-                    payload = json.loads(event.data)
+                    payload = decode_sse_json(event.data)
                     if payload.get("error"):
                         raise ValidationError(
                             f"{self.provider} returned an error during Chat Completions streaming."
@@ -217,6 +230,7 @@ class ChatCompletionsResultMixin(ABC):
                         if choice.get("index", 0) != 0:
                             continue
                         delta = choice.get("delta") or {}
+                        refused = refused or bool(delta.get("refusal"))
                         if delta.get("content"):
                             yield StreamTextDeltaEvent(text_delta=delta["content"])
                         if delta.get("reasoning_content"):
@@ -224,6 +238,9 @@ class ChatCompletionsResultMixin(ABC):
                                 provider=self.provider,
                                 data={"reasoning_content": delta["reasoning_content"]},
                             )
+                        details = chat_reasoning_details(delta, self.provider)
+                        if details:
+                            yield StreamProviderDataEvent(provider=self.provider, data=details)
                         for item in delta.get("tool_calls") or []:
                             current = calls.setdefault(
                                 item.get("index", 0),
@@ -241,13 +258,13 @@ class ChatCompletionsResultMixin(ABC):
                 if close is not None:
                     await close()
             if finish is None:
-                raise ValidationError(
+                raise mark_truncated(ValidationError(
                     f"{self.provider} Chat Completions stream ended without a finish reason."
-                )
+                ))
             for call in _validated_calls(calls.values(), self.provider, finish):
                 yield StreamToolCallEvent(tool_call=call)
             yield StreamFinishEvent(
-                finish_reason=normalize_finish_reason(finish),
+                finish_reason=_resolve_finish_reason(finish, has_tool_calls=bool(calls), refused=refused),
                 provider_finish_reason=finish,
                 usage=usage,
             )

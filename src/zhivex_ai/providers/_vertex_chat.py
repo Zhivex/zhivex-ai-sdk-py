@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, cast
 
 from .._http import Fetcher
-from ..errors import ProviderHTTPError, UnsupportedFeatureError
+from ..errors import ProviderHTTPError, UnsupportedFeatureError, _response_headers
 from ..messages import validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
@@ -93,6 +93,7 @@ def _body(model_id: str, input: ModelGenerateInput, stream: bool) -> dict[str, A
             raise UnsupportedFeatureError(
                 "Vertex Chat Completions accepts client function tools, not Gemini hosted tools."
             )
+        definition = cast(Any, definition)
         mapped_tools.append(
             {
                 "type": "function",
@@ -158,9 +159,12 @@ class VertexChatLanguageModel(ChatCompletionsResultMixin):
     provider: str = "vertex"
     raw_predict: bool = False
 
+    def _build_body(self, input: ModelGenerateInput, stream: bool) -> dict[str, Any]:
+        return _body(self.model_id, input, stream)
+
     async def _send(self, input: ModelGenerateInput, stream: bool) -> Any:
         validate_message_parts(self, input.messages)
-        body = _body(self.model_id, input, stream)
+        body = self._build_body(input, stream)
         url = f"{self.base_url}/chat/completions"
         if self.raw_predict:
             publisher, model = self.model_id.split("/", 1)
@@ -182,6 +186,7 @@ class VertexChatLanguageModel(ChatCompletionsResultMixin):
                     f"Vertex request failed with status {response.status_code}.",
                     response.status_code,
                     response_body=await response.text(),
+                    response_headers=_response_headers(response),
                 )
             return response
 

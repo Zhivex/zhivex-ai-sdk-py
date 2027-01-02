@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol, cast
 
 from ._streaming import Broadcast
-from .errors import UnsupportedFeatureError, ValidationError
+from .errors import UnsupportedFeatureError, ValidationError, _CompatRuntimeError, _CompatValueError
 from .types import (
     AudioFrame,
     ModelCapabilities,
@@ -169,7 +169,7 @@ class CallbackRealtimeSession(RealtimeSession):
                 if payload is None:
                     raise ConnectionError("Realtime transport closed without a session-end event.")
                 if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > DEFAULT_MAX_REALTIME_MESSAGE_BYTES:
-                    raise ValueError(f"Realtime provider message exceeded maximum size of {DEFAULT_MAX_REALTIME_MESSAGE_BYTES} bytes.")
+                    raise _CompatValueError(f"Realtime provider message exceeded maximum size of {DEFAULT_MAX_REALTIME_MESSAGE_BYTES} bytes.")
                 for event in self._callbacks.parse_event(dict(payload or {})):
                     if isinstance(event, RealtimeSessionEndedEvent):
                         self._ended = True
@@ -216,7 +216,7 @@ async def open_websocket_connection(
     try:
         import websockets
     except Exception as error:
-        raise RuntimeError(
+        raise _CompatRuntimeError(
             'Realtime support requires the "websockets" package. '
             'If you are running from this repo, install dependencies first with `make dev` '
             'or `pip install "zhivex-ai-sdk[realtime]"`.'

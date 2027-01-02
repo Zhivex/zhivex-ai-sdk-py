@@ -69,11 +69,12 @@ class FakeRealtimeConnection:
 
 class AzureOpenAIProviderTests(TestCase):
     def test_azure_openai_uses_versionless_v1_base_url(self) -> None:
-        provider = create_azure_openai(
-            api_key="test",
-            endpoint="https://example.openai.azure.com",
-            api_version="2024-10-21",
-        )
+        with self.assertWarnsRegex(DeprecationWarning, "api_version"):
+            provider = create_azure_openai(
+                api_key="test",
+                endpoint="https://example.openai.azure.com",
+                api_version="2024-10-21",
+            )
 
         model = provider.native.language_model("gpt-4o-mini")
         self.assertEqual(model.base_url, "https://example.openai.azure.com/openai/v1")

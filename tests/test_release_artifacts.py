@@ -217,9 +217,12 @@ class ReleaseArtifactToolingTests(TestCase):
 
         for namespace in [
             "zhivex_ai.evals",
+            "zhivex_ai.decisions",
+            "zhivex_ai.beta.models",
             "zhivex_ai.experimental",
             "zhivex_ai.integrations.protocols",
             "zhivex_ai.integrations.responses",
+            "zhivex_ai.model_profiles",
             "zhivex_ai.workflows",
         ]:
             self.assertIn(f"from {namespace} import", smoke)
@@ -588,8 +591,12 @@ class ReleaseArtifactToolingTests(TestCase):
         self.assertIn("ZHIVEX_SMOKE_PORTABLE_CERTIFICATION: \"1\"", workflow)
         self.assertIn("ZHIVEX_SMOKE_META_CERTIFICATION: \"1\"", workflow)
         self.assertIn("ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS: \"1\"", workflow)
-        self.assertIn("zhivex-ai-sdk==0.23.0", workflow)
-        self.assertIn(expected_sha256, workflow)
+        self.assertNotIn("0.23.0", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("needs: build", workflow)
+        self.assertIn("python scripts/prepare_provider_certification.py", workflow)
+        self.assertIn('--policy "$ZHIVEX_CERTIFICATION_POLICY"', workflow)
+        self.assertNotIn("secrets.", workflow.split("  certify:")[0])
         self.assertIn("retention-days: 30", workflow)
         self.assertNotIn("id-token: write", workflow)
         action_refs = re.findall(r"uses:\s+[^@\s]+@([^\s#]+)", workflow)

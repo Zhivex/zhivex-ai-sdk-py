@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
 import xml.etree.ElementTree as ET
 from contextlib import redirect_stderr, redirect_stdout
+from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -176,3 +178,63 @@ class ZhivexCliTests(unittest.TestCase):
                         ),
                         2,
                     )
+
+
+@unittest.skipUnless(find_spec("fastapi") and find_spec("uvicorn"), "api extra is not installed")
+class ZhivexServeAuthTests(unittest.TestCase):
+    def _serve(self, *flags: str, env: dict[str, str] | None = None):
+        agent = Agent(name="assistant", model=create_mock_language_model())
+        apps: list[Any] = []
+        stderr = StringIO()
+        with (
+            patch.dict("os.environ", env or {}),
+            patch("zhivex_ai.cli.load_agent", return_value=agent),
+            patch("uvicorn.run", side_effect=lambda app, **_: apps.append(app)),
+            redirect_stderr(stderr),
+        ):
+            if "ZHIVEX_SERVE_TOKEN" not in (env or {}):
+                os.environ.pop("ZHIVEX_SERVE_TOKEN", None)
+            status = main(["serve", "my_app:agent", *flags])
+        return status, apps, stderr.getvalue()
+
+    def test_loopback_hosts_need_no_confirmation(self) -> None:
+        for host in ("127.0.0.1", "::1", "localhost"):
+            self.assertEqual(self._serve("--host", host)[::2], (0, ""))
+
+    def test_exposed_hosts_require_confirmation(self) -> None:
+        for host in ("0.0.0.0", "::", "example.com", ""):
+            status, apps, stderr = self._serve("--host", host)
+            self.assertEqual((status, apps), (2, []))
+            self.assertIn("--allow-unauthenticated", stderr)
+        status, apps, stderr = self._serve("--host", "0.0.0.0", "--allow-unauthenticated")
+        self.assertEqual((status, len(apps)), (0, 1))
+        self.assertIn("without authentication", stderr)
+
+    def test_bearer_token_protects_the_responses_server(self) -> None:
+        from fastapi.testclient import TestClient
+
+        body = {"model": "default", "input": "hi"}
+        for flags, name in (((), "ZHIVEX_SERVE_TOKEN"), (("--auth-token-env", "CUSTOM_TOKEN"), "CUSTOM_TOKEN")):
+            status, apps, stderr = self._serve("--host", "0.0.0.0", *flags, env={name: "s3cret"})
+            self.assertEqual((status, stderr), (0, ""))
+            with TestClient(apps[0]) as client:
+                self.assertEqual(client.post("/v1/responses", json=body).status_code, 401)
+                wrong = {"authorization": "Bearer nope"}
+                self.assertEqual(client.post("/v1/responses", json=body, headers=wrong).status_code, 401)
+                right = {"authorization": "Bearer s3cret"}
+                self.assertEqual(client.post("/v1/responses", json=body, headers=right).status_code, 200)
+
+    @unittest.skipUnless(find_spec("a2a"), "A2A optional extra is not installed")
+    def test_bearer_token_protects_the_a2a_server(self) -> None:
+        from fastapi.testclient import TestClient
+
+        status, apps, _ = self._serve("--protocol", "a2a", env={"ZHIVEX_SERVE_TOKEN": "s3cret"})
+        self.assertEqual(status, 0)
+        with TestClient(apps[0]) as client:
+            self.assertEqual(client.get("/a2a/tasks/missing").status_code, 401)
+            self.assertNotEqual(client.get("/a2a/tasks/missing", headers={"authorization": "Bearer s3cret"}).status_code, 401)
+
+    def test_explicit_missing_token_variable_fails(self) -> None:
+        status, apps, stderr = self._serve("--auth-token-env", "ZHIVEX_TEST_MISSING_TOKEN")
+        self.assertEqual((status, apps), (2, []))
+        self.assertIn("ZHIVEX_TEST_MISSING_TOKEN", stderr)

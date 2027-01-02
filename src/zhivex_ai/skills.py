@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from .errors import ValidationError
+from .errors import ValidationError, _CompatValueError
 from .types import ToolDefinition
 
 SkillDependencyType = Literal["mcp", "python", "binary"]
@@ -266,7 +266,7 @@ def skill(
             loaded.install_path = install_path
         return loaded
     if not name or not description or not instructions:
-        raise ValueError('Pass either an existing SkillDefinition, a "path", or the trio "name", "description", and "instructions".')
+        raise _CompatValueError('Pass either an existing SkillDefinition, a "path", or the trio "name", "description", and "instructions".')
     return SkillDefinition(
         name=name,
         description=description,

@@ -2,45 +2,33 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import builtins
 import json
 import os
 import time
 from collections.abc import AsyncIterable, Callable
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
-from urllib.parse import urlencode, urlparse, urlunparse
 
 from .._http import Fetcher, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, mark_truncated, parse_sse, truncated_stream_error
+from .._usage import with_openai_usage_details
 from ..errors import (
     ConfigurationError,
-    ProviderHTTPError,
     UnsupportedFeatureError,
     ValidationError,
     ZhivexAIError,
 )
-from ..messages import (
-    is_callable_tool_definition,
-    is_hosted_tool_definition,
-    normalize_finish_reason,
-    validate_file_part,
-    validate_message_parts,
-)
+from ..messages import validate_message_parts
 from ..realtime import (
     CallbackRealtimeSession,
     RealtimeConnectionFactory,
     RealtimeSessionCallbacks,
-    encode_audio_frame,
     open_websocket_connection,
-    tool_result_payload,
 )
-from ..runtime import with_retry
-from ..schema import create_schema_adapter
+from ..runtime import _with_response_retry as with_retry
 from ..types import (
     AgentCapabilities,
-    AudioFrame,
     AudioInput,
     BatchesClient,
     ContainersClient,
@@ -48,45 +36,23 @@ from ..types import (
     EmbeddingContent,
     EmbeddingModel,
     EmbedResult,
-    FilePart,
     FilesClient,
-    FileSearchBatch,
-    FileSearchDocument,
-    FileSearchDocumentListResult,
-    FileSearchOperation,
-    FileSearchSearchResult,
-    FileSearchStore,
-    FileSearchStoreListResult,
     FileSearchStoresClient,
     GenerateResult,
     GroundedGenerateResult,
     GroundedLanguageModel,
     GroundedModelGenerateInput,
-    GroundingSource,
     ImagesClient,
-    ImagesResult,
     LanguageModel,
     ModelCapabilities,
     ModelGenerateInput,
-    ModelMessage,
     ModerationsClient,
     ProviderDataPart,
-    ProviderFile,
-    ProviderImage,
-    ProviderUpload,
-    ProviderUploadPart,
-    RealtimeAudioOutputEvent,
     RealtimeConnectOptions,
-    RealtimeErrorEvent,
     RealtimeModel,
-    RealtimeResponseCompletedEvent,
     RealtimeSession,
     RealtimeSessionConfig,
-    RealtimeSessionEndedEvent,
-    RealtimeTextDeltaEvent,
     RealtimeTokenResult,
-    RealtimeToolCallEvent,
-    RealtimeTranscriptEvent,
     ResponsesClient,
     RetryOptions,
     SkillsClient,
@@ -101,32 +67,232 @@ from ..types import (
     TokenUsage,
     ToolCall,
     ToolCallPart,
-    ToolChoiceName,
-    ToolExecutionResult,
-    ToolResultPart,
     TranscriptionModel,
     TranscriptionOutput,
     UploadsClient,
 )
-from ._openai_astra63 import ASTRA_63, astra_media_input, validate_astra_options
+from ._model_families import gpt6_kind, is_gpt6_family
+from ._openai_compat_http import (
+    _parse_json_error as _parse_json_error,
+)
+from ._openai_compat_http import (
+    _request_url as _request_url,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_audio_format as _openai_realtime_audio_format,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_build_audio as _openai_realtime_build_audio,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_build_text as _openai_realtime_build_text,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_build_tool_result as _openai_realtime_build_tool_result,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_build_update as _openai_realtime_build_update,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_headers as _openai_realtime_headers,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_parse_event as _openai_realtime_parse_event,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_provider_options as _openai_realtime_provider_options,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_session_config as _openai_realtime_session_config,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_session_payload as _openai_realtime_session_payload,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_tools as _openai_realtime_tools,
+)
+from ._openai_compat_realtime import (
+    _openai_realtime_url as _openai_realtime_url,
+)
+from ._openai_compat_requests import (
+    _AZURE_GPT6_PROFILES as _AZURE_GPT6_PROFILES,
+)
+from ._openai_compat_requests import (
+    _extract_sources as _extract_sources,
+)
+from ._openai_compat_requests import (
+    _gpt6_responses_options as _gpt6_responses_options,
+)
+from ._openai_compat_requests import (
+    _is_object_schema as _is_object_schema,
+)
+from ._openai_compat_requests import (
+    _make_schema_nullable as _make_schema_nullable,
+)
+from ._openai_compat_requests import (
+    _map_file_part as _map_file_part,
+)
+from ._openai_compat_requests import (
+    _map_hosted_tool as _map_hosted_tool,
+)
+from ._openai_compat_requests import (
+    _map_message_content as _map_message_content,
+)
+from ._openai_compat_requests import (
+    _map_qwen_responses_message_content as _map_qwen_responses_message_content,
+)
+from ._openai_compat_requests import (
+    _map_reasoning as _map_reasoning,
+)
+from ._openai_compat_requests import (
+    _map_structured_output as _map_structured_output,
+)
+from ._openai_compat_requests import (
+    _map_tool_choice as _map_tool_choice,
+)
+from ._openai_compat_requests import (
+    _map_tools as _map_tools,
+)
+from ._openai_compat_requests import (
+    _normalize_openai_strict_tool_schema as _normalize_openai_strict_tool_schema,
+)
+from ._openai_compat_requests import (
+    _qwen_reasoning_options as _qwen_reasoning_options,
+)
+from ._openai_compat_requests import (
+    _resolve_json_schema_ref as _resolve_json_schema_ref,
+)
+from ._openai_compat_requests import (
+    _responses_body as _responses_body,
+)
+from ._openai_compat_requests import (
+    _responses_call_item as _responses_call_item,
+)
+from ._openai_compat_requests import (
+    _schema_allows_null as _schema_allows_null,
+)
+from ._openai_compat_requests import (
+    _serialize_provider_data_input as _serialize_provider_data_input,
+)
+from ._openai_compat_requests import (
+    _serialize_tool_output as _serialize_tool_output,
+)
+from ._openai_compat_requests import (
+    _system_instructions as _system_instructions,
+)
+from ._openai_compat_requests import (
+    _to_qwen_responses_input as _to_qwen_responses_input,
+)
+from ._openai_compat_requests import (
+    _to_responses_input as _to_responses_input,
+)
+from ._openai_compat_requests import (
+    _validate_azure_gpt6 as _validate_azure_gpt6,
+)
+from ._openai_compat_requests import (
+    _validate_openai_response_body as _validate_openai_response_body,
+)
+from ._openai_compat_requests import (
+    _validate_openai_strict_tool_schema as _validate_openai_strict_tool_schema,
+)
+from ._openai_compat_requests import (
+    _validate_qwen_responses_tools as _validate_qwen_responses_tools,
+)
+from ._openai_compat_requests import (
+    _visit_json_schema_nodes as _visit_json_schema_nodes,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleBatchesClient as OpenAICompatibleBatchesClient,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleContainersClient as OpenAICompatibleContainersClient,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleFilesClient as OpenAICompatibleFilesClient,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleFileSearchStoresClient as OpenAICompatibleFileSearchStoresClient,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleImagesClient as OpenAICompatibleImagesClient,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleModerationsClient as OpenAICompatibleModerationsClient,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleSkillsClient as OpenAICompatibleSkillsClient,
+)
+from ._openai_compat_resources import (
+    OpenAICompatibleUploadsClient as OpenAICompatibleUploadsClient,
+)
+from ._openai_compat_resources import (
+    _normalize_binary as _normalize_binary,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_file as _normalize_openai_file,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_image as _normalize_openai_image,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_timestamp as _normalize_openai_timestamp,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_upload as _normalize_openai_upload,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_upload_part as _normalize_openai_upload_part,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_vector_store as _normalize_openai_vector_store,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_vector_store_attributes as _normalize_openai_vector_store_attributes,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_vector_store_batch as _normalize_openai_vector_store_batch,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_vector_store_file as _normalize_openai_vector_store_file,
+)
+from ._openai_compat_resources import (
+    _normalize_openai_vector_store_operation as _normalize_openai_vector_store_operation,
+)
+from ._openai_compat_resources import (
+    _openai_vector_store_file_batch_name as _openai_vector_store_file_batch_name,
+)
+from ._openai_compat_resources import (
+    _openai_vector_store_file_name as _openai_vector_store_file_name,
+)
+from ._openai_compat_resources import (
+    _parse_openai_vector_store_file_batch_name as _parse_openai_vector_store_file_batch_name,
+)
+from ._openai_compat_resources import (
+    _parse_openai_vector_store_file_name as _parse_openai_vector_store_file_name,
+)
 from ._openai_responses_normalization import (
-    _image_media_type_from_format,
     _is_openai_attributed_item,
     _is_openai_final_message,
     _is_provider_managed_output_item,
     _normalize_tool_call_input,
     _parse_output_item,
     _parse_provider_data_output_item,
-    _parse_provider_data_value,
     _parse_response_finish_reason,
     _parse_responses_message,
     _parse_responses_usage,
     _provider_managed_tool_call,
     _response_reference_part,
 )
+from ._openai_responses_normalization import (
+    _parse_provider_data_value as _parse_provider_data_value,
+)
 from ._payload import drop_none
-from ._qwen4 import is_qwen4, qwen4_part_options, qwen4_video_content
-from ._qwen_omni import is_qwen_omni, omni_file_content, validate_omni_input
+from ._qwen4 import is_qwen4
+from ._responses_replay import (
+    StreamReplay,
+    uses_developer_instructions,
+    with_developer_instructions,
+)
 from ._responses_stream_items import ResponsesStreamItems
 from .base import ProviderAdapter
 
@@ -243,2275 +409,6 @@ OPENAI_COMPAT_REALTIME_CAPABILITIES = replace(
 
 
 
-def _parse_json_error(provider_name: str, status_code: int, body: str) -> ProviderHTTPError:
-    return ProviderHTTPError(f"{provider_name} request failed with status {status_code}.", status_code, response_body=body)
-
-
-def _request_url(base_url: str, path: str, params: dict[str, Any] | None = None) -> str:
-    if not params:
-        return f"{base_url}{path}"
-    pairs: list[tuple[str, str]] = []
-    for key, value in params.items():
-        if value is None:
-            continue
-        if isinstance(value, (list, tuple)):
-            pairs.extend((key, str(item)) for item in value if item is not None)
-            continue
-        pairs.append((key, str(value)))
-    query = urlencode(pairs)
-    return f"{base_url}{path}" if not query else f"{base_url}{path}?{query}"
-
-
-def _system_instructions(messages: list[ModelMessage]) -> str | None:
-    text = "\n".join(
-        part.text for message in messages if message.role == "system" for part in message.parts if part.type == "text"
-    )
-    return text or None
-
-
-def _map_file_part(part: FilePart) -> dict[str, Any]:
-    validate_file_part(part)
-    if part.text is not None or part.document_content is not None:
-        raise ValidationError('This SDK does not map FilePart "text" or "document_content" to OpenAI-compatible file inputs.')
-    payload: dict[str, Any] = {"type": "input_file"}
-    if part.data is not None:
-        payload["file_data"] = part.data
-    if part.file_id is not None:
-        payload["file_id"] = part.file_id
-    if part.url is not None:
-        payload["file_url"] = part.url
-    if part.filename is not None:
-        payload["filename"] = part.filename
-    return payload
-
-
-def _map_message_content(message: ModelMessage, *, astra63: bool = False) -> list[dict[str, Any]]:
-    content: list[dict[str, Any]] = []
-    for part in message.parts:
-        if part.type == "text":
-            content.append({"type": "output_text" if message.role == "assistant" else "input_text", "text": part.text})
-        elif part.type == "image":
-            content.append({"type": "input_image", "image_url": part.image})
-        elif part.type == "file":
-            media = astra_media_input(part, message.role) if astra63 else None
-            content.append(media or _map_file_part(part))
-    return content
-
-
-def _map_qwen_responses_message_content(message: ModelMessage, model_id: str = "") -> str | list[dict[str, Any]]:
-    content: list[dict[str, Any]] = []
-    text_chunks: list[str] = []
-    for part in message.parts:
-        if part.type == "text":
-            text_chunks.append(part.text)
-            content.append(
-                {
-                    "type": "output_text" if message.role == "assistant" else "input_text",
-                    "text": part.text,
-                }
-            )
-        elif part.type == "image":
-            if message.role == "assistant":
-                raise UnsupportedFeatureError(
-                    'Provider "qwen" Responses history does not accept assistant image input.'
-                )
-            content.append({"type": "input_image", "image_url": part.image})
-        elif part.type == "file":
-            if message.role == "assistant":
-                raise UnsupportedFeatureError(
-                    'Provider "qwen" Responses history does not accept assistant file input.'
-                )
-            if is_qwen4(model_id):
-                content.append(qwen4_video_content(part, chat=False))
-            else:
-                content.append(omni_file_content(part) if is_qwen_omni(model_id) else _map_file_part(part))
-        if is_qwen4(model_id) and part.type in ("text", "image", "file"):
-            content[-1].update(qwen4_part_options(part))
-    if message.role != "assistant" and content and all(item.get("type") == "input_text" and len(item) == 2 for item in content):
-        return "".join(text_chunks)
-    return content
-
-
-def _serialize_tool_output(tool_result: ToolExecutionResult) -> str:
-    value = (
-        {"message": tool_result.error.message}
-        if tool_result.is_error and tool_result.error is not None
-        else tool_result.output
-    )
-    return json.dumps(value)
-
-
-def _serialize_provider_data_input(message: ModelMessage, provider_name: str) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    accepted_providers = {provider_name}
-    if provider_name == "azure-openai":
-        accepted_providers.add("openai")
-    for part in message.parts:
-        if getattr(part, "type", None) != "provider-data":
-            continue
-        provider = getattr(part, "provider", "")
-        data = getattr(part, "data", None)
-        if provider not in accepted_providers:
-            continue
-        if provider_name == "openai" and isinstance(data, dict) and data.get("type") == "openai_multi_agent_item":
-            if isinstance(data.get("item"), dict):
-                items.append(deepcopy(data["item"]))
-            continue
-        if provider_name == "openai" and isinstance(data, dict) and data.get("type") == "reasoning" and data.get("encrypted_content"):
-            items.append(deepcopy(data))
-            continue
-        if isinstance(data, dict) and data.get("type") in {"program", "program_output"}:
-            items.append(deepcopy(data))
-            continue
-        parsed = _parse_provider_data_value(data, provider_name)
-        if parsed is None:
-            continue
-        if getattr(parsed, "type", None) == "mcp_approval_response":
-            items.append(drop_none(asdict(parsed)))
-    return items
-
-
-def _to_responses_input(messages: list[ModelMessage], provider_name: str, model_id: str = "") -> list[dict[str, Any]]:
-    astra63 = provider_name == "openai" and model_id.strip().lower() == ASTRA_63
-    items: list[dict[str, Any]] = []
-    for message in messages:
-        if message.role == "system":
-            continue
-        if message.role == "tool":
-            for part in message.parts:
-                if isinstance(part, ToolResultPart):
-                    if part.tool_result.provider_metadata.get("item_type") == "computer_call":
-                        result = part.tool_result
-                        if result.is_error or not isinstance(result.output, dict):
-                            raise ValidationError("Cannot replay an unsuccessful computer effect.")
-                        output = result.output.get("output")
-                        checks = result.output.get("acknowledged_safety_checks", [])
-                        pending = result.provider_metadata.get("pending_safety_checks", [])
-                        if not isinstance(output, dict) or output.get("type") != "computer_screenshot" or checks != pending:
-                            raise ValidationError("Computer screenshot or safety acknowledgement does not match its call.")
-                        items.append({
-                            "type": "computer_call_output", "call_id": result.tool_call_id,
-                            "output": deepcopy(output), "acknowledged_safety_checks": deepcopy(checks),
-                        })
-                        continue
-                    payload: dict[str, Any] = {
-                            "type": "function_call_output",
-                            "call_id": part.tool_result.tool_call_id,
-                            "output": _serialize_tool_output(part.tool_result),
-                        }
-                    caller = part.tool_result.provider_metadata.get("caller")
-                    if isinstance(caller, dict):
-                        payload["caller"] = deepcopy(caller)
-                    items.append(payload)
-            items.extend(_serialize_provider_data_input(message, provider_name))
-            continue
-
-        if provider_name == "openai" and message.role == "assistant":
-            # Opaque attributed items already carry their text and client calls.
-            ordinary_parts = [
-                part for part in message.parts
-                if not (
-                    getattr(part, "provider_metadata", {}).get("openai_multi_agent_item")
-                    or isinstance(part, ToolCallPart) and part.tool_call.provider_metadata.get("openai_multi_agent_item")
-                )
-            ]
-            content = _map_message_content(ModelMessage(role=message.role, parts=ordinary_parts), astra63=astra63)
-        else:
-            content = _map_message_content(message, astra63=astra63)
-        if content:
-            items.append(
-                {
-                    "type": "message",
-                    "role": "assistant" if message.role == "assistant" else "user",
-                    "content": content,
-                }
-            )
-
-        if message.role == "assistant":
-            # Preserve provider-owned response items before the function calls
-            # they initiated. Programmatic Tool Calling relies on this order
-            # when output items are replayed with store=False.
-            items.extend(_serialize_provider_data_input(message, provider_name))
-            for part in message.parts:
-                if isinstance(part, ToolCallPart):
-                    if provider_name == "openai" and part.tool_call.provider_metadata.get("openai_multi_agent_item"):
-                        continue
-                    if part.tool_call.provider_metadata.get("item_type") == "computer_call":
-                        native = deepcopy(part.tool_call.provider_metadata)
-                        native.pop("provider_managed", None)
-                        native.pop("item_type", None)
-                        items.append(native)
-                        continue
-                    payload = {
-                            "type": "function_call",
-                            "call_id": part.tool_call.id,
-                            "name": part.tool_call.name,
-                            "arguments": json.dumps(part.tool_call.input),
-                        }
-                    caller = part.tool_call.provider_metadata.get("caller")
-                    if isinstance(caller, dict):
-                        payload["caller"] = deepcopy(caller)
-                    items.append(payload)
-        else:
-            items.extend(_serialize_provider_data_input(message, provider_name))
-    return items
-
-
-def _to_qwen_responses_input(messages: list[ModelMessage], model_id: str = "") -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    for message in messages:
-        if message.role == "system":
-            continue
-        if message.role == "tool":
-            for part in message.parts:
-                if isinstance(part, ToolResultPart):
-                    items.append(
-                        {
-                            "type": "function_call_output",
-                            "call_id": part.tool_result.tool_call_id,
-                            "output": _serialize_tool_output(part.tool_result),
-                        }
-                    )
-            items.extend(_serialize_provider_data_input(message, "qwen"))
-            continue
-        if is_qwen4(model_id) and message.role == "assistant":
-            items.extend(
-                deepcopy(part.data) for part in message.parts
-                if isinstance(part, ProviderDataPart) and part.provider == "qwen"
-                and isinstance(part.data, dict) and part.data.get("type") == "reasoning"
-            )
-        content = _map_qwen_responses_message_content(message, model_id)
-        if content:
-            items.append(
-                {
-                    "role": "assistant" if message.role == "assistant" else "user",
-                    "content": content,
-                }
-            )
-        if message.role == "assistant":
-            for part in message.parts:
-                if isinstance(part, ToolCallPart):
-                    items.append(
-                        {
-                            "type": "function_call",
-                            "call_id": part.tool_call.id,
-                            "name": part.tool_call.name,
-                            "arguments": json.dumps(part.tool_call.input),
-                        }
-                    )
-        items.extend(_serialize_provider_data_input(message, "qwen"))
-    return items
-
-
-def _map_hosted_tool(tool: Any, provider_name: str) -> dict[str, Any]:
-    provider = getattr(tool, "provider", None)
-    accepted_providers = {None, provider_name}
-    if provider_name == "azure-openai":
-        accepted_providers.add("openai")
-    if provider not in accepted_providers:
-        raise ValidationError(
-            f'Hosted tool "{getattr(tool, "name", "")}" targets provider "{provider}", but this model uses "{provider_name}".'
-        )
-    payload = {"type": tool.type}
-    if isinstance(tool.config, dict):
-        payload.update(deepcopy(tool.config))
-    elif tool.config is not None:
-        payload["config"] = deepcopy(tool.config)
-    return drop_none(payload)
-
-
-def _map_tools(tools: dict[str, Any] | None, *, provider_name: str) -> list[dict[str, Any]] | None:
-    if not tools:
-        return None
-    mapped = []
-    for tool in tools.values():
-        if tool.metadata.get("zhivex_native_computer") == "openai-ga":
-            if provider_name != "openai":
-                raise ValidationError("Native GA computer execution is supported only on OpenAI Responses.")
-            mapped.append({"type": "computer"})
-            continue
-        if is_hosted_tool_definition(tool):
-            mapped.append(_map_hosted_tool(tool, provider_name))
-            continue
-        parameters = create_schema_adapter(tool.schema).json_schema()
-        if getattr(tool, "source", None) == "mcp":
-            parameters = _normalize_openai_strict_tool_schema(parameters)
-        _validate_openai_strict_tool_schema(tool.name, parameters)
-        mapped.append(
-            drop_none(
-                {
-                "type": "function",
-                "name": tool.name,
-                "description": tool.description,
-                "strict": True,
-                "parameters": parameters,
-                    "output_schema": create_schema_adapter(tool.output_schema).json_schema()
-                    if tool.output_schema is not None
-                    else None,
-                    "allowed_callers": list(tool.allowed_callers) if tool.allowed_callers else None,
-                    "defer_loading": tool.defer_loading,
-                }
-            )
-        )
-    return mapped
-
-
-def _resolve_json_schema_ref(ref: str, root: dict[str, Any]) -> dict[str, Any] | None:
-    if not ref.startswith("#/"):
-        return None
-    current: Any = root
-    for part in ref[2:].split("/"):
-        if not isinstance(current, dict):
-            return None
-        current = current.get(part)
-    return current if isinstance(current, dict) else None
-
-
-def _visit_json_schema_nodes(schema: Any, root: dict[str, Any], visit: Any, seen: set[int]) -> None:
-    if not isinstance(schema, dict):
-        if isinstance(schema, list):
-            for item in schema:
-                _visit_json_schema_nodes(item, root, visit, seen)
-        return
-    marker = id(schema)
-    if marker in seen:
-        return
-    seen.add(marker)
-    visit(schema)
-    ref = schema.get("$ref")
-    if isinstance(ref, str):
-        resolved = _resolve_json_schema_ref(ref, root)
-        if resolved is not None:
-            _visit_json_schema_nodes(resolved, root, visit, seen)
-    for key in ("properties", "$defs", "definitions", "patternProperties"):
-        nested = schema.get(key)
-        if isinstance(nested, dict):
-            for value in nested.values():
-                _visit_json_schema_nodes(value, root, visit, seen)
-    if isinstance(schema.get("additionalProperties"), dict):
-        _visit_json_schema_nodes(schema["additionalProperties"], root, visit, seen)
-    if isinstance(schema.get("items"), dict):
-        _visit_json_schema_nodes(schema["items"], root, visit, seen)
-    elif isinstance(schema.get("items"), list):
-        for item in schema["items"]:
-            _visit_json_schema_nodes(item, root, visit, seen)
-    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
-        nested = schema.get(key)
-        if isinstance(nested, list):
-            for item in nested:
-                _visit_json_schema_nodes(item, root, visit, seen)
-    if isinstance(schema.get("not"), dict):
-        _visit_json_schema_nodes(schema["not"], root, visit, seen)
-
-
-def _is_object_schema(schema: dict[str, Any]) -> bool:
-    kind = schema.get("type")
-    if kind == "object":
-        return True
-    return isinstance(kind, list) and "object" in kind
-
-
-def _schema_allows_null(schema: Any) -> bool:
-    if not isinstance(schema, dict):
-        return False
-    kind = schema.get("type")
-    if kind == "null":
-        return True
-    if isinstance(kind, list) and "null" in kind:
-        return True
-    for key in ("anyOf", "oneOf"):
-        variants = schema.get(key)
-        if isinstance(variants, list):
-            for item in variants:
-                if isinstance(item, dict) and item.get("type") == "null":
-                    return True
-    return False
-
-
-def _make_schema_nullable(schema: dict[str, Any]) -> dict[str, Any]:
-    if _schema_allows_null(schema):
-        return schema
-    return {"anyOf": [schema, {"type": "null"}]}
-
-
-def _normalize_openai_strict_tool_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    normalized = deepcopy(schema)
-
-    def visit(node: Any) -> Any:
-        if isinstance(node, list):
-            return [visit(item) for item in node]
-        if not isinstance(node, dict):
-            return node
-
-        updated = {key: visit(value) for key, value in node.items()}
-
-        properties = updated.get("properties")
-        if isinstance(properties, dict):
-            required = updated.get("required")
-            required_names = set(required) if isinstance(required, list) else set()
-            normalized_properties: dict[str, Any] = {}
-            for name, property_schema in properties.items():
-                if name not in required_names and isinstance(property_schema, dict):
-                    normalized_properties[name] = _make_schema_nullable(property_schema)
-                else:
-                    normalized_properties[name] = property_schema
-            updated["properties"] = normalized_properties
-            updated["required"] = list(normalized_properties.keys())
-
-        if _is_object_schema(updated):
-            updated["additionalProperties"] = False
-
-        return updated
-
-    return visit(normalized)
-
-
-def _validate_openai_strict_tool_schema(tool_name: str, schema: dict[str, Any]) -> None:
-    errors: list[str] = []
-
-    def visit(node: dict[str, Any]) -> None:
-        if not _is_object_schema(node):
-            return
-        if node.get("additionalProperties") is not False:
-            errors.append('set "additionalProperties": false on every object')
-        properties = node.get("properties")
-        if isinstance(properties, dict) and properties:
-            required = node.get("required")
-            required_names = set(required) if isinstance(required, list) else set()
-            missing = sorted(name for name in properties if name not in required_names)
-            if missing:
-                errors.append(f'mark every property as required (missing: {", ".join(missing)})')
-
-    _visit_json_schema_nodes(schema, schema, visit, set())
-    if not errors:
-        return
-    unique_errors: list[str] = []
-    for error in errors:
-        if error not in unique_errors:
-            unique_errors.append(error)
-    details = "; ".join(unique_errors)
-    raise ValidationError(
-        f'OpenAI tool "{tool_name}" uses a schema that is incompatible with strict mode: {details}. '
-        'Use a closed object schema, for example a Pydantic BaseModel with extra="forbid", '
-        "instead of an open-ended mapping like dict[str, str]."
-    )
-
-
-def _map_tool_choice(
-    tool_choice: str | ToolChoiceName | None,
-    *,
-    provider_name: str,
-) -> str | dict[str, Any] | None:
-    if tool_choice is None:
-        return None
-    if isinstance(tool_choice, str):
-        if provider_name == "openrouter" and tool_choice == "required":
-            raise UnsupportedFeatureError('Provider "openrouter" does not support "tool_choice=\\"required\\"" in Responses API.')
-        return tool_choice
-    if provider_name == "qwen":
-        return {
-            "type": "allowed_tools",
-            "mode": "required",
-            "tools": [{"type": "function", "name": tool_choice.tool_name}],
-        }
-    return {
-        "type": "function",
-        "name": tool_choice.tool_name,
-    }
-
-
-def _map_structured_output(input: ModelGenerateInput) -> dict[str, Any] | None:
-    if input.structured_output is None or input.structured_output.mode != "native":
-        return None
-    return {
-        "format": {
-            "type": "json_schema",
-            "name": input.structured_output.name or "response",
-            "strict": True,
-            "schema": create_schema_adapter(input.structured_output.schema).json_schema(),
-        }
-    }
-
-
-def _map_reasoning(input: ModelGenerateInput, provider_name: str) -> dict[str, Any] | None:
-    if input.reasoning is None:
-        return None
-    if input.reasoning.budget_tokens is not None:
-        raise UnsupportedFeatureError(f'Provider "{provider_name}" does not support "reasoning.budgetTokens".')
-    return {"effort": input.reasoning.effort}
-
-
-def _qwen_reasoning_options(model_id: str, input: ModelGenerateInput) -> dict[str, Any]:
-    if input.reasoning is None:
-        if model_id.strip().lower() in {"qwen3.8-omni-flash", "qwen3.8-max", "qwen3.8-max-0902", "qwen3.8-max-2026-09-02"} and (
-            input.tool_choice == "required" or isinstance(input.tool_choice, ToolChoiceName)
-        ):
-            # Qwen3.8-Max reasons at xhigh by default, while forced tool choice
-            # requires non-thinking mode. Preserve the portable tool-choice
-            # contract by disabling thinking when the caller did not select an
-            # explicit reasoning mode.
-            return {"reasoning": {"effort": "none"}}
-        return {}
-    if input.reasoning.budget_tokens is not None:
-        raise UnsupportedFeatureError('Provider "qwen" does not support "reasoning.budgetTokens" through the Responses API.')
-    if input.reasoning.effort is None:
-        return {}
-    return {"reasoning": {"effort": input.reasoning.effort}}
-
-
-def _validate_qwen_responses_tools(
-    model_id: str,
-    input: ModelGenerateInput,
-    mapped_tools: list[dict[str, Any]],
-) -> None:
-    tool_types = {str(tool.get("type") or "") for tool in mapped_tools}
-    if is_qwen_omni(model_id) and tool_types - {"function", "web_search"}:
-        raise UnsupportedFeatureError("Qwen Omni supports only function and web_search tools.")
-    reasoning_effort = input.reasoning.effort if input.reasoning is not None else None
-    thinking_enabled = reasoning_effort not in {None, "none"}
-
-    if "web_extractor" in tool_types and "web_search" not in tool_types:
-        raise ValidationError('Provider "qwen" requires the "web_search" tool when using "web_extractor".')
-    thinking_tools = sorted(tool_types & {"code_interpreter", "web_extractor"})
-    if thinking_tools and reasoning_effort == "none":
-        raise ValidationError(
-            f'Provider "qwen" does not support reasoning effort "none" when using '
-            f'{", ".join(thinking_tools)}.'
-        )
-    if thinking_enabled and (input.tool_choice == "required" or isinstance(input.tool_choice, ToolChoiceName)):
-        raise UnsupportedFeatureError(
-            'Provider "qwen" does not support required or named tool choice while reasoning is enabled. '
-            'Omit tool_choice or use "auto".'
-        )
-
-
-_AZURE_GPT6_PROFILES = frozenset({"gpt-6.2-astra", "gpt-6.2-sol", ASTRA_63})
-_OPENAI_GPT6_PROFILES = _AZURE_GPT6_PROFILES | {"gpt-6.1-terra"}
-
-
-def _gpt6_responses_options(input: ModelGenerateInput | GroundedModelGenerateInput, options: dict[str, Any]) -> dict[str, Any]:
-    options = dict(options)
-    if "reasoning_effort" in options:
-        raise UnsupportedFeatureError("OpenAI Responses takes reasoning.effort.")
-    include = options.get("include", [])
-    if not isinstance(include, list) or not all(isinstance(item, str) for item in include):
-        raise ValidationError("OpenAI Responses include must be a list of strings.")
-    if options.get("store") is False:
-        options["include"] = list(dict.fromkeys([*include, "reasoning.encrypted_content"]))
-    if input.reasoning is not None:
-        if input.reasoning.budget_tokens is not None:
-            raise UnsupportedFeatureError("OpenAI GPT-6 does not support reasoning token budgets.")
-        if input.reasoning.effort is not None:
-            raw = options.get("reasoning", {})
-            if not isinstance(raw, dict):
-                raise ValidationError("OpenAI Responses reasoning must be an object.")
-            options["reasoning"] = {**raw, "effort": input.reasoning.effort}
-    return options
-
-
-def _validate_azure_gpt6(body: dict[str, Any]) -> None:
-    # Only apply to exact model IDs. Custom deployment names are opaque.
-    if body.get("model") not in _AZURE_GPT6_PROFILES:
-        return
-    for message in body.get("input") or []:
-        if isinstance(message, dict) and isinstance(message.get("content"), list):
-            for part in message["content"]:
-                if isinstance(part, dict) and part.get("type") in {"input_audio", "input_video", "input_video_reference", "input_file"}:
-                    raise UnsupportedFeatureError("Azure GPT-6.2 and 6.3 accept only text and image inputs.")
-    _validate_openai_response_body(body)
-
-
-def _validate_openai_response_body(body: dict[str, Any]) -> None:
-    model_id = str(body.get("model") or "").strip().lower()
-    family = next((name for name in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna")
-                   if model_id == name or model_id.startswith(name + "-")), None)
-    if model_id in _OPENAI_GPT6_PROFILES:
-        family = model_id
-    reasoning = body.get("reasoning")
-    if reasoning is None:
-        reasoning = {}
-    if family:
-        if not isinstance(reasoning, dict):
-            raise ValidationError("GPT-6 reasoning must be an object.")
-        if family == ASTRA_63:
-            validate_astra_options(body, reasoning)
-        effort = reasoning.get("effort")
-        allowed = {None, "low", "medium", "high", "xhigh", "max"}
-        if family in {"gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"}:
-            allowed.add("none")
-        if effort is not None and (not isinstance(effort, str) or effort not in allowed):
-            raise UnsupportedFeatureError(f'{family} does not support reasoning effort {effort!r}.')
-        unsupported: set[str] = set()
-        if effort != "none":
-            unsupported.update(key for key in ("temperature", "top_p", "top_logprobs", "logprobs") if body.get(key) is not None)
-            if "message.output_text.logprobs" in (body.get("include") or []):
-                unsupported.add("message.output_text.logprobs")
-        if body.get("prompt_cache_retention") is not None:
-            unsupported.add("prompt_cache_retention; use prompt_cache_options.ttl")
-        if unsupported:
-            raise UnsupportedFeatureError(f'{family} does not support: ' + ", ".join(sorted(unsupported)))
-    multi_agent = body.get("multi_agent")
-    if multi_agent is None:
-        return
-    if not isinstance(multi_agent, dict) or not isinstance(multi_agent.get("enabled", False), bool):
-        raise ValidationError("multi_agent must be an object with a boolean enabled field.")
-    if not multi_agent.get("enabled"):
-        return
-    if not (family in _OPENAI_GPT6_PROFILES or family == "gpt-6.1-sol" or model_id.startswith("gpt-5.6")):
-        raise UnsupportedFeatureError("OpenAI Multi-agent requires a supported GPT-6, GPT-6.1 Sol, or GPT-5.6 model.")
-    concurrency = multi_agent.get("max_concurrent_subagents")
-    if concurrency is not None and (isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1):
-        raise ValidationError("multi_agent.max_concurrent_subagents must be a positive integer.")
-    if isinstance(reasoning, dict) and reasoning.get("summary") is not None:
-        raise UnsupportedFeatureError("OpenAI Multi-agent does not support reasoning.summary.")
-    if body.get("max_tool_calls") is not None:
-        raise UnsupportedFeatureError("OpenAI Multi-agent does not support max_tool_calls.")
-
-
-def _responses_body(model_id: str, provider_name: str, input: ModelGenerateInput, *, stream: bool) -> dict[str, Any]:
-    if provider_name == "qwen" and is_qwen_omni(model_id):
-        validate_omni_input(input)
-    provider_options = deepcopy(input.provider_options or {})
-    provider_tools = provider_options.pop("tools", None)
-    if provider_tools is not None and not isinstance(provider_tools, list):
-        raise ValidationError('The OpenAI-compatible "provider_options.tools" field must be a list.')
-    merged_tools = []
-    mapped_tools = _map_tools(input.tools, provider_name=provider_name) or []
-    if mapped_tools:
-        merged_tools.extend(mapped_tools)
-    if provider_tools:
-        merged_tools.extend(deepcopy(provider_tools))
-    if provider_name == "qwen":
-        _validate_qwen_responses_tools(model_id, input, merged_tools)
-    if provider_name == "qwen" and input.tool_choice == "required" and len(merged_tools) != 1:
-        raise UnsupportedFeatureError('Provider "qwen" only supports `tool_choice="required"` when exactly one tool is available.')
-    body = {
-        "model": model_id,
-        "instructions": _system_instructions(input.messages),
-        "input": _to_qwen_responses_input(input.messages, model_id) if provider_name == "qwen" else _to_responses_input(input.messages, provider_name, model_id),
-        "tools": merged_tools or None,
-        "tool_choice": _map_tool_choice(input.tool_choice, provider_name=provider_name),
-        "text": _map_structured_output(input),
-        "temperature": input.temperature,
-        "max_output_tokens": input.max_tokens,
-        "reasoning": None if provider_name == "qwen" else _map_reasoning(input, provider_name),
-        "parallel_tool_calls": None if provider_name == "qwen" else True if merged_tools else None,
-        **provider_options,
-        **(_qwen_reasoning_options(model_id, input) if provider_name == "qwen" else {}),
-        "stream": True if stream else None,
-    }
-    if provider_name == "openai":
-        _validate_openai_response_body(body)
-    if provider_name == "azure-openai" and model_id in _AZURE_GPT6_PROFILES:
-        if body.get("model") != model_id:
-            raise ValidationError("Azure deployment is selected by the model.")
-        _validate_azure_gpt6(body)
-    if provider_name == "azure-openai" and model_id.startswith("gpt-6-astra"):
-        unsupported = {key for key in ("temperature", "top_p", "top_logprobs", "prompt_cache_retention") if body.get(key) is not None}
-        if "message.output_text.logprobs" in (body.get("include") or []):
-            unsupported.add("message.output_text.logprobs")
-        if unsupported:
-            raise UnsupportedFeatureError("GPT-6 Astra does not support: " + ", ".join(sorted(unsupported)))
-        reasoning = body.get("reasoning") or {}
-        if isinstance(reasoning, dict) and reasoning.get("effort") not in {None, "low", "medium", "high", "xhigh", "max"}:
-            raise UnsupportedFeatureError("GPT-6 Astra reasoning effort must be low, medium, high, xhigh, or max.")
-    return drop_none(body)
-
-
-def _extract_sources(value: Any) -> list[GroundingSource]:
-    found: list[GroundingSource] = []
-
-    def visit(node: Any) -> None:
-        if not isinstance(node, dict):
-            if isinstance(node, list):
-                for item in node:
-                    visit(item)
-            return
-        if isinstance(node.get("url"), str):
-            found.append(
-                GroundingSource(
-                    url=node["url"],
-                    title=node.get("title"),
-                    snippet=node.get("snippet"),
-                    provider_metadata=node,
-                )
-            )
-        for child in node.values():
-            visit(child)
-
-    visit(value)
-    deduped: list[GroundingSource] = []
-    seen: set[str] = set()
-    for item in found:
-        if item.url in seen:
-            continue
-        seen.add(item.url)
-        deduped.append(item)
-    return deduped
-
-
-def _normalize_binary(data: bytes | bytearray | memoryview) -> bytes:
-    if isinstance(data, memoryview):
-        return data.tobytes()
-    return bytes(data)
-
-
-def _normalize_openai_file(payload: dict[str, Any], *, provider: str) -> ProviderFile:
-    return ProviderFile(
-        provider=provider,
-        id=str(payload.get("id") or ""),
-        filename=payload.get("filename"),
-        media_type=payload.get("mime_type"),
-        size_bytes=payload.get("bytes"),
-        status=payload.get("status"),
-        url=payload.get("url"),
-        created_at=payload.get("created_at"),
-        metadata=dict(payload),
-    )
-
-
-def _normalize_openai_image(payload: dict[str, Any], *, provider: str, default_media_type: str | None = None) -> ProviderImage:
-    media_type = payload.get("media_type") or _image_media_type_from_format(payload.get("output_format"), default=default_media_type or "image/png")
-    return ProviderImage(
-        provider=provider,
-        b64_json=payload.get("b64_json"),
-        url=payload.get("url"),
-        revised_prompt=payload.get("revised_prompt"),
-        media_type=media_type,
-        metadata=dict(payload),
-    )
-
-
-def _normalize_openai_upload(payload: dict[str, Any], *, provider: str) -> ProviderUpload:
-    file_payload = payload.get("file")
-    return ProviderUpload(
-        provider=provider,
-        id=str(payload.get("id") or ""),
-        filename=payload.get("filename"),
-        purpose=payload.get("purpose"),
-        bytes=payload.get("bytes"),
-        status=payload.get("status"),
-        mime_type=payload.get("mime_type"),
-        created_at=payload.get("created_at"),
-        expires_at=payload.get("expires_at"),
-        completed_at=payload.get("completed_at"),
-        cancelled_at=payload.get("cancelled_at"),
-        file=_normalize_openai_file(dict(file_payload), provider=provider) if isinstance(file_payload, dict) else None,
-        metadata=dict(payload),
-    )
-
-
-def _normalize_openai_upload_part(payload: dict[str, Any], *, provider: str) -> ProviderUploadPart:
-    return ProviderUploadPart(
-        provider=provider,
-        id=str(payload.get("id") or ""),
-        upload_id=payload.get("upload_id"),
-        created_at=payload.get("created_at"),
-        metadata=dict(payload),
-    )
-
-
-def _normalize_openai_timestamp(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
-
-
-def _normalize_openai_vector_store(payload: dict[str, Any]) -> FileSearchStore:
-    return FileSearchStore(
-        name=str(payload.get("id") or ""),
-        display_name=payload.get("name"),
-        create_time=_normalize_openai_timestamp(payload.get("created_at")),
-        update_time=_normalize_openai_timestamp(payload.get("last_active_at")),
-        metadata=dict(payload),
-    )
-
-
-def _normalize_openai_vector_store_attributes(custom_metadata: list[dict[str, Any]] | None) -> dict[str, Any] | None:
-    if not custom_metadata:
-        return None
-    attributes: dict[str, Any] = {}
-    for item in custom_metadata:
-        if not isinstance(item, dict):
-            continue
-        if "key" in item:
-            key = str(item.get("key") or "")
-            if not key:
-                continue
-            if "value" in item:
-                attributes[key] = deepcopy(item.get("value"))
-                continue
-            for value_key in ("string_value", "number_value", "boolean_value", "bool_value"):
-                if value_key in item:
-                    attributes[key] = deepcopy(item.get(value_key))
-                    break
-            continue
-        for key, value in item.items():
-            attributes[str(key)] = deepcopy(value)
-    return attributes or None
-
-
-def _openai_vector_store_file_name(store_id: str, file_id: str) -> str:
-    return f"vector_stores/{store_id}/files/{file_id}"
-
-
-def _openai_vector_store_file_batch_name(store_id: str, batch_id: str) -> str:
-    return f"vector_stores/{store_id}/file_batches/{batch_id}"
-
-
-def _parse_openai_vector_store_file_name(name: str) -> tuple[str, str]:
-    parts = [part for part in name.split("/") if part]
-    if len(parts) >= 4 and parts[0] == "vector_stores" and parts[2] == "files":
-        return parts[1], parts[3]
-    if len(parts) == 2:
-        return parts[0], parts[1]
-    raise ValidationError(
-        'OpenAI vector store document names must look like "vector_stores/<store_id>/files/<file_id>" or "<store_id>/<file_id>".'
-    )
-
-
-def _parse_openai_vector_store_file_batch_name(name: str) -> tuple[str, str]:
-    parts = [part for part in name.split("/") if part]
-    if len(parts) >= 4 and parts[0] == "vector_stores" and parts[2] == "file_batches":
-        return parts[1], parts[3]
-    if len(parts) == 2:
-        return parts[0], parts[1]
-    raise ValidationError(
-        'OpenAI vector store batch names must look like "vector_stores/<store_id>/file_batches/<batch_id>" or "<store_id>/<batch_id>".'
-    )
-
-
-def _normalize_openai_vector_store_file(payload: dict[str, Any], *, store_id: str | None = None) -> FileSearchDocument:
-    resolved_store_id = store_id or str(payload.get("vector_store_id") or "")
-    file_id = str(payload.get("id") or payload.get("file_id") or "")
-    name = _openai_vector_store_file_name(resolved_store_id, file_id) if resolved_store_id and file_id else file_id
-    size_bytes = payload.get("usage_bytes")
-    try:
-        parsed_size = int(size_bytes) if size_bytes is not None else None
-    except (TypeError, ValueError):
-        parsed_size = None
-    attributes = payload.get("attributes")
-    custom_metadata = [dict(attributes)] if isinstance(attributes, dict) and attributes else []
-    return FileSearchDocument(
-        name=name,
-        display_name=payload.get("filename") or payload.get("display_name") or file_id or None,
-        custom_metadata=custom_metadata,
-        state=payload.get("status"),
-        size_bytes=parsed_size,
-        media_type=payload.get("mime_type"),
-        create_time=_normalize_openai_timestamp(payload.get("created_at")),
-        update_time=_normalize_openai_timestamp(payload.get("last_active_at")),
-        metadata=dict(payload),
-    )
-
-
-def _normalize_openai_vector_store_operation(payload: dict[str, Any], *, store_id: str | None = None) -> FileSearchOperation:
-    status = str(payload.get("status") or "").lower()
-    file_name = None
-    resolved_store_id = store_id or str(payload.get("vector_store_id") or "")
-    file_id = str(payload.get("id") or payload.get("file_id") or "")
-    if resolved_store_id and file_id:
-        file_name = _openai_vector_store_file_name(resolved_store_id, file_id)
-    return FileSearchOperation(
-        name=file_name or str(payload.get("id") or ""),
-        done=bool(payload.get("deleted")) or status in {"completed", "failed", "cancelled"},
-        metadata=dict(payload),
-        response=dict(payload),
-        error=dict(payload.get("last_error") or {}) if isinstance(payload.get("last_error"), dict) else None,
-        raw_response=payload,
-    )
-
-
-def _normalize_openai_vector_store_batch(payload: dict[str, Any], *, store_id: str | None = None) -> FileSearchBatch:
-    resolved_store_id = store_id or str(payload.get("vector_store_id") or "")
-    batch_id = str(payload.get("id") or "")
-    name = _openai_vector_store_file_batch_name(resolved_store_id, batch_id) if resolved_store_id and batch_id else batch_id
-    return FileSearchBatch(
-        name=name,
-        file_search_store_name=resolved_store_id or None,
-        state=payload.get("status"),
-        create_time=_normalize_openai_timestamp(payload.get("created_at")),
-        metadata=dict(payload),
-        raw_response=payload,
-    )
-
-
-@dataclass(slots=True)
-class OpenAICompatibleFilesClient(FilesClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-    default_purpose: str = "assistants"
-
-    def _headers(self, *, json_content: bool = True) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        headers = {self.auth_header: value}
-        if json_content:
-            headers["content-type"] = "application/json"
-        return headers
-
-    async def upload(
-        self,
-        *,
-        data: bytes | bytearray | memoryview,
-        filename: str,
-        media_type: str = "application/pdf",
-        purpose: str | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> ProviderFile:
-        response = await self.fetch(
-            f"{self.base_url}/files",
-            headers=self._headers(json_content=False),
-            body={
-                "data": {"purpose": purpose or self.default_purpose, **({"metadata": json.dumps(metadata)} if metadata else {})},
-                "files": {"file": (filename, _normalize_binary(data), media_type)},
-            },
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_file(await response.json(), provider=self.provider)
-
-    async def list(self) -> list[ProviderFile]:
-        response = await self.fetch(
-            f"{self.base_url}/files",
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return [_normalize_openai_file(dict(item), provider=self.provider) for item in payload.get("data") or []]
-
-    async def get(self, file_id: str) -> ProviderFile:
-        response = await self.fetch(
-            f"{self.base_url}/files/{file_id}",
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_file(await response.json(), provider=self.provider)
-
-    async def download(self, file_id: str) -> bytes:
-        response = await self.fetch(
-            f"{self.base_url}/files/{file_id}/content",
-            method="GET",
-            headers=self._headers(json_content=False),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.read()
-
-    async def delete(self, file_id: str) -> bool:
-        response = await self.fetch(
-            f"{self.base_url}/files/{file_id}",
-            method="DELETE",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return bool(payload.get("deleted"))
-
-
-@dataclass(slots=True)
-class OpenAICompatibleImagesClient(ImagesClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-
-    def _headers(self, *, json_content: bool = True) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        headers = {self.auth_header: value}
-        if json_content:
-            headers["content-type"] = "application/json"
-        return headers
-
-    def _validate_image_options(self, model: str | None, output_format: str | None, extra: dict[str, Any] | None) -> None:
-        options = extra or {}
-        if self.provider != "openai" or options.get("model", model) not in ("gpt-image-2.6-sunburst", "gpt-image-2.6-flare"):
-            return
-        if options.get("complexity", "high") not in ("low", "medium", "high"):
-            raise ValidationError("GPT-Image 2.6 complexity must be low, medium or high.")
-        if options.get("output_format", output_format) == "svg" and (
-            options.get("n", 1) != 1 or options.get("stream") or "partial_images" in options or "output_compression" in options
-        ):
-            raise UnsupportedFeatureError("SVG requires a single non-streaming image without compression or partial images.")
-
-    async def generate(
-        self,
-        *,
-        prompt: str,
-        model: str | None = None,
-        size: str | None = None,
-        quality: str | None = None,
-        background: str | None = None,
-        output_format: str | None = None,
-        moderation: str | None = None,
-        user: str | None = None,
-        extra_body: dict[str, Any] | None = None,
-    ) -> ImagesResult:
-        self._validate_image_options(model, output_format, extra_body)
-        response = await self.fetch(
-            f"{self.base_url}/images/generations",
-            headers=self._headers(),
-            json_body=drop_none(
-                {
-                    "prompt": prompt,
-                    "model": model,
-                    "size": size,
-                    "quality": quality,
-                    "background": background,
-                    "output_format": output_format,
-                    "moderation": moderation,
-                    "user": user,
-                    **deepcopy(extra_body or {}),
-                }
-            ),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return ImagesResult(
-            images=[
-                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format((extra_body or {}).get("output_format", output_format)))
-                for item in payload.get("data") or []
-                if isinstance(item, dict)
-            ],
-            created_at=payload.get("created"),
-            raw_response=payload,
-        )
-
-    async def edit(
-        self,
-        *,
-        prompt: str,
-        image: bytes | bytearray | memoryview | list[bytes | bytearray | memoryview],
-        image_filenames: str | list[str] | None = None,
-        image_media_type: str | list[str] | None = None,
-        model: str | None = None,
-        mask: bytes | bytearray | memoryview | None = None,
-        mask_filename: str | None = None,
-        mask_media_type: str | None = None,
-        size: str | None = None,
-        quality: str | None = None,
-        background: str | None = None,
-        output_format: str | None = None,
-        moderation: str | None = None,
-        user: str | None = None,
-        extra_body: dict[str, Any] | None = None,
-    ) -> ImagesResult:
-        self._validate_image_options(model, output_format, extra_body)
-        images = image if isinstance(image, list) else [image]
-        filenames = image_filenames if isinstance(image_filenames, list) else [image_filenames] * len(images)
-        media_types = image_media_type if isinstance(image_media_type, list) else [image_media_type] * len(images)
-        files_payload: list[tuple[str, tuple[str, bytes, str]]] = []
-        for index, image_item in enumerate(images):
-            files_payload.append(
-                (
-                    "image[]",
-                    (
-                        filenames[index] or f"image-{index + 1}.png",
-                        _normalize_binary(image_item),
-                        media_types[index] or "image/png",
-                    ),
-                )
-            )
-        if mask is not None:
-            files_payload.append(
-                (
-                    "mask",
-                    (
-                        mask_filename or "mask.png",
-                        _normalize_binary(mask),
-                        mask_media_type or "image/png",
-                    ),
-                )
-            )
-        response = await self.fetch(
-            f"{self.base_url}/images/edits",
-            headers=self._headers(json_content=False),
-            body={
-                "data": drop_none(
-                    {
-                        "prompt": prompt,
-                        "model": model,
-                        "size": size,
-                        "quality": quality,
-                        "background": background,
-                        "output_format": output_format,
-                        "moderation": moderation,
-                        "user": user,
-                        **deepcopy(extra_body or {}),
-                    }
-                ),
-                "files": files_payload,
-            },
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return ImagesResult(
-            images=[
-                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format((extra_body or {}).get("output_format", output_format)))
-                for item in payload.get("data") or []
-                if isinstance(item, dict)
-            ],
-            created_at=payload.get("created"),
-            raw_response=payload,
-        )
-
-    async def variation(
-        self,
-        *,
-        image: bytes | bytearray | memoryview,
-        image_filename: str | None = None,
-        image_media_type: str | None = None,
-        model: str | None = None,
-        size: str | None = None,
-        quality: str | None = None,
-        background: str | None = None,
-        output_format: str | None = None,
-        user: str | None = None,
-        extra_body: dict[str, Any] | None = None,
-    ) -> ImagesResult:
-        response = await self.fetch(
-            f"{self.base_url}/images/variations",
-            headers=self._headers(json_content=False),
-            body={
-                "data": drop_none(
-                    {
-                        "model": model,
-                        "size": size,
-                        "quality": quality,
-                        "background": background,
-                        "output_format": output_format,
-                        "user": user,
-                        **deepcopy(extra_body or {}),
-                    }
-                ),
-                "files": {
-                    "image": (
-                        image_filename or "image.png",
-                        _normalize_binary(image),
-                        image_media_type or "image/png",
-                    )
-                },
-            },
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return ImagesResult(
-            images=[
-                _normalize_openai_image(dict(item), provider=self.provider, default_media_type=_image_media_type_from_format((extra_body or {}).get("output_format", output_format)))
-                for item in payload.get("data") or []
-                if isinstance(item, dict)
-            ],
-            created_at=payload.get("created"),
-            raw_response=payload,
-        )
-
-
-@dataclass(slots=True)
-class OpenAICompatibleUploadsClient(UploadsClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-
-    def _headers(self, *, json_content: bool = True) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        headers = {self.auth_header: value}
-        if json_content:
-            headers["content-type"] = "application/json"
-        return headers
-
-    async def create(
-        self,
-        *,
-        filename: str,
-        bytes: int,
-        mime_type: str,
-        purpose: str,
-        expires_after: dict[str, Any] | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> ProviderUpload:
-        response = await self.fetch(
-            f"{self.base_url}/uploads",
-            headers=self._headers(),
-            json_body=drop_none(
-                {
-                    "filename": filename,
-                    "bytes": bytes,
-                    "mime_type": mime_type,
-                    "purpose": purpose,
-                    "expires_after": deepcopy(expires_after),
-                    "metadata": deepcopy(metadata),
-                }
-            ),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_upload(await response.json(), provider=self.provider)
-
-    async def add_part(
-        self,
-        *,
-        upload_id: str,
-        data: bytes | bytearray | memoryview,
-        filename: str | None = None,
-        media_type: str | None = None,
-    ) -> ProviderUploadPart:
-        response = await self.fetch(
-            f"{self.base_url}/uploads/{upload_id}/parts",
-            headers=self._headers(json_content=False),
-            body={
-                "data": None,
-                "files": {
-                    "data": (
-                        filename or "part.bin",
-                        _normalize_binary(data),
-                        media_type or "application/octet-stream",
-                    )
-                },
-            },
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_upload_part(await response.json(), provider=self.provider)
-
-    async def complete(
-        self,
-        upload_id: str,
-        *,
-        part_ids: list[str],
-        md5: str | None = None,
-    ) -> ProviderUpload:
-        response = await self.fetch(
-            f"{self.base_url}/uploads/{upload_id}/complete",
-            headers=self._headers(),
-            json_body=drop_none({"part_ids": list(part_ids), "md5": md5}),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_upload(await response.json(), provider=self.provider)
-
-    async def cancel(self, upload_id: str) -> ProviderUpload:
-        response = await self.fetch(
-            f"{self.base_url}/uploads/{upload_id}/cancel",
-            headers=self._headers(),
-            json_body={},
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_upload(await response.json(), provider=self.provider)
-
-    async def upload_bytes(
-        self,
-        *,
-        data: bytes | bytearray | memoryview,
-        filename: str,
-        mime_type: str,
-        purpose: str,
-        part_size_bytes: int = 64 * 1024 * 1024,
-        expires_after: dict[str, Any] | None = None,
-        metadata: dict[str, Any] | None = None,
-        md5: str | None = None,
-    ) -> ProviderFile:
-        raw = _normalize_binary(data)
-        if part_size_bytes <= 0:
-            raise ValidationError('"part_size_bytes" must be greater than zero.')
-        upload = await self.create(
-            filename=filename,
-            bytes=len(raw),
-            mime_type=mime_type,
-            purpose=purpose,
-            expires_after=deepcopy(expires_after),
-            metadata=deepcopy(metadata),
-        )
-        part_ids: list[str] = []
-        for index in range(0, len(raw), part_size_bytes):
-            part = await self.add_part(
-                upload_id=upload.id,
-                data=raw[index:index + part_size_bytes],
-                filename=f"{filename}.part-{len(part_ids) + 1}",
-                media_type="application/octet-stream",
-            )
-            part_ids.append(part.id)
-        completed = await self.complete(upload.id, part_ids=part_ids, md5=md5)
-        if completed.file is None:
-            raise ValidationError('OpenAI upload completed without returning a created file object.')
-        return completed.file
-
-
-@dataclass(slots=True)
-class OpenAICompatibleModerationsClient(ModerationsClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-
-    def _headers(self) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        return {self.auth_header: value, "content-type": "application/json"}
-
-    async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/moderations",
-                headers=self._headers(),
-                json_body=deepcopy(body),
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-
-@dataclass(slots=True)
-class OpenAICompatibleBatchesClient(BatchesClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-
-    def _headers(self) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        return {self.auth_header: value, "content-type": "application/json"}
-
-    async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/batches",
-                headers=self._headers(),
-                json_body=deepcopy(body),
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def retrieve(self, batch_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/batches/{batch_id}",
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def list(
-        self,
-        *,
-        after: str | None = None,
-        limit: int | None = None,
-        options: RetryOptions | None = None,
-    ) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                _request_url(self.base_url, "/batches", {"after": after, "limit": limit}),
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def cancel(self, batch_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/batches/{batch_id}/cancel",
-                headers=self._headers(),
-                json_body={},
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-
-@dataclass(slots=True)
-class OpenAICompatibleContainersClient(ContainersClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-
-    def _headers(self, *, json_content: bool = True) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        headers = {self.auth_header: value}
-        if json_content:
-            headers["content-type"] = "application/json"
-        return headers
-
-    async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/containers",
-                headers=self._headers(),
-                json_body=deepcopy(body),
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def retrieve(self, container_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/containers/{container_id}",
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def delete(self, container_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/containers/{container_id}",
-                method="DELETE",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def list(
-        self,
-        *,
-        after: str | None = None,
-        limit: int | None = None,
-        options: RetryOptions | None = None,
-    ) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                _request_url(self.base_url, "/containers", {"after": after, "limit": limit}),
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def create_file(
-        self,
-        *,
-        container_id: str,
-        data: bytes | bytearray | memoryview,
-        filename: str,
-        media_type: str = "application/octet-stream",
-        options: RetryOptions | None = None,
-    ) -> ProviderFile:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/containers/{container_id}/files",
-                headers=self._headers(json_content=False),
-                body={"data": None, "files": {"file": (filename, _normalize_binary(data), media_type)}},
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_file(await response.json(), provider=self.provider)
-
-    async def list_files(
-        self,
-        container_id: str,
-        *,
-        after: str | None = None,
-        limit: int | None = None,
-        options: RetryOptions | None = None,
-    ) -> builtins.list[ProviderFile]:
-        response = await with_retry(
-            lambda: self.fetch(
-                _request_url(self.base_url, f"/containers/{container_id}/files", {"after": after, "limit": limit}),
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return [_normalize_openai_file(dict(item), provider=self.provider) for item in payload.get("data") or []]
-
-    async def retrieve_file(
-        self,
-        container_id: str,
-        file_id: str,
-        options: RetryOptions | None = None,
-    ) -> ProviderFile:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/containers/{container_id}/files/{file_id}",
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_file(await response.json(), provider=self.provider)
-
-    async def delete_file(
-        self,
-        container_id: str,
-        file_id: str,
-        options: RetryOptions | None = None,
-    ) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/containers/{container_id}/files/{file_id}",
-                method="DELETE",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def retrieve_file_content(
-        self,
-        container_id: str,
-        file_id: str,
-        options: RetryOptions | None = None,
-    ) -> bytes:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/containers/{container_id}/files/{file_id}/content",
-                method="GET",
-                headers=self._headers(json_content=False),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.read()
-
-
-@dataclass(slots=True)
-class OpenAICompatibleSkillsClient(SkillsClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-
-    def _headers(self, *, json_content: bool = True) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        headers = {self.auth_header: value}
-        if json_content:
-            headers["content-type"] = "application/json"
-        return headers
-
-    async def create(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills",
-                headers=self._headers(),
-                json_body=deepcopy(body),
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def retrieve(self, skill_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}",
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def retrieve_content(self, skill_id: str, options: RetryOptions | None = None) -> bytes:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}/content",
-                method="GET",
-                headers=self._headers(json_content=False),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.read()
-
-    async def update(self, skill_id: str, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}",
-                headers=self._headers(),
-                json_body=deepcopy(body),
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def delete(self, skill_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}",
-                method="DELETE",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def list(
-        self,
-        *,
-        after: str | None = None,
-        limit: int | None = None,
-        options: RetryOptions | None = None,
-    ) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                _request_url(self.base_url, "/skills", {"after": after, "limit": limit}),
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def create_version(self, skill_id: str, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}/versions",
-                headers=self._headers(),
-                json_body=deepcopy(body),
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def retrieve_version(
-        self,
-        skill_id: str,
-        version_id: str,
-        options: RetryOptions | None = None,
-    ) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}/versions/{version_id}",
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def retrieve_version_content(
-        self,
-        skill_id: str,
-        version_id: str,
-        options: RetryOptions | None = None,
-    ) -> bytes:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}/versions/{version_id}/content",
-                method="GET",
-                headers=self._headers(json_content=False),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.read()
-
-    async def delete_version(
-        self,
-        skill_id: str,
-        version_id: str,
-        options: RetryOptions | None = None,
-    ) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                f"{self.base_url}/skills/{skill_id}/versions/{version_id}",
-                method="DELETE",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-    async def list_versions(
-        self,
-        skill_id: str,
-        *,
-        after: str | None = None,
-        limit: int | None = None,
-        options: RetryOptions | None = None,
-    ) -> dict[str, Any]:
-        response = await with_retry(
-            lambda: self.fetch(
-                _request_url(self.base_url, f"/skills/{skill_id}/versions", {"after": after, "limit": limit}),
-                method="GET",
-                headers=self._headers(),
-                json_body=None,
-                timeout_ms=options.timeout_ms if options else None,
-            ),
-            max_retries=options.max_retries if options and options.max_retries is not None else 0,
-            retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.json()
-
-
-@dataclass(slots=True)
-class OpenAICompatibleFileSearchStoresClient(FileSearchStoresClient):
-    provider: str
-    api_key: str
-    base_url: str
-    fetch: Fetcher
-    auth_header: str = "authorization"
-    auth_prefix: str = "Bearer "
-    default_purpose: str = "assistants"
-
-    def _headers(self) -> dict[str, str]:
-        value = self.api_key if not self.auth_prefix else f"{self.auth_prefix}{self.api_key}"
-        return {
-            self.auth_header: value,
-            "content-type": "application/json",
-        }
-
-    def _files_client(self) -> OpenAICompatibleFilesClient:
-        return OpenAICompatibleFilesClient(
-            provider=self.provider,
-            api_key=self.api_key,
-            base_url=self.base_url,
-            fetch=self.fetch,
-            auth_header=self.auth_header,
-            auth_prefix=self.auth_prefix,
-            default_purpose=self.default_purpose,
-        )
-
-    async def create(
-        self,
-        *,
-        display_name: str | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> FileSearchStore:
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores",
-            headers=self._headers(),
-            json_body=drop_none({"name": display_name, "metadata": deepcopy(metadata)}),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store(await response.json())
-
-    async def list(
-        self,
-        *,
-        page_size: int | None = None,
-        page_token: str | None = None,
-    ) -> FileSearchStoreListResult:
-        response = await self.fetch(
-            _request_url(self.base_url, "/vector_stores", {"limit": page_size, "after": page_token}),
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return FileSearchStoreListResult(
-            stores=[_normalize_openai_vector_store(dict(item)) for item in payload.get("data") or []],
-            next_page_token=(payload.get("last_id") or payload.get("next_page")) if payload.get("has_more") else None,
-            raw_response=payload,
-        )
-
-    async def get(self, name: str) -> FileSearchStore:
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{name}",
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store(await response.json())
-
-    async def update(
-        self,
-        name: str,
-        *,
-        display_name: str | None = None,
-        metadata: dict[str, Any] | None = None,
-        expires_after: dict[str, Any] | None = None,
-    ) -> FileSearchStore:
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{name}",
-            headers=self._headers(),
-            json_body=drop_none(
-                {
-                    "name": display_name,
-                    "metadata": deepcopy(metadata),
-                    "expires_after": deepcopy(expires_after),
-                }
-            ),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store(await response.json())
-
-    async def delete(self, name: str, *, force: bool = False) -> bool:
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{name}",
-            method="DELETE",
-            headers=self._headers(),
-            json_body=({"force": True} if force else None),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return bool(payload.get("deleted"))
-
-    async def upload(
-        self,
-        *,
-        file_search_store_name: str,
-        data: bytes | bytearray | memoryview,
-        filename: str,
-        media_type: str | None = None,
-        display_name: str | None = None,
-        custom_metadata: builtins.list[dict[str, Any]] | None = None,
-        chunking_config: dict[str, Any] | None = None,
-    ) -> FileSearchOperation:
-        uploaded = await self._files_client().upload(
-            data=_normalize_binary(data),
-            filename=filename,
-            media_type=media_type or "application/octet-stream",
-            purpose=self.default_purpose,
-        )
-        return await self.import_file(
-            file_search_store_name=file_search_store_name,
-            file_name=uploaded.id,
-            custom_metadata=custom_metadata,
-            chunking_config=deepcopy(chunking_config),
-        )
-
-    async def import_file(
-        self,
-        *,
-        file_search_store_name: str,
-        file_name: str,
-        custom_metadata: builtins.list[dict[str, Any]] | None = None,
-        chunking_config: dict[str, Any] | None = None,
-    ) -> FileSearchOperation:
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{file_search_store_name}/files",
-            headers=self._headers(),
-            json_body=drop_none(
-                {
-                    "file_id": file_name,
-                    "attributes": _normalize_openai_vector_store_attributes(custom_metadata),
-                    "chunking_strategy": deepcopy(chunking_config),
-                }
-            ),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store_operation(await response.json(), store_id=file_search_store_name)
-
-    async def list_documents(
-        self,
-        *,
-        file_search_store_name: str,
-        page_size: int | None = None,
-        page_token: str | None = None,
-    ) -> FileSearchDocumentListResult:
-        response = await self.fetch(
-            _request_url(
-                self.base_url,
-                f"/vector_stores/{file_search_store_name}/files",
-                {"limit": page_size, "after": page_token},
-            ),
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return FileSearchDocumentListResult(
-            documents=[
-                _normalize_openai_vector_store_file(dict(item), store_id=file_search_store_name)
-                for item in payload.get("data") or []
-            ],
-            next_page_token=(payload.get("last_id") or payload.get("next_page")) if payload.get("has_more") else None,
-            raw_response=payload,
-        )
-
-    async def get_document(self, name: str) -> FileSearchDocument:
-        store_id, file_id = _parse_openai_vector_store_file_name(name)
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{store_id}/files/{file_id}",
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store_file(await response.json(), store_id=store_id)
-
-    async def download_document(self, name: str) -> bytes:
-        store_id, file_id = _parse_openai_vector_store_file_name(name)
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{store_id}/files/{file_id}/content",
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return await response.read()
-
-    async def delete_document(self, name: str) -> bool:
-        store_id, file_id = _parse_openai_vector_store_file_name(name)
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{store_id}/files/{file_id}",
-            method="DELETE",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return bool(payload.get("deleted"))
-
-    async def update_document(
-        self,
-        name: str,
-        *,
-        custom_metadata: builtins.list[dict[str, Any]] | None = None,
-        chunking_config: dict[str, Any] | None = None,
-    ) -> FileSearchDocument:
-        store_id, file_id = _parse_openai_vector_store_file_name(name)
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{store_id}/files/{file_id}",
-            headers=self._headers(),
-            json_body=drop_none(
-                {
-                    "attributes": _normalize_openai_vector_store_attributes(custom_metadata),
-                    "chunking_strategy": deepcopy(chunking_config),
-                }
-            ),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store_file(await response.json(), store_id=store_id)
-
-    async def search(
-        self,
-        *,
-        file_search_store_name: str,
-        query: str | builtins.list[str],
-        filters: dict[str, Any] | None = None,
-        max_num_results: int | None = None,
-        ranking_options: dict[str, Any] | None = None,
-        rewrite_query: bool | None = None,
-    ) -> FileSearchSearchResult:
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{file_search_store_name}/search",
-            headers=self._headers(),
-            json_body=drop_none(
-                {
-                    "query": deepcopy(query),
-                    "filters": deepcopy(filters),
-                    "max_num_results": max_num_results,
-                    "ranking_options": deepcopy(ranking_options),
-                    "rewrite_query": rewrite_query,
-                }
-            ),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return FileSearchSearchResult(results=list(payload.get("data") or []), raw_response=payload)
-
-    async def create_batch(
-        self,
-        *,
-        file_search_store_name: str,
-        file_names: builtins.list[str],
-        custom_metadata: builtins.list[dict[str, Any]] | None = None,
-        chunking_config: dict[str, Any] | None = None,
-    ) -> FileSearchBatch:
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{file_search_store_name}/file_batches",
-            headers=self._headers(),
-            json_body=drop_none(
-                {
-                    "file_ids": list(file_names),
-                    "attributes": _normalize_openai_vector_store_attributes(custom_metadata),
-                    "chunking_strategy": deepcopy(chunking_config),
-                }
-            ),
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store_batch(await response.json(), store_id=file_search_store_name)
-
-    async def get_batch(self, name: str) -> FileSearchBatch:
-        store_id, batch_id = _parse_openai_vector_store_file_batch_name(name)
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{store_id}/file_batches/{batch_id}",
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store_batch(await response.json(), store_id=store_id)
-
-    async def cancel_batch(self, name: str) -> FileSearchBatch:
-        store_id, batch_id = _parse_openai_vector_store_file_batch_name(name)
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{store_id}/file_batches/{batch_id}/cancel",
-            headers=self._headers(),
-            json_body={},
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store_batch(await response.json(), store_id=store_id)
-
-    async def list_batch_documents(
-        self,
-        *,
-        name: str,
-        page_size: int | None = None,
-        page_token: str | None = None,
-        state_filter: str | None = None,
-    ) -> FileSearchDocumentListResult:
-        store_id, batch_id = _parse_openai_vector_store_file_batch_name(name)
-        response = await self.fetch(
-            _request_url(
-                self.base_url,
-                f"/vector_stores/{store_id}/file_batches/{batch_id}/files",
-                {"limit": page_size, "after": page_token, "filter": state_filter},
-            ),
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        payload = await response.json()
-        return FileSearchDocumentListResult(
-            documents=[_normalize_openai_vector_store_file(dict(item), store_id=store_id) for item in payload.get("data") or []],
-            next_page_token=(payload.get("last_id") or payload.get("next_page")) if payload.get("has_more") else None,
-            raw_response=payload,
-        )
-
-    async def wait_batch(
-        self,
-        name: str,
-        *,
-        poll_interval_ms: int = 500,
-        timeout_ms: int | None = None,
-    ) -> FileSearchBatch:
-        deadline = None if timeout_ms is None else time.monotonic() + max(0, timeout_ms) / 1000
-        while True:
-            batch = await self.get_batch(name)
-            state = str(batch.state or "").lower()
-            if state in {"completed", "failed", "cancelled"}:
-                return batch
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError(f'OpenAI vector store batch "{name}" did not finish before timeout.')
-                await asyncio.sleep(min(max(poll_interval_ms, 0) / 1000, remaining))
-            else:
-                await asyncio.sleep(max(poll_interval_ms, 0) / 1000)
-
-    async def get_operation(self, name: str) -> FileSearchOperation:
-        store_id, file_id = _parse_openai_vector_store_file_name(name)
-        response = await self.fetch(
-            f"{self.base_url}/vector_stores/{store_id}/files/{file_id}",
-            method="GET",
-            headers=self._headers(),
-            json_body=None,
-            timeout_ms=None,
-        )
-        if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
-        return _normalize_openai_vector_store_operation(await response.json(), store_id=store_id)
-
-    async def wait_operation(
-        self,
-        name: str,
-        *,
-        poll_interval_ms: int = 500,
-        timeout_ms: int | None = None,
-    ) -> FileSearchOperation:
-        deadline = None if timeout_ms is None else time.monotonic() + max(0, timeout_ms) / 1000
-        while True:
-            operation = await self.get_operation(name)
-            if operation.done:
-                return operation
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError(f'OpenAI vector store operation "{name}" did not finish before timeout.')
-                await asyncio.sleep(min(max(poll_interval_ms, 0) / 1000, remaining))
-            else:
-                await asyncio.sleep(max(poll_interval_ms, 0) / 1000)
-
-
 def _audio_payload(audio: AudioInput) -> dict[str, Any]:
     data = audio.data
     if isinstance(data, str):
@@ -2532,275 +429,11 @@ def _audio_payload(audio: AudioInput) -> dict[str, Any]:
     }
 
 
-def _openai_realtime_url(base_url: str, model_id: str, provider_options: dict[str, Any] | None = None) -> str:
-    override = (provider_options or {}).get("realtime_url")
-    if isinstance(override, str) and override:
-        return override
-    parsed = urlparse(base_url)
-    scheme = "wss" if parsed.scheme == "https" else "ws"
-    path = parsed.path.rstrip("/")
-    query = dict((provider_options or {}).get("realtime_query") or {})
-    query.setdefault("model", model_id)
-    return urlunparse((scheme, parsed.netloc, f"{path}/realtime", "", urlencode(query), ""))
-
-
-def _openai_realtime_headers(
-    api_key: str,
-    *,
-    auth_header: str,
-    auth_prefix: str,
-    extra_headers: dict[str, str] | None = None,
-) -> dict[str, str]:
-    value = api_key if not auth_prefix else f"{auth_prefix}{api_key}"
-    headers = {auth_header: value}
-    headers.update(dict(extra_headers or {}))
-    return headers
-
-
-def _openai_realtime_tools(config: RealtimeSessionConfig) -> list[dict[str, Any]] | None:
-    if not config.tools:
-        return None
-    tools = []
-    for tool in config.tools.values():
-        if not is_callable_tool_definition(tool):
-            raise UnsupportedFeatureError("Normalized realtime tools must be callable function definitions.")
-        # Realtime has its own declaration schema, without Responses' strict,
-        # output_schema, allowed_callers or defer_loading fields.
-        tools.append({
-            "type": "function",
-            "name": tool.name,
-            "description": tool.description,
-            "parameters": create_schema_adapter(tool.schema).json_schema(),
-        })
-    return tools
-
-
-def _openai_realtime_provider_options(provider_options: dict[str, Any] | None) -> dict[str, Any]:
-    if not provider_options:
-        return {}
-    return {
-        key: value
-        for key, value in provider_options.items()
-        if key not in {"headers", "realtime_url", "realtime_query", "expires_after"}
-    }
-
-
-def _openai_realtime_audio_format(media_type: str | None, sample_rate_hz: int | None) -> dict[str, Any] | None:
-    if media_type is None and sample_rate_hz is None:
-        return None
-    return drop_none({"type": media_type, "rate": sample_rate_hz})
-
-
-def _openai_realtime_session_config(config: RealtimeSessionConfig, *, model_id: str | None = None) -> dict[str, Any]:
-    audio = drop_none(
-        {
-            "input": drop_none(
-                {
-                    "format": _openai_realtime_audio_format(config.input_audio_media_type, config.input_sample_rate_hz),
-                    "turn_detection": config.turn_detection,
-                }
-            ),
-            "output": drop_none(
-                {
-                    "format": _openai_realtime_audio_format(config.output_audio_media_type, config.output_sample_rate_hz),
-                    "voice": config.voice,
-                }
-            ),
-        }
-    )
-    session: dict[str, Any] = {
-        "type": "realtime",
-        "model": model_id,
-        "instructions": config.instructions,
-        "output_modalities": ["audio"] if config.output_audio_media_type or config.voice else ["text"],
-        "tools": _openai_realtime_tools(config),
-        "tool_choice": _map_tool_choice(config.tool_choice, provider_name="openai") if config.tool_choice is not None else None,
-        "audio": audio or None,
-        **_openai_realtime_provider_options(config.provider_options),
-    }
-    payload = drop_none(session)
-    if config.turn_detection == {"type": "none"}:
-        payload.setdefault("audio", {}).setdefault("input", {})["turn_detection"] = None
-    return payload
-
-
-def _openai_realtime_session_payload(config: RealtimeSessionConfig) -> dict[str, Any]:
-    return {"type": "session.update", "session": _openai_realtime_session_config(config)}
-
-
-def _openai_realtime_build_audio(frame: AudioFrame, config: RealtimeSessionConfig) -> list[dict[str, Any]]:
-    payloads = [{"type": "input_audio_buffer.append", "audio": encode_audio_frame(frame)}]
-    if frame.is_final:
-        payloads.append({"type": "input_audio_buffer.commit"})
-        if config.auto_response:
-            payloads.append({"type": "response.create"})
-    return payloads
-
-
-def _openai_realtime_build_text(text: str, config: RealtimeSessionConfig) -> list[dict[str, Any]]:
-    payloads = [
-        {
-            "type": "conversation.item.create",
-            "item": {
-                "type": "message",
-                "role": "user",
-                "content": [{"type": "input_text", "text": text}],
-            },
-        }
-    ]
-    if config.auto_response:
-        payloads.append({"type": "response.create"})
-    return payloads
-
-
-def _openai_realtime_build_tool_result(result: ToolExecutionResult, config: RealtimeSessionConfig) -> list[dict[str, Any]]:
-    payloads = [
-        {
-            "type": "conversation.item.create",
-            "item": {
-                "type": "function_call_output",
-                "call_id": result.tool_call_id,
-                "output": json.dumps(tool_result_payload(result)),
-            },
-        }
-    ]
-    if config.auto_response:
-        payloads.append({"type": "response.create"})
-    return payloads
-
-
-def _openai_realtime_build_update(config: RealtimeSessionConfig) -> list[dict[str, Any]]:
-    return [_openai_realtime_session_payload(config)]
-
-
-def _openai_realtime_parse_event(payload: dict[str, Any]) -> list[Any]:
-    event_type = str(payload.get("type") or "")
-    if event_type in {"response.text.delta", "response.output_text.delta"}:
-        return [
-            RealtimeTextDeltaEvent(
-                text_delta=str(payload.get("delta") or ""),
-                item_id=payload.get("item_id"),
-                response_id=payload.get("response_id"),
-                provider_metadata=payload,
-            )
-        ]
-    if event_type in {"response.audio.delta", "response.output_audio.delta"}:
-        delta = payload.get("delta")
-        audio = base64.b64decode(delta) if isinstance(delta, str) and delta else b""
-        return [
-            RealtimeAudioOutputEvent(
-                audio=audio,
-                media_type=str(payload.get("media_type") or "audio/pcm"),
-                sample_rate_hz=payload.get("sample_rate_hz"),
-                channels=payload.get("channels"),
-                item_id=payload.get("item_id"),
-                response_id=payload.get("response_id"),
-                provider_metadata=payload,
-            )
-        ]
-    if event_type in {"conversation.item.input_audio_transcription.completed", "input_audio_buffer.transcription.completed"}:
-        return [
-            RealtimeTranscriptEvent(
-                text=str(payload.get("transcript") or ""),
-                role="user",
-                is_final=True,
-                item_id=payload.get("item_id"),
-                response_id=payload.get("response_id"),
-                provider_metadata=payload,
-            )
-        ]
-    if event_type == "transcription.delta":
-        return [
-            RealtimeTranscriptEvent(
-                text=str(payload.get("delta") or payload.get("text") or ""),
-                role="user",
-                is_final=False,
-                provider_metadata=payload,
-            )
-        ]
-    if event_type == "transcription.done":
-        return [
-            RealtimeTranscriptEvent(
-                text=str(payload.get("text") or payload.get("transcript") or ""),
-                role="user",
-                is_final=True,
-                provider_metadata=payload,
-            )
-        ]
-    if event_type in {
-        "response.audio_transcript.delta",
-        "response.audio_transcription.delta",
-        "response.output_audio_transcript.delta",
-    }:
-        return [
-            RealtimeTranscriptEvent(
-                text=str(payload.get("delta") or ""),
-                role="assistant",
-                is_final=False,
-                item_id=payload.get("item_id"),
-                response_id=payload.get("response_id"),
-                provider_metadata=payload,
-            )
-        ]
-    if event_type in {
-        "response.audio_transcript.done",
-        "response.audio_transcription.done",
-        "response.output_audio_transcript.done",
-        "response.output_text.done",
-    }:
-        text = payload.get("transcript")
-        if text is None:
-            text = payload.get("text")
-        return [
-            RealtimeTranscriptEvent(
-                text=str(text or ""),
-                role="assistant",
-                is_final=True,
-                item_id=payload.get("item_id"),
-                response_id=payload.get("response_id"),
-                provider_metadata=payload,
-            )
-        ]
-    if event_type in {"response.output_item.done", "response.function_call_arguments.done"}:
-        item = dict(payload.get("item") or {})
-        if not item and payload.get("name"):
-            item = payload
-        if item.get("type") == "function_call" or item.get("name"):
-            arguments = item.get("arguments") or "{}"
-            return [
-                RealtimeToolCallEvent(
-                    tool_call=ToolCall(
-                        id=item.get("call_id") or item.get("id", ""),
-                        name=item.get("name", ""),
-                        input=json.loads(arguments),
-                    )
-                )
-            ]
-    if event_type == "error":
-        return [RealtimeErrorEvent(message="Realtime provider reported an error.")]
-    if event_type in {"response.done", "response.completed", "response.incomplete", "response.failed"}:
-        response = dict(payload.get("response") or {})
-        if event_type in {"response.incomplete", "response.failed"} or response.get("status") in {
-            "failed", "cancelled", "incomplete",
-        }:
-            return [RealtimeErrorEvent(message="Realtime response did not complete successfully.")]
-        tool_only = any(
-            isinstance(item, dict) and item.get("type") == "function_call"
-            for item in response.get("output") or []
-        )
-        return [RealtimeResponseCompletedEvent(
-            reason="tool-calls" if tool_only else event_type, provider_metadata=payload,
-        )]
-    if event_type == "session.closed":
-        return [RealtimeSessionEndedEvent(reason=event_type, provider_metadata=payload)]
-    return []
-
-
 @dataclass(slots=True)
 class _BaseOpenAICompatible:
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     auth_header: str = "authorization"
@@ -2830,7 +463,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
     def _response_items(self) -> ResponsesStreamItems | None:
         if self.provider == "qwen" and is_qwen4(self.model_id):
             return ResponsesStreamItems("Qwen4")
-        if ((self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES)
+        if ((self.provider == "openai" and is_gpt6_family(self.model_id))
                 or (self.provider == "azure-openai" and self.model_id in _AZURE_GPT6_PROFILES)):
             return ResponsesStreamItems(self.model_id)
         return None
@@ -2857,7 +490,7 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         if any(item.get("type") == "computer_call" for item in payload.get("output", []) if isinstance(item, dict)) and payload.get("status") != "completed":
             raise ValidationError("Computer actions require a successfully completed Responses result.")
@@ -2905,23 +538,29 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         async def generator() -> AsyncIterable[StreamEvent]:
             terminal = False
             stream_items = self._response_items()
             computer_seen = False
+            tool_call_seen = refused = False
             computer_requested = any(item.get("type") == "computer" for item in body.get("tools", []))
             attributed_items: dict[Any, dict[str, Any]] = {}
             multi_agent = self.provider == "openai" and bool((body.get("multi_agent") or {}).get("enabled"))
+            replay = StreamReplay("" if multi_agent else self.provider, verbatim=self.provider == "qwen" and is_qwen4(self.model_id))
             lines = response.iter_lines()
             try:
                 async for event in parse_sse(lines):
                     if event.data == "[DONE]":
                         if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
-                            raise ZhivexAIError("Responses stream ended without a terminal event.")
+                            raise mark_truncated(ZhivexAIError("Responses stream ended without a terminal event."))
+                        if not terminal:
+                            raise truncated_stream_error(self.provider)
                         return
-                    payload = json.loads(event.data)
+                    payload = decode_sse_json(event.data)
+                    if not attributed_items:
+                        replay.observe(payload)
                     if payload.get("type") == "error":
                         raise ZhivexAIError("Responses stream reported an error.")
                     if payload.get("type") == "response.output_text.delta":
@@ -2940,11 +579,18 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     if payload.get("type") in {
                         "response.reasoning_summary_text.delta",
                         "response.reasoning_summary_text.done",
+                        "response.reasoning_text.delta",
+                        "response.reasoning_text.done",
                     }:
                         yield StreamProviderDataEvent(provider=self.provider, data=deepcopy(payload))
                         continue
+                    if payload.get("type") in {"response.refusal.delta", "response.refusal.done"}:
+                        refused = refused or not multi_agent
+                        continue
                     if payload.get("type") in {"response.output_item.added", "response.output_item.done"}:
                         item = payload.get("item") or {}
+                        if isinstance(item, dict) and item.get("type") == "function_call":
+                            tool_call_seen = True
                         if stream_items is not None and item.get("type") in ("reasoning", "function_call"):
                             if self.provider == "openai" and isinstance(payload.get("agent"), dict) and "agent" not in item:
                                 item = {**item, "agent": deepcopy(payload["agent"])}
@@ -2998,6 +644,11 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                     if payload.get("type") in {"response.completed", "response.incomplete", "response.failed"}:
                         terminal = True
                         response_payload = payload.get("response") or {}
+                        if attributed_items:
+                            replay.enabled = False
+                        if stream_items is None and payload["type"] != "response.failed":
+                            for replay_event in replay.finish(response_payload):
+                                yield replay_event
                         if stream_items is not None:
                             if response_payload.get("status") != payload["type"].removeprefix("response.") or payload["type"] == "response.failed":
                                 raise ZhivexAIError(f"{self.provider} Responses stream failed or returned an inconsistent terminal status.")
@@ -3007,6 +658,8 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                                         yield StreamToolCallEvent(tool_call=part.tool_call)
                                     elif isinstance(part, ProviderDataPart):
                                         yield StreamProviderDataEvent(provider=part.provider, data=part.data)
+                            for replay_event in replay.finish(response_payload, emit_reasoning=False):
+                                yield replay_event
                         computer_calls = [item for item in response_payload.get("output", []) if isinstance(item, dict) and item.get("type") == "computer_call"]
                         if computer_seen or computer_calls:
                             if payload["type"] != "response.completed" or response_payload.get("status") != "completed" or not computer_calls:
@@ -3020,7 +673,9 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                         response_reference = _response_reference_part(self._replay_payload(body, response_payload), self.provider)
                         if response_reference is not None:
                             yield StreamProviderDataEvent(provider=response_reference.provider, data=response_reference.data)
-                        finish_reason, provider_finish_reason = _parse_response_finish_reason(response_payload)
+                        finish_reason, provider_finish_reason = _parse_response_finish_reason(
+                            response_payload, has_tool_calls=tool_call_seen, refused=refused,
+                        )
                         yield StreamFinishEvent(
                             finish_reason=finish_reason,
                             provider_finish_reason=provider_finish_reason,
@@ -3030,7 +685,9 @@ class OpenAICompatibleLanguageModel(_BaseOpenAICompatible, LanguageModel):
                             # The terminal output is authoritative. Never dispatch a replayed frame.
                             return
                 if (self._require_terminal_event or computer_requested or computer_seen or stream_items is not None) and not terminal:
-                    raise ZhivexAIError("Responses stream ended without a terminal event.")
+                    raise mark_truncated(ZhivexAIError("Responses stream ended without a terminal event."))
+                if not terminal:
+                    raise truncated_stream_error(self.provider)
             finally:
                 closer = getattr(lines, "aclose", None)
                 if closer is not None:
@@ -3055,7 +712,7 @@ class OpenAICompatibleEmbeddingModel(_BaseOpenAICompatible, EmbeddingModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         usage = payload.get("usage") or {}
         return EmbedResult(
@@ -3102,7 +759,7 @@ class OpenAICompatibleTranscriptionModel(_BaseOpenAICompatible, TranscriptionMod
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         return TranscriptionOutput(text=payload.get("text", ""), raw_response=payload)
 
@@ -3135,7 +792,7 @@ class OpenAICompatibleSpeechModel(_BaseOpenAICompatible, SpeechModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return SpeechOutput(
             audio=await response.read(),
             media_type=response.headers.get("content-type", "audio/mpeg"),
@@ -3197,7 +854,7 @@ class OpenAICompatibleChatSpeechModel(_BaseOpenAICompatible, SpeechModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
 
         raw_chunks: list[dict[str, Any]] = []
         audio_chunks: list[str] = []
@@ -3205,7 +862,7 @@ class OpenAICompatibleChatSpeechModel(_BaseOpenAICompatible, SpeechModel):
         async for event in parse_sse(response.iter_lines()):
             if event.data == "[DONE]":
                 break
-            payload = json.loads(event.data)
+            payload = decode_sse_json(event.data)
             if len(raw_chunks) < MAX_STREAM_RAW_CHUNKS:
                 raw_chunks.append(payload)
             delta = ((payload.get("choices") or [{}])[0] or {}).get("delta") or {}
@@ -3246,7 +903,13 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
             "max_output_tokens": input.max_tokens,
             **provider_options,
         }
-        if self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+        if uses_developer_instructions(self.provider, self.model_id, provider_options):
+            body["input"] = with_developer_instructions(
+                input.messages, lambda messages: _to_responses_input(messages, self.provider, self.model_id),
+            )
+        if self.provider == "openai" and is_gpt6_family(self.model_id):
+            if gpt6_kind(self.model_id) == "restricted" and not getattr(self, "_declared_web_search", False):
+                raise UnsupportedFeatureError(f'OpenAI model "{self.model_id}" does not declare web search support.')
             if body.get("model") != self.model_id or body.pop("api_mode", "responses") != "responses":
                 raise ValidationError("GPT-6 grounding requires the selected model on the Responses API.")
             body = drop_none(_gpt6_responses_options(input, body))
@@ -3262,23 +925,24 @@ class OpenAICompatibleGroundedLanguageModel(_BaseOpenAICompatible, GroundedLangu
             retry_backoff_ms=input.retry_backoff_ms or 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         usage = payload.get("usage") or {}
         text = payload.get("output_text")
-        if text is None and self.provider == "openai" and self.model_id.strip().lower() in _OPENAI_GPT6_PROFILES:
+        if text is None and self.provider == "openai" and is_gpt6_family(self.model_id):
             message = _parse_responses_message(payload, self.provider)
             text = "".join(part.text for part in message.parts if isinstance(part, TextPart))
+        finish_reason, provider_finish_reason = _parse_response_finish_reason(payload)
         return GroundedGenerateResult(
             text=text,
             sources=_extract_sources(payload),
-            finish_reason=normalize_finish_reason(payload.get("status")),
-            provider_finish_reason=payload.get("status"),
-            usage=TokenUsage(
+            finish_reason=finish_reason,
+            provider_finish_reason=provider_finish_reason,
+            usage=with_openai_usage_details(TokenUsage(
                 input_tokens=usage.get("input_tokens"),
                 output_tokens=usage.get("output_tokens"),
                 total_tokens=usage.get("total_tokens"),
-            ),
+            ), usage),
             raw_response=payload,
         )
 
@@ -3301,7 +965,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def create_background(self, body: dict[str, Any], options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3340,7 +1004,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def wait(
@@ -3389,7 +1053,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list_input_items(
@@ -3425,7 +1089,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def count_input_tokens(
@@ -3444,7 +1108,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def cancel(self, response_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3459,7 +1123,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def compact(
@@ -3481,7 +1145,7 @@ class OpenAICompatibleResponsesClient(_BaseOpenAICompatible, ResponsesClient):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
 
@@ -3499,7 +1163,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve(self, conversation_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3515,7 +1179,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def update(
@@ -3536,7 +1200,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def delete(self, conversation_id: str, options: RetryOptions | None = None) -> dict[str, Any]:
@@ -3552,7 +1216,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def create_item(
@@ -3574,7 +1238,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def retrieve_item(
@@ -3601,7 +1265,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def delete_item(
@@ -3622,7 +1286,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
     async def list_items(
@@ -3658,7 +1322,7 @@ class OpenAICompatibleConversationsClient(_BaseOpenAICompatible, ConversationsCl
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         return await response.json()
 
 
@@ -3728,7 +1392,7 @@ class OpenAICompatibleRealtimeModel(_BaseOpenAICompatible, RealtimeModel):
             retry_backoff_ms=options.retry_backoff_ms if options and options.retry_backoff_ms is not None else 250,
         )
         if response.status_code >= 400:
-            raise _parse_json_error(self.provider, response.status_code, await response.text())
+            raise _parse_json_error(self.provider, response.status_code, await response.text(), response=response)
         payload = await response.json()
         secret = payload.get("client_secret")
         if isinstance(secret, dict):

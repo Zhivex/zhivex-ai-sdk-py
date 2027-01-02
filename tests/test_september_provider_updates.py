@@ -189,7 +189,8 @@ class SeptemberProviderUpdatesTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(requests[-1]["response_format"]["type"], "json_schema")
         result = await generate_text(
-            model=model,
+            model=provider.native.language_model("muse-spark-1.3"),
+            provider_options={"api_mode": "chat"},
             prompt="check",
             tools={
                 "check": tool(
@@ -643,7 +644,7 @@ class SeptemberCatalogTests(TestCase):
         for provider, model, surface in cases:
             entry = default_model_catalog.find(provider, model)
             self.assertEqual(entry.api_surface, surface)
-            self.assertEqual(entry.verified_at, "2026-12-16")
+            self.assertIn(entry.verified_at, ("2026-12-16", "2027-01-01"))
             self.assertEqual(entry.support_evidence, "offline-contract")
         for model in ("deepseek-v4-flash", "deepseek-v4-flash-vision-exp"):
             entry = default_model_catalog.find("deepseek", model)

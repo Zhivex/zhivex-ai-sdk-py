@@ -195,7 +195,9 @@ from .errors import (
     AgentRunCancelled as AgentRunCancelled,
     ConfigurationError as ConfigurationError,
     ParseError as ParseError,
+    ProviderConnectionError as ProviderConnectionError,
     ProviderHTTPError as ProviderHTTPError,
+    ProviderResponseError as ProviderResponseError,
     ToolExecutionOutcomeUnknown as ToolExecutionOutcomeUnknown,
     UnsupportedFeatureError as UnsupportedFeatureError,
     ValidationError as ValidationError,
@@ -204,6 +206,7 @@ from .errors import (
     WorkflowInterruptError as WorkflowInterruptError,
     WorkflowLeaseLostError as WorkflowLeaseLostError,
     WorkflowRunNotFoundError as WorkflowRunNotFoundError,
+    ZhivexAIError as ZhivexAIError,
 )
 
 from .gateway import (

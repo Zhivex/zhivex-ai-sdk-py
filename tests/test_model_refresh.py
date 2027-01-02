@@ -454,7 +454,7 @@ class CatalogFreshnessTests(TestCase):
             ("gemini", "gemini-3.7-flash", "deprecated", "gemini-3.8-flash"),
             ("qwen", "qwen3.8-max-preview", "deprecated", "qwen3.8-max"),
             ("openai", "gpt-image-1.5", "retired", "gpt-image-2.6-sunburst"),
-            ("azure-openai", "gpt-image-1.5", "stable", None),
+            ("azure-openai", "gpt-image-1.5", "deprecated", "gpt-image-2.6-flare"),
         ):
             entry = default_model_catalog.find(host, model)
             self.assertEqual((entry.availability, entry.replacement_model_id), (status, replacement))
@@ -483,9 +483,10 @@ class CatalogFreshnessTests(TestCase):
 class DecemberCatalogTests(TestCase):
     def test_catalog_capabilities_match_the_selected_operation(self):
         from dataclasses import fields
-        from zhivex_ai.experimental import create_openrouter
+        from zhivex_ai.experimental import create_bedrock, create_openrouter
 
         providers = {
+            "bedrock": create_bedrock(region="us-east-1", api_mode="converse"),
             "openai": create_openai(api_key="test"),
             "gemini": create_gemini(api_key="test"),
             "vertex": create_vertex(
@@ -544,7 +545,7 @@ class DecemberCatalogTests(TestCase):
         for suffix, input_rate, output_rate, max_output in (
             ("carbon", 4, 20, 1048576),
             ("argon", 4, 20, None),
-            ("hydrogen", 1.5, 7.5, 65536),
+            ("hydrogen", 1.5, 7.5, 1048576),
             ("neon", 3, 15, 1048576),
         ):
             direct = lookup("gemini", f"gemini-4-{suffix}")
@@ -572,6 +573,6 @@ class DecemberCatalogTests(TestCase):
         self.assertEqual(lookup("qwen", "qwen4-max").max_output_tokens, 262144)
         for provider, model_id in (
             ("vertex", "gemini-4-live"),
-            ("openrouter", "openai/gpt-6.2-astra"),
+            ("openrouter", "openai/gpt-6.2-cyber"),
         ):
             self.assertIsNone(lookup(provider, model_id))

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "zhivex_ai"
 _EXTENSION_LAYERS = {
     "cli", "skill_cli", "responses_host", "evals", "workflow", "workflow_adapters",
-    "workflow_graph", "workflow_state", "workflows", "experimental", "hosting",
+    "workflow_graph", "workflow_state", "workflows", "experimental", "hosting", "model_profiles", "decisions", "beta",
 }
 _FOUNDATION_MODULES = {
     "types", "errors", "schema", "messages", "runtime", "transport", "_http",
@@ -64,7 +64,7 @@ def _violations(path: Path, source: str) -> set[str]:
         for dependency in imports:
             if dependency.startswith("zhivex_ai.") and dependency.split(".")[1] in _EXTENSION_LAYERS:
                 forbidden.add(dependency)
-    if path.stem in {"_agent_contracts", "_agent_tools", "_agent_execution", "_agent_skills", "_agent_approvals", "_agent_memory", "_agent_persistence", "_agent_run_state", "_agent_streams", "_agent_live"}:
+    if path.stem in {"_agent_contracts", "_agent_tools", "_agent_execution", "_agent_skills", "_agent_approvals", "_agent_memory", "_agent_persistence", "_agent_run_state", "_agent_streams", "_agent_live", "_agent_live_run", "_agent_orchestration", "_agent_provider_events", "_agent_segment", "_agent_tool_pipeline"}:
         forbidden.update(dependency for dependency in imports if dependency == "zhivex_ai.agent" or dependency.startswith("zhivex_ai.agent."))
     if path.stem == "_agent_contracts":
         forbidden.update(dependency for dependency in imports if dependency == "zhivex_ai.agent_state" or dependency.startswith("zhivex_ai.agent_state."))

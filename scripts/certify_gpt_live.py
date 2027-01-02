@@ -21,6 +21,7 @@ from zhivex_ai import Agent, RunLimits, ToolDefinition, create_openai, create_sq
 from zhivex_ai.live import RealtimeConnectOptions
 
 ROOT = Path(__file__).resolve().parents[1]
+MODEL = "gpt-live-1.1"
 OPERATIONS = ("audio-roundtrip", "interruption", "agent-delegation")
 
 
@@ -76,7 +77,7 @@ async def probe(operation):
         )
         try:
             session = await provider.native.live().connect({
-                "model": "gpt-live-1", "instructions": (
+                "model": MODEL, "instructions": (
                     "Speak concisely in English. Always delegate secret launch code lookups to the backend. "
                     "Never invent the code. When the backend returns, speak its code exactly."
                     if operation == "agent-delegation" else
@@ -197,7 +198,7 @@ def main():
     installed = Path(zhivex_ai.__file__).resolve().parent.parent
     assert manifest and all(digest((installed / name).read_bytes()) == sha for name, sha in manifest.items()), "installed_wheel_mismatch"
     report = {
-        "schema_version": 1, "provider": "openai", "model": "gpt-live-1", "backend_model": "gpt-5.6-luna",
+        "schema_version": 1, "provider": "openai", "model": MODEL, "backend_model": "gpt-5.6-luna",
         "created_at": datetime.now(timezone.utc).isoformat(), "wheel_sha256": digest(args.wheel.read_bytes()),
         "source_manifest": manifest, "runner_sha256": digest(Path(__file__).read_bytes()),
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),

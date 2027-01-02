@@ -1,0 +1,835 @@
+{
+  "evidence_files": [],
+  "future_tolerance_minutes": 5,
+  "max_age_days": 30,
+  "schema_version": 1,
+  "targets": [
+    {
+      "expected_model": "gpt-6-luna",
+      "id": "openai-standard",
+      "provider": "openai",
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ]
+    },
+    {
+      "expected_model": "claude-sonnet-5",
+      "id": "anthropic-standard",
+      "provider": "anthropic",
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ]
+    },
+    {
+      "id": "azure-openai-standard",
+      "provider": "azure-openai",
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ]
+    },
+    {
+      "expected_model": "gemini-3.8-flash",
+      "id": "gemini-standard",
+      "provider": "gemini",
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ]
+    },
+    {
+      "expected_model": "gemini-4-hydrogen",
+      "id": "vertex-standard",
+      "provider": "vertex",
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ]
+    },
+    {
+      "expected_model": "qwen3.8-max",
+      "id": "qwen-standard",
+      "provider": "qwen",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "unsupported_operations": [
+        "portable-retrieval"
+      ]
+    },
+    {
+      "expected_model": "kimi-k3",
+      "id": "kimi-standard",
+      "provider": "kimi",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "unsupported_operations": [
+        "portable-retrieval"
+      ]
+    },
+    {
+      "expected_model": "deepseek-flash",
+      "id": "deepseek-standard",
+      "provider": "deepseek",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true,
+      "unsupported_operations": [
+        "portable-retrieval"
+      ]
+    },
+    {
+      "expected_model": "muse-spark-1.2",
+      "id": "meta-standard",
+      "provider": "meta",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "portable-retrieval",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": true
+    },
+    {
+      "id": "vllm-deployment",
+      "provider": "vllm",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "portable-retrieval",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "deployment",
+      "tier1": true
+    },
+    {
+      "expected_model": "gpt-6.3-astra",
+      "id": "openai-model-gpt-6-3-astra",
+      "provider": "openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.2-astra",
+      "id": "openai-model-gpt-6-2-astra",
+      "provider": "openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.2-sol",
+      "id": "openai-model-gpt-6-2-sol",
+      "provider": "openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.1-terra",
+      "id": "openai-model-gpt-6-1-terra",
+      "provider": "openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "chat-latest",
+      "id": "openai-model-chat-latest",
+      "provider": "openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "claude-opus-5-6",
+      "id": "anthropic-model-claude-opus-5-6",
+      "provider": "anthropic",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "claude-sonnet-5-6",
+      "id": "anthropic-model-claude-sonnet-5-6",
+      "provider": "anthropic",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "claude-fable-5-2",
+      "id": "anthropic-model-claude-fable-5-2",
+      "provider": "anthropic",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "claude-haiku-5-5",
+      "id": "anthropic-model-claude-haiku-5-5",
+      "provider": "anthropic",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.3-astra",
+      "id": "azure-openai-model-gpt-6-3-astra",
+      "provider": "azure-openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.2-astra",
+      "id": "azure-openai-model-gpt-6-2-astra",
+      "provider": "azure-openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.2-sol",
+      "id": "azure-openai-model-gpt-6-2-sol",
+      "provider": "azure-openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.1-terra",
+      "id": "azure-openai-model-gpt-6-1-terra",
+      "provider": "azure-openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6.1-sol",
+      "id": "azure-openai-model-gpt-6-1-sol",
+      "provider": "azure-openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6-sol",
+      "id": "azure-openai-model-gpt-6-sol",
+      "provider": "azure-openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gpt-6-luna",
+      "id": "azure-openai-model-gpt-6-luna",
+      "provider": "azure-openai",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-helium",
+      "id": "gemini-model-gemini-helium",
+      "provider": "gemini",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-4-neon",
+      "id": "gemini-model-gemini-4-neon",
+      "provider": "gemini",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-4-hydrogen",
+      "id": "gemini-model-gemini-4-hydrogen",
+      "provider": "gemini",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-4-carbon",
+      "id": "gemini-model-gemini-4-carbon",
+      "provider": "gemini",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-helium",
+      "id": "vertex-model-gemini-helium",
+      "provider": "vertex",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-4-neon",
+      "id": "vertex-model-gemini-4-neon",
+      "provider": "vertex",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-4-carbon",
+      "id": "vertex-model-gemini-4-carbon",
+      "provider": "vertex",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "gemini-4-argon",
+      "id": "vertex-model-gemini-4-argon",
+      "provider": "vertex",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "qwen4-max",
+      "id": "qwen-model-qwen4-max",
+      "provider": "qwen",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "qwen4-35b-a3b",
+      "id": "qwen-model-qwen4-35b-a3b",
+      "provider": "qwen",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "kimi-k3.2-flash",
+      "id": "kimi-model-kimi-k3-2-flash",
+      "provider": "kimi",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "kimi-k3.1-pro",
+      "id": "kimi-model-kimi-k3-1-pro",
+      "provider": "kimi",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "kimi-k3.1-pro-highspeed",
+      "id": "kimi-model-kimi-k3-1-pro-highspeed",
+      "provider": "kimi",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "deepseek-v4-pro",
+      "id": "deepseek-model-deepseek-v4-pro",
+      "provider": "deepseek",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "muse-wonder-1.0",
+      "id": "meta-model-muse-wonder-1-0",
+      "provider": "meta",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "muse-ember-1.1",
+      "id": "meta-model-muse-ember-1-1",
+      "provider": "meta",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "muse-ember-1.0",
+      "id": "meta-model-muse-ember-1-0",
+      "provider": "meta",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "stable",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "openai/gpt-6.2-sol",
+      "id": "openrouter-model-openai-gpt-6-2-sol",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "openai/gpt-6.3-astra",
+      "id": "openrouter-model-openai-gpt-6-3-astra",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "anthropic/claude-opus-5.6",
+      "id": "openrouter-model-anthropic-claude-opus-5-6",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "google/gemini-helium",
+      "id": "openrouter-model-google-gemini-helium",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "moonshotai/kimi-k3.2-flash",
+      "id": "openrouter-model-moonshotai-kimi-k3-2-flash",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "z-ai/glm-5.4",
+      "id": "openrouter-model-z-ai-glm-5-4",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "minimax/minimax-m4",
+      "id": "openrouter-model-minimax-minimax-m4",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "mistralai/mistral-5-flash",
+      "id": "openrouter-model-mistralai-mistral-5-flash",
+      "provider": "openrouter",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false
+    },
+    {
+      "expected_model": "kimi-k3.2-flash",
+      "id": "ollama-model-kimi-k3-2-flash",
+      "provider": "ollama",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false,
+      "unsupported_operations": [
+        "structured-output"
+      ]
+    },
+    {
+      "expected_model": "glm-5.4",
+      "id": "ollama-model-glm-5-4",
+      "provider": "ollama",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false,
+      "unsupported_operations": [
+        "structured-output"
+      ]
+    },
+    {
+      "expected_model": "ergo",
+      "id": "ollama-model-ergo",
+      "provider": "ollama",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "standard",
+      "tier1": false,
+      "unsupported_operations": [
+        "structured-output"
+      ]
+    },
+    {
+      "expected_model": "muse-glimmer-1.5",
+      "id": "ollama-model-muse-glimmer-1-5",
+      "provider": "ollama",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "deployment",
+      "tier1": false
+    },
+    {
+      "expected_model": "mistral-5-flash",
+      "id": "ollama-model-mistral-5-flash",
+      "provider": "ollama",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "deployment",
+      "tier1": false
+    },
+    {
+      "expected_model": "mistral-5-nano",
+      "id": "ollama-model-mistral-5-nano",
+      "provider": "ollama",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "deployment",
+      "tier1": false
+    },
+    {
+      "expected_model": "inkling-2-mini",
+      "id": "ollama-model-inkling-2-mini",
+      "provider": "ollama",
+      "required_operations": [
+        "generation",
+        "streaming",
+        "structured-output",
+        "agent-tool"
+      ],
+      "stability": "experimental",
+      "surface": "deployment",
+      "tier1": false
+    }
+  ]
+}

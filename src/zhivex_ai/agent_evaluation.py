@@ -12,7 +12,9 @@ from typing import Any
 from .agent import Agent, AgentRunResult, run_agent
 from .agent_state import AgentRunState
 from .messages import create_text_message
+from ._usage import usage_details
 from .types import FinishReason, GenerateResult, JsonValue, LanguageModel, ModelCapabilities, ModelGenerateInput, StreamEvent, TokenUsage, ToolDefinition
+from .errors import _CompatRuntimeError, _CompatValueError
 
 
 AGENT_EVALUATION_ARTIFACT_SCHEMA_VERSION = 1
@@ -346,7 +348,7 @@ def _finite_json_value(value: Any, *, path: str = "$") -> JsonValue:
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
-            raise ValueError(f"Expected finite JSON number at {path}.")
+            raise _CompatValueError(f"Expected finite JSON number at {path}.")
         return value
     if isinstance(value, list):
         return [_finite_json_value(item, path=f"{path}[{index}]") for index, item in enumerate(value)]
@@ -369,19 +371,19 @@ def _finite_json_object(value: dict[str, Any]) -> dict[str, JsonValue]:
 
 def _validate_positive_integer(value: int, *, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer.")
+        raise _CompatValueError(f"{name} must be a positive integer.")
     return value
 
 
 def _validate_evaluation_dataset(dataset: list[AgentEvaluationCase]) -> None:
     if not dataset:
-        raise ValueError("Agent evaluation datasets cannot be empty.")
+        raise _CompatValueError("Agent evaluation datasets cannot be empty.")
     names: set[str] = set()
     for test_case in dataset:
         if not isinstance(test_case.name, str) or not test_case.name:
-            raise ValueError("Agent evaluation case names cannot be empty.")
+            raise _CompatValueError("Agent evaluation case names cannot be empty.")
         if test_case.name in names:
-            raise ValueError(f'Duplicate agent evaluation case name "{test_case.name}".')
+            raise _CompatValueError(f'Duplicate agent evaluation case name "{test_case.name}".')
         names.add(test_case.name)
         _finite_json_object(test_case.metadata)
 
@@ -486,6 +488,7 @@ def _usage_to_json(usage: TokenUsage | None) -> dict[str, JsonValue] | None:
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,
         "total_tokens": usage.total_tokens,
+        **usage_details(usage),
     }
 
 
@@ -631,7 +634,7 @@ class MockLanguageModel:
 
     async def generate(self, input: ModelGenerateInput) -> GenerateResult:
         if not self._responses:
-            raise RuntimeError("MockLanguageModel has no responses left.")
+            raise _CompatRuntimeError("MockLanguageModel has no responses left.")
         return self._responses.pop(0)
 
     async def stream(self, input: ModelGenerateInput):
@@ -677,7 +680,7 @@ def create_mock_tool(
             error = pending_errors.pop(0)
             raise error if isinstance(error, Exception) else RuntimeError(error)
         if not pending_outputs:
-            raise RuntimeError(f'Mock tool "{name}" has no outputs left.')
+            raise _CompatRuntimeError(f'Mock tool "{name}" has no outputs left.')
         return pending_outputs.pop(0)
 
     return ToolDefinition(name=name, description=f"Mock tool {name}", schema={"type": "object"}, execute=execute)
@@ -1025,13 +1028,13 @@ def _normalize_experiment_variants(
         else [AgentEvaluationVariant(name=name, agent=agent) for name, agent in variants.items()]
     )
     if not normalized:
-        raise ValueError("Agent evaluation experiments require at least one variant.")
+        raise _CompatValueError("Agent evaluation experiments require at least one variant.")
     names: set[str] = set()
     for variant in normalized:
         if not variant.name:
-            raise ValueError("Agent evaluation variant names cannot be empty.")
+            raise _CompatValueError("Agent evaluation variant names cannot be empty.")
         if variant.name in names:
-            raise ValueError(f'Duplicate agent evaluation variant name "{variant.name}".')
+            raise _CompatValueError(f'Duplicate agent evaluation variant name "{variant.name}".')
         names.add(variant.name)
     return normalized
 
@@ -1052,9 +1055,9 @@ def _normalize_experiment_metrics(metrics: list[AgentEvaluationMetric] | None) -
     }
     for metric in normalized:
         if not metric.name:
-            raise ValueError("Agent evaluation metric names cannot be empty.")
+            raise _CompatValueError("Agent evaluation metric names cannot be empty.")
         if metric.name in names:
-            raise ValueError(f'Duplicate agent evaluation metric name "{metric.name}".')
+            raise _CompatValueError(f'Duplicate agent evaluation metric name "{metric.name}".')
         names.add(metric.name)
     return normalized
 
@@ -1066,7 +1069,7 @@ def _finite_metric(value: float, *, metric: str, case: str | None = None) -> flo
     normalized = float(value)
     if not math.isfinite(normalized):
         location = f' for case "{case}"' if case is not None else ""
-        raise ValueError(f'Metric "{metric}"{location} must return a finite number.')
+        raise _CompatValueError(f'Metric "{metric}"{location} must return a finite number.')
     return normalized
 
 
@@ -1086,7 +1089,7 @@ async def _aggregate_experiment_metrics(
         try:
             aggregate = math.fsum(values) / len(values) if values else 0.0
         except OverflowError as exc:
-            raise ValueError(f'Aggregate metric "{metric.name}" must be finite.') from exc
+            raise _CompatValueError(f'Aggregate metric "{metric.name}" must be finite.') from exc
         aggregated[metric.name] = _finite_metric(aggregate, metric=metric.name)
     return aggregated
 
@@ -1114,9 +1117,9 @@ def _evaluate_experiment_gates(
     results: list[AgentEvaluationGateResult] = []
     for gate in gates:
         if gate.metric not in directions:
-            raise ValueError(f'Unknown agent evaluation gate metric "{gate.metric}".')
+            raise _CompatValueError(f'Unknown agent evaluation gate metric "{gate.metric}".')
         if gate.max_regression is not None and gate.max_regression < 0:
-            raise ValueError("Agent evaluation max_regression must be non-negative.")
+            raise _CompatValueError("Agent evaluation max_regression must be non-negative.")
         minimum = None if gate.minimum is None else _finite_metric(gate.minimum, metric=gate.metric)
         maximum = None if gate.maximum is None else _finite_metric(gate.maximum, metric=gate.metric)
         max_regression = (
@@ -1124,7 +1127,7 @@ def _evaluate_experiment_gates(
         )
         missing_variants = [variant.name for variant in variants if gate.metric not in variant.metrics]
         if missing_variants:
-            raise ValueError(
+            raise _CompatValueError(
                 f'Agent evaluation gate metric "{gate.metric}" is unavailable for variants: '
                 f"{', '.join(missing_variants)}."
             )
@@ -1185,7 +1188,7 @@ async def run_agent_evaluation_experiment(
     normalized_metrics = _normalize_experiment_metrics(metrics)
     baseline_name = baseline or normalized_variants[0].name
     if baseline_name not in {variant.name for variant in normalized_variants}:
-        raise ValueError(f'Unknown agent evaluation baseline "{baseline_name}".')
+        raise _CompatValueError(f'Unknown agent evaluation baseline "{baseline_name}".')
 
     variant_results: list[AgentEvaluationVariantResult] = []
     for variant in normalized_variants:

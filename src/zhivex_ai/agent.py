@@ -1,21 +1,31 @@
 from __future__ import annotations
 
-from copy import deepcopy
 
 import asyncio
-import json
 import re
 import time
-from collections.abc import AsyncIterable, Awaitable, Callable, Iterable
-from dataclasses import asdict, dataclass, field, is_dataclass, replace
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, cast
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Generic, Literal, Protocol, cast
 from uuid import uuid4
 
 from ._agent_budget import enter_budget_scope, exit_budget_scope
-from ._agent_guardrail_messages import _GuardrailMessages
+from ._agent_guardrail_messages import _CallerMessages, _GuardrailMessages
+from functools import partial
+from ._agent_orchestration import _RunOrchestration, _claim_initial_run_state, _run_within_budget
+from ._agent_segment import (
+    _LifecycleLanguageModel,
+    _SegmentEvents,
+    _model_result_attributes,
+    _persist_segment_memory,
+    _record_skill_artifacts,
+    _run_result_attributes,
+)
+from ._agent_tool_pipeline import _ToolPipeline, _wrapped_tool_definition
 from ._agent_memory import InMemoryAgentMemory as InMemoryAgentMemory, InMemoryAgentCheckpointStore as InMemoryAgentCheckpointStore
 from ._agent_memory import _restore_session_memory
+from ._agent_execution import _interleave_tool_results, _repair_tool_result_order
+from ._agent_run_state import _restore_resume_session
 from .runtime import ExecutionBudget, budgeted, execution_scope
 from ._agent_run_state import (
     _detect_handoff as _detect_handoff,
@@ -210,50 +220,45 @@ from .errors import (
     AgentRunCancelled,
     ToolExecutionSuspended,
     ValidationError,
+    _CompatRuntimeError,
 )
 from .agent_state import (
     AgentRunState,
     AgentRunStore,
-    PendingApproval,
     agent_child_run_from_state,
     fail_agent_run_resume_claim,
 )
-from .generate_text import generate_text, stream_text
-from .messages import is_callable_tool_definition, provider_data_part, tool_result_part
+from .generate_text import _follow_up_tool_choice, generate_text, stream_text
+from .messages import is_callable_tool_definition, tool_result_part
 from .schema import create_schema_adapter
-from .skills import SkillArtifact, SkillRegistry, SkillSet
+from .skills import SkillRegistry, SkillSet
 from .types import (
-    GenerateResult,
     GenerateTextOutput,
     GenerateTextStep,
     JsonValue,
     LanguageModel,
-    ModelGenerateInput,
     ModelMessage,
     ReasoningConfig,
     RealtimeConnectOptions,
     RealtimeModel,
     RealtimeSessionConfig,
-    StreamProviderDataEvent,
-    StreamTextDeltaEvent,
-    StreamToolCallEvent,
-    StreamToolResultEvent,
     ToolChoiceName,
     ToolDefinition,
     ToolExecutionContext,
     ToolExecutionOptions,
     ToolExecutionResult,
-    ToolGuardrailResult,
-    ToolGuardrailTripwireTriggered,
-    ToolInputGuardrailRequest,
-    ToolOutputGuardrailRequest,
     ToolSet,
-    TokenUsage,
-    ToolCall,
+    ToolCall as ToolCall,
 )
-
-if TYPE_CHECKING:
-    from _typeshed import DataclassInstance
+from ._agent_provider_events import (
+    _ProviderManagedApproval as _ProviderManagedApproval,
+    _ProviderManagedToolTraceEvent as _ProviderManagedToolTraceEvent,
+    _decode_provider_managed_arguments as _decode_provider_managed_arguments,
+    _parse_provider_managed_approval_part as _parse_provider_managed_approval_part,
+    _provider_managed_event_key as _provider_managed_event_key,
+    _parse_provider_managed_tool_trace_part as _parse_provider_managed_tool_trace_part,
+    _provider_managed_approval_response_message as _provider_managed_approval_response_message,
+)
 
 
 SUMMARY_MARKER = "Conversation summary:\n"
@@ -314,95 +319,6 @@ class Agent(Generic[AgentDepsT, AgentOutputT]):
             raise ValidationError('Agent.output_mode must be "auto", "native", or "prompted".')
 
 
-class _LifecycleLanguageModel:
-    def __init__(
-        self,
-        model: LanguageModel,
-        *,
-        agent: Agent[Any, Any],
-        context: AgentContext[Any],
-        hooks: list[AgentHooks],
-    ) -> None:
-        self._model = model
-        self._agent = agent
-        self._context = context
-        self._hooks = hooks
-        self.provider = model.provider
-        self.model_id = model.model_id
-        self.capabilities = model.capabilities
-        from .safety import _redaction_policies
-
-        self._redactions = _redaction_policies(agent.input_guardrails)
-
-    def _redact_input(self, input: ModelGenerateInput) -> None:
-        for policy in self._redactions:
-            input.messages = policy.redact_messages(input.messages)
-
-    def _raise_if_cancelled(self) -> None:
-        if self._context.cancellation_token is not None:
-            self._context.cancellation_token.raise_if_cancelled(self._context.run_id)
-
-    async def generate(self, input: ModelGenerateInput) -> GenerateResult:
-        self._raise_if_cancelled()
-        self._redact_input(input)
-        await _call_agent_hooks(self._hooks, "on_model_start", self._context, self._agent, input)
-        result = await _await_with_agent_cancellation(
-            self._model.generate(input),
-            cancellation_token=self._context.cancellation_token,
-            run_id=self._context.run_id,
-        )
-        self._raise_if_cancelled()
-        await _call_agent_hooks(
-            self._hooks,
-            "on_model_end",
-            self._context,
-            self._agent,
-            result,
-            reverse=True,
-        )
-        return result
-
-    async def stream(self, input: ModelGenerateInput) -> AsyncIterable[Any]:
-        self._raise_if_cancelled()
-        self._redact_input(input)
-        await _call_agent_hooks(self._hooks, "on_model_start", self._context, self._agent, input)
-        events = await _await_with_agent_cancellation(
-            self._model.stream(input),
-            cancellation_token=self._context.cancellation_token,
-            run_id=self._context.run_id,
-        )
-
-        async def generator() -> AsyncIterable[Any]:
-            iterator = events.__aiter__()
-            try:
-                while True:
-                    try:
-                        event = await _await_with_agent_cancellation(
-                            iterator.__anext__(),
-                            cancellation_token=self._context.cancellation_token,
-                            run_id=self._context.run_id,
-                        )
-                    except StopAsyncIteration:
-                        break
-                    self._raise_if_cancelled()
-                    yield event
-                self._raise_if_cancelled()
-                await _call_agent_hooks(
-                    self._hooks,
-                    "on_model_end",
-                    self._context,
-                    self._agent,
-                    None,
-                    reverse=True,
-                )
-            finally:
-                close = getattr(iterator, "aclose", None)
-                if close is not None:
-                    await close()
-
-        return generator()
-
-
 def set_agent_session_skills(session: AgentSession, *skill_names: str) -> AgentSession:
     names = _normalize_skill_names(skill_names)
     session.metadata = {
@@ -438,130 +354,8 @@ async def load_agent_session(agent: Agent, session_id: str, *, metadata: dict[st
     session = AgentSession(id=session_id, metadata=dict(metadata or {}))
     if agent.memory is not None:
         await _restore_session_memory(session, agent.memory)
+        session.messages = _repair_tool_result_order(session.messages)
     return session
-
-
-@dataclass(slots=True)
-class _ProviderManagedApproval:
-    provider: str
-    approval_request_id: str
-    tool_name: str
-    tool_input: Any
-    server_label: str | None
-    raw_payload: Any
-
-
-@dataclass(slots=True)
-class _ProviderManagedToolTraceEvent:
-    provider: str
-    event_key: str
-    tool_call: ToolCall
-    raw_payload: Any
-
-
-def _decode_provider_managed_arguments(arguments: Any) -> Any:
-    if not isinstance(arguments, str):
-        return arguments
-    try:
-        return json.loads(arguments)
-    except json.JSONDecodeError:
-        return arguments
-
-
-def _parse_provider_managed_approval_part(part: Any) -> _ProviderManagedApproval | None:
-    if getattr(part, "type", None) != "provider-data":
-        return None
-    provider = str(getattr(part, "provider", "") or "")
-    parsed: Any
-    if provider == "openai":
-        from .providers.openai import parse_openai_provider_data_part
-
-        parsed = parse_openai_provider_data_part(part)
-    elif provider == "azure-openai":
-        from .providers.azure_openai import parse_azure_openai_provider_data_part
-
-        parsed = parse_azure_openai_provider_data_part(part)
-    else:
-        return None
-    if parsed is None or getattr(parsed, "type", None) != "mcp_approval_request":
-        return None
-    return _ProviderManagedApproval(
-        provider=provider,
-        approval_request_id=str(getattr(parsed, "id", "") or ""),
-        tool_name=str(getattr(parsed, "name", "") or ""),
-        tool_input=_decode_provider_managed_arguments(getattr(parsed, "arguments", "")),
-        server_label=str(getattr(parsed, "server_label", "") or "") or None,
-        raw_payload=parsed,
-    )
-
-
-def _provider_managed_event_key(provider: str, payload: Any) -> str:
-    event_type = str(getattr(payload, "type", "") or payload.__class__.__name__)
-    identifier = getattr(payload, "id", None) or getattr(payload, "approval_request_id", None) or getattr(payload, "response_id", None)
-    if identifier:
-        return f"{provider}:{event_type}:{identifier}"
-    try:
-        stable_payload = json.dumps(
-            asdict(cast("DataclassInstance", payload)) if is_dataclass(payload) and not isinstance(payload, type) else payload,
-            sort_keys=True,
-            default=str,
-        )
-    except TypeError:
-        stable_payload = repr(payload)
-    return f"{provider}:{event_type}:{stable_payload}"
-
-
-def _parse_provider_managed_tool_trace_part(part: Any) -> _ProviderManagedToolTraceEvent | None:
-    if getattr(part, "type", None) != "provider-data":
-        return None
-    provider = str(getattr(part, "provider", "") or "")
-    parsed: Any
-    tool_call: ToolCall | None
-    if provider == "openai":
-        from .providers.openai import openai_provider_data_tool_call, parse_openai_provider_data_part
-
-        parsed = parse_openai_provider_data_part(part)
-        tool_call = openai_provider_data_tool_call(parsed) if parsed is not None else None
-    elif provider == "azure-openai":
-        from .providers.azure_openai import azure_openai_provider_data_tool_call, parse_azure_openai_provider_data_part
-
-        parsed = parse_azure_openai_provider_data_part(part)
-        tool_call = azure_openai_provider_data_tool_call(parsed) if parsed is not None else None
-    else:
-        return None
-    if parsed is None or tool_call is None:
-        return None
-    return _ProviderManagedToolTraceEvent(
-        provider=provider,
-        event_key=_provider_managed_event_key(provider, parsed),
-        tool_call=tool_call,
-        raw_payload=parsed,
-    )
-
-
-def _provider_managed_approval_response_message(
-    approval: _ProviderManagedApproval,
-    *,
-    approved: bool,
-    reason: str | None = None,
-) -> ModelMessage:
-    if approval.provider == "openai":
-        from .providers.openai import openai_mcp_approval_response
-
-        part = openai_mcp_approval_response(
-            approval_request_id=approval.approval_request_id,
-            approve=approved,
-            reason=reason,
-        )
-    else:
-        from .providers.azure_openai import azure_openai_mcp_approval_response
-
-        part = azure_openai_mcp_approval_response(
-            approval_request_id=approval.approval_request_id,
-            approve=approved,
-            reason=reason,
-        )
-    return ModelMessage(role="assistant", parts=[part])
 
 
 class AgentRegistry:
@@ -708,25 +502,7 @@ class AgentRuntime:
             else:
                 self._finish_span(root_span, attributes=error_attributes)
             raise
-        result_attributes: dict[str, Any] = {
-            "run.id": result.run_id,
-            "session.id": result.session.id,
-            "zhivex.duration_ms": max(0, _now_ms() - started_at_ms),
-            "zhivex.run.status": (
-                result.state.status
-                if result.state is not None
-                else ("failed" if result.finish_reason == "error" else "completed")
-            ),
-            "gen_ai.response.finish_reasons": [result.finish_reason or "unknown"],
-        }
-        if result.usage is not None:
-            if result.usage.input_tokens is not None:
-                result_attributes["gen_ai.usage.input_tokens"] = result.usage.input_tokens
-            if result.usage.output_tokens is not None:
-                result_attributes["gen_ai.usage.output_tokens"] = result.usage.output_tokens
-            if result.usage.total_tokens is not None:
-                result_attributes["gen_ai.usage.total_tokens"] = result.usage.total_tokens
-        self._finish_span(root_span, attributes=result_attributes)
+        self._finish_span(root_span, attributes=_run_result_attributes(result, started_at_ms))
         return result
 
     async def _run_impl(
@@ -763,38 +539,20 @@ class AgentRuntime:
         resolved_session = session or create_agent_session()
         if agent.memory is not None and not resolved_session.messages and resolved_session.summary is None:
             await _restore_session_memory(resolved_session, agent.memory)
+        resolved_session.messages = _repair_tool_result_order(resolved_session.messages)
 
         run_id = _new_id("run")
         started_at_ms = _now_ms()
-        initial_state = AgentRunState(
+        claimed = await _claim_initial_run_state(
+            agent,
+            resolved_session,
             run_id=run_id,
-            agent_name=agent.name,
-            provider=str(getattr(agent.model, "provider", "")),
-            model_id=str(getattr(agent.model, "model_id", "")),
-            session_id=resolved_session.id,
+            started_at_ms=started_at_ms,
             parent_run_id=parent_run_id,
             idempotency_key=idempotency_key,
-            started_at_ms=started_at_ms,
-            updated_at_ms=started_at_ms,
-            metadata={"orchestration_path": [agent.name]},
         )
-        if agent.run_store is not None:
-            if idempotency_key:
-                claim_idempotency_key = getattr(agent.run_store, "claim_idempotency_key", None)
-                if not callable(claim_idempotency_key):
-                    raise ValidationError(
-                        "Idempotent agent runs require an AgentRunStore with atomic "
-                        "claim_idempotency_key(...)."
-                    )
-                claimed_state = await claim_idempotency_key(initial_state)
-                if claimed_state.run_id != run_id:
-                    return _agent_run_result_from_state(
-                        claimed_state,
-                        resolved_session,
-                        agent=agent,
-                    )
-            else:
-                await agent.run_store.save(initial_state)
+        if claimed is not None:
+            return claimed
         trace = AgentTrace(
             run_id=run_id,
             session_id=resolved_session.id,
@@ -803,28 +561,25 @@ class AgentRuntime:
             orchestration_path=[agent.name],
         )
 
-        async def publish(event: AgentEvent, *, durable_state_committed: bool = False) -> None:
-            _record_trace_event(trace, event, agent.trace_event_limit)
-            if emit is not None:
-                try:
-                    await emit(event)
-                except Exception as error:
-                    raise AgentEventDeliveryError(
-                        run_id,
-                        event_type=event.type,
-                        durable_state_committed=durable_state_committed,
-                    ) from error
-
-        current_agent = agent
         current_prompt = prompt
         current_messages = messages
-        handoff_depth = 0
-        accumulated_steps: list[GenerateTextStep] = []
-        accumulated_tool_results: list[ToolExecutionResult] = []
-        accumulated_artifacts: list[SkillArtifact] = []
-        accumulated_usages: list[TokenUsage | None] = []
         call_hooks = list(hooks or [])
-        run_hooks = [*self._hooks, *call_hooks]
+        run = _RunOrchestration(
+            runtime=self,
+            current_agent=agent,
+            run_hooks=[*self._hooks, *call_hooks],
+            agent=agent,
+            resolved_session=resolved_session,
+            run_id=run_id,
+            started_at_ms=started_at_ms,
+            trace=trace,
+            emit=emit,
+            deps=deps,
+            cancellation_token=cancellation_token,
+            parent_run_id=parent_run_id,
+            idempotency_key=idempotency_key,
+            resumed_from_checkpoint=resumed_from_checkpoint,
+        )
         run_budget = (
             ExecutionBudget(time.monotonic() + agent.run_limits.max_wall_time_ms / 1000)
             if agent.run_limits.max_wall_time_ms is not None
@@ -837,376 +592,77 @@ class AgentRuntime:
                 run_id=run_id,
                 cancellation_token=cancellation_token,
             )
-            await publish(AgentRunStartEvent(run_id=run_id, session_id=resolved_session.id, agent_name=agent.name))
+            await run.publish(AgentRunStartEvent(run_id=run_id, session_id=resolved_session.id, agent_name=agent.name))
             while True:
                 await _raise_if_agent_run_cancelled(
                     run_store=agent.run_store,
                     run_id=run_id,
                     cancellation_token=cancellation_token,
                 )
-                budget_scope.add_guardrails(current_agent.output_guardrails)
-                effective_hooks = [*run_hooks, *current_agent.hooks]
-                trace.segments.append(AgentTraceSegment(agent_name=current_agent.name, started_at_ms=_now_ms()))
-                await publish(AgentDelegationStartEvent(agent_name=current_agent.name, handoff_depth=handoff_depth))
+                budget_scope.add_guardrails(run.current_agent.output_guardrails)
+                effective_hooks = await run.begin_segment()
 
-                async def run_segment() -> AgentRunResult:
-                    return await self._run_single(
-                        agent=current_agent,
-                        output_agent=agent,
-                        session=resolved_session,
-                        run_id=run_id,
-                        trace=trace,
-                        prompt=current_prompt,
-                        messages=current_messages,
-                        tools=tools,
-                        skills=skills,
-                        tool_choice=tool_choice,
-                        tool_execution=tool_execution,
-                        max_steps=max_steps,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        reasoning=reasoning,
-                        provider_options=provider_options,
-                        timeout_ms=timeout_ms,
-                        max_retries=max_retries,
-                        retry_backoff_ms=retry_backoff_ms,
-                        emit=publish,
-                        live_stream=live_stream,
-                        deps=deps,
-                        cancellation_token=cancellation_token,
-                        hooks=effective_hooks,
-                        child_hooks=call_hooks,
-                    )
-
-                if run_budget is None:
-                    segment_result = await run_segment()
-                else:
-                    try:
-                        remaining_seconds = run_budget.remaining_seconds()
-                    except TimeoutError as error:
-                        raise RuntimeError("Agent run exceeded max wall time.") from error
-                    try:
-                        async with asyncio.timeout(remaining_seconds):
-                            segment_result = await run_segment()
-                    except TimeoutError as error:
-                        raise RuntimeError("Agent run exceeded max wall time.") from error
+                run_segment = partial(
+                    self._run_single,
+                    agent=run.current_agent,
+                    output_agent=agent,
+                    session=resolved_session,
+                    run_id=run_id,
+                    trace=trace,
+                    prompt=current_prompt,
+                    messages=current_messages,
+                    tools=tools,
+                    skills=skills,
+                    tool_choice=tool_choice,
+                    tool_execution=tool_execution,
+                    max_steps=max_steps,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    reasoning=reasoning,
+                    provider_options=provider_options,
+                    timeout_ms=timeout_ms,
+                    max_retries=max_retries,
+                    retry_backoff_ms=retry_backoff_ms,
+                    emit=run.publish,
+                    live_stream=live_stream,
+                    deps=deps,
+                    cancellation_token=cancellation_token,
+                    hooks=effective_hooks,
+                    child_hooks=call_hooks,
+                )
+                segment_result = await _run_within_budget(run_segment, run_budget)
                 await _raise_if_agent_run_cancelled(
                     run_store=agent.run_store,
                     run_id=run_id,
                     cancellation_token=cancellation_token,
                 )
-                accumulated_steps.extend(segment_result.steps)
-                accumulated_tool_results.extend(segment_result.tool_results)
-                accumulated_artifacts.extend(segment_result.artifacts)
-                accumulated_usages.append(segment_result.usage)
-                trace.segments[-1].finished_at_ms = _now_ms()
-                await publish(
-                    AgentDelegationFinishEvent(
-                        agent_name=current_agent.name,
-                        handoff_depth=handoff_depth,
-                        finish_reason=segment_result.finish_reason,
-                    )
-                )
+                await run.end_segment(segment_result)
                 if segment_result.handoff is None or stop_on_handoff:
-                    segment_context = AgentContext(
-                        run_id=run_id,
-                        session_id=resolved_session.id,
-                        agent_name=current_agent.name,
-                        memory_summary=resolved_session.summary,
-                        metadata=dict(current_agent.metadata),
-                        handoff_path=list(trace.orchestration_path),
-                        deps=deps,
-                        session=resolved_session,
-                        cancellation_token=cancellation_token,
-                    )
-                    await _call_agent_hooks(
-                        effective_hooks,
-                        "on_agent_end",
-                        segment_context,
-                        current_agent,
-                        segment_result,
-                        reverse=True,
-                    )
-                    final_handoff = segment_result.handoff if stop_on_handoff else None
-                    trace.finished_at_ms = _now_ms()
-                    output = AgentRunResult(
-                        run_id=run_id,
-                        agent_name=segment_result.agent_name,
-                        session=resolved_session,
-                        text=segment_result.text,
-                        output=segment_result.output,
-                        finish_reason=segment_result.finish_reason,
-                        provider_finish_reason=segment_result.provider_finish_reason,
-                        usage=_merge_usage(accumulated_usages),
-                        steps=list(accumulated_steps),
-                        messages=segment_result.messages,
-                        tool_results=list(accumulated_tool_results),
-                        artifacts=list(accumulated_artifacts),
-                        trace=trace,
-                        handoff=final_handoff,
-                        orchestration_path=list(trace.orchestration_path),
-                        resumed_from_checkpoint=resumed_from_checkpoint,
-                    )
-                    run_state = _agent_run_state_from_result(
-                        result=output,
-                        agent=current_agent,
-                        parent_run_id=parent_run_id,
-                        idempotency_key=idempotency_key,
-                        started_at_ms=started_at_ms,
-                        finished_at_ms=trace.finished_at_ms,
-                    )
-                    if agent.run_store is not None:
-                        run_state = await _persist_agent_run_state(agent.run_store, run_state)
-                    output.state = run_state
-                    await publish(
-                        AgentFinishEvent(
-                            run_id=run_id,
-                            session_id=resolved_session.id,
-                            text=segment_result.text,
-                            finish_reason=segment_result.finish_reason,
-                        ),
-                        durable_state_committed=agent.run_store is not None,
-                    )
-                    return output
+                    return await run.complete(segment_result, effective_hooks, stop_on_handoff=stop_on_handoff)
 
                 handoff = segment_result.handoff
-                await publish(AgentHandoffRequestedEvent(handoff=handoff))
-                trace.handoff_count += 1
-                handoff_span = self._start_span(
-                    "zhivex.agent.handoff",
-                    {
-                        "gen_ai.operation.name": "handoff",
-                        "gen_ai.agent.name": current_agent.name,
-                        "zhivex.handoff.source_agent": current_agent.name,
-                        "zhivex.handoff.target_agent": handoff.target_agent,
-                        "run.id": run_id,
-                        "session.id": resolved_session.id,
-                        "orchestration.depth": handoff_depth,
-                    },
-                )
-                if current_agent.run_limits.max_handoffs is not None and trace.handoff_count > current_agent.run_limits.max_handoffs:
-                    handoff_error = RuntimeError(
-                        f'Agent exceeded max handoffs ({current_agent.run_limits.max_handoffs}).'
-                    )
-                    self._finish_span(handoff_span, error=handoff_error)
-                    raise handoff_error
-                next_agent = current_agent.subagents.get(handoff.target_agent) or self._registry.get(handoff.target_agent)
-                if next_agent is None:
-                    await publish(
-                        AgentHandoffFailedEvent(
-                            source_agent=current_agent.name,
-                            target_agent=handoff.target_agent,
-                            reason="Unknown handoff target.",
-                        )
-                    )
-                    handoff_error = RuntimeError(f'Unknown handoff target "{handoff.target_agent}".')
-                    self._finish_span(handoff_span, error=handoff_error)
-                    raise handoff_error
-                self._finish_span(
-                    handoff_span,
-                    attributes={
-                        "zhivex.handoff.resolved": True,
-                        "zhivex.handoff.target_agent": next_agent.name,
-                    },
-                )
-                await publish(
-                    AgentHandoffResolvedEvent(
-                        source_agent=current_agent.name,
-                        target_agent=next_agent.name,
-                    )
-                )
-                handoff_context = AgentContext(
-                    run_id=run_id,
-                    session_id=resolved_session.id,
-                    agent_name=current_agent.name,
-                    memory_summary=resolved_session.summary,
-                    metadata=dict(current_agent.metadata),
-                    handoff_path=list(trace.orchestration_path),
-                    deps=deps,
-                    session=resolved_session,
-                    cancellation_token=cancellation_token,
-                )
-                await _call_agent_hooks(
-                    effective_hooks,
-                    "on_handoff",
-                    handoff_context,
-                    current_agent,
-                    next_agent,
-                    handoff,
-                )
-                await _call_agent_hooks(
-                    effective_hooks,
-                    "on_agent_end",
-                    handoff_context,
-                    current_agent,
-                    segment_result,
-                    reverse=True,
-                )
-                await publish(AgentHandoffEvent(handoff=handoff))
-                current_agent = _inherit_workflow_step(agent, next_agent)
+                next_agent = await run.resolve_handoff(handoff, segment_result, effective_hooks)
+                run.current_agent = _inherit_workflow_step(agent, next_agent)
                 trace.orchestration_path.append(next_agent.name)
                 current_prompt = handoff.input or f"Continue the delegated task from {trace.orchestration_path[-2]}."
                 current_messages = None
-                handoff_depth += 1
+                run.handoff_depth += 1
+                tool_choice = _follow_up_tool_choice(cast(Any, tool_choice))
         except ToolExecutionSuspended as suspended:
-            suspended_at_ms = _now_ms()
-            trace.finished_at_ms = suspended_at_ms
-            pending = cast(PendingApproval, suspended.pending_approval)
-            suspended.steps = [*accumulated_steps, *suspended.steps]
-            suspended.tool_results = [*accumulated_tool_results, *suspended.tool_results]
-            run_state = _agent_run_state_from_suspension(
-                run_id=run_id,
-                agent_name=current_agent.name,
-                session_id=resolved_session.id,
-                agent=current_agent,
-                parent_run_id=parent_run_id,
-                idempotency_key=idempotency_key,
-                started_at_ms=started_at_ms,
-                suspended_at_ms=suspended_at_ms,
-                suspended=suspended,
-                orchestration_path=list(trace.orchestration_path),
-            )
-            suspended_result: AgentRunResult[Any] = AgentRunResult(
-                run_id=run_id,
-                agent_name=current_agent.name,
-                session=resolved_session,
-                text="",
-                finish_reason="tool-calls",
-                steps=list(cast(list[GenerateTextStep], suspended.steps)),
-                messages=list(cast(list[ModelMessage], suspended.messages)),
-                tool_results=list(cast(list[ToolExecutionResult], suspended.tool_results)),
-                trace=trace,
-                orchestration_path=list(trace.orchestration_path),
-                resumed_from_checkpoint=resumed_from_checkpoint,
-                state=run_state,
-                provider_finish_reason=pending.reason,
-            )
-            suspended_context = AgentContext(
-                run_id=run_id,
-                session_id=resolved_session.id,
-                agent_name=current_agent.name,
-                memory_summary=resolved_session.summary,
-                metadata=dict(current_agent.metadata),
-                handoff_path=list(trace.orchestration_path),
-                deps=deps,
-                session=resolved_session,
-                cancellation_token=cancellation_token,
-            )
-            await _call_agent_hooks(
-                [*run_hooks, *current_agent.hooks],
-                "on_agent_end",
-                suspended_context,
-                current_agent,
-                suspended_result,
-                reverse=True,
-            )
-            if agent.run_store is not None:
-                try:
-                    run_state = await _persist_agent_run_state(agent.run_store, run_state)
-                except AgentRunCancelled as error:
-                    await publish(AgentErrorEvent(error=error), durable_state_committed=True)
-                    raise
-                suspended_result.state = run_state
-            await publish(
-                AgentFinishEvent(
-                    run_id=run_id,
-                    session_id=resolved_session.id,
-                    text="",
-                    finish_reason="tool-calls",
-                ),
-                durable_state_committed=agent.run_store is not None,
-            )
-            return suspended_result
+            return await run.suspend(suspended)
         except AgentRunCancelled as error:
-            trace.finished_at_ms = _now_ms()
-            if agent.run_store is not None:
-                current_state = await agent.run_store.load(run_id)
-                if current_state is not None and current_state.status != "cancelled":
-                    cancel_run = getattr(agent.run_store, "cancel_run", None)
-                    if callable(cancel_run):
-                        await cancel_run(
-                            run_id,
-                            reason=error.reason,
-                            cancelled_at_ms=trace.finished_at_ms,
-                        )
-            cancelled_context = AgentContext(
-                run_id=run_id,
-                session_id=resolved_session.id,
-                agent_name=current_agent.name,
-                memory_summary=resolved_session.summary,
-                metadata=dict(current_agent.metadata),
-                handoff_path=list(trace.orchestration_path),
-                deps=deps,
-                session=resolved_session,
-                cancellation_token=cancellation_token,
-            )
-            await _call_error_hooks_preserving(
-                [*run_hooks, *current_agent.hooks],
-                cancelled_context,
-                current_agent,
-                error,
-            )
-            await publish(AgentErrorEvent(error=error), durable_state_committed=True)
+            await run.record_cancellation(error)
             raise
         except BaseException as caught:
             failure_error = _execution_error(caught)
-            trace.finished_at_ms = _now_ms()
+            finished_at_ms = trace.finished_at_ms = _now_ms()
             if isinstance(failure_error, AgentEventDeliveryError) and failure_error.durable_state_committed:
                 raise
-            if agent.run_store is not None:
-                failed_result: AgentRunResult[Any] = AgentRunResult(
-                    run_id=run_id,
-                    agent_name=current_agent.name,
-                    session=resolved_session,
-                    text="",
-                    finish_reason="error",
-                    usage=_merge_usage(accumulated_usages),
-                    steps=list(accumulated_steps),
-                    tool_results=list(accumulated_tool_results),
-                    artifacts=list(accumulated_artifacts),
-                    trace=trace,
-                    orchestration_path=list(trace.orchestration_path),
-                )
-                try:
-                    await _persist_agent_run_state(
-                        agent.run_store,
-                        _agent_run_state_from_result(
-                            result=failed_result,
-                            agent=current_agent,
-                            parent_run_id=parent_run_id,
-                            idempotency_key=idempotency_key,
-                            started_at_ms=started_at_ms,
-                            finished_at_ms=trace.finished_at_ms,
-                            error=str(failure_error),
-                        ),
-                    )
-                except AgentRunCancelled as cancelled:
-                    await publish(AgentErrorEvent(error=cancelled), durable_state_committed=True)
-                    raise cancelled from failure_error
+            await run.persist_failure(failure_error, finished_at_ms)
             if isinstance(failure_error, AgentEventDeliveryError):
                 raise
-            error_context = AgentContext(
-                run_id=run_id,
-                session_id=resolved_session.id,
-                agent_name=current_agent.name,
-                memory_summary=resolved_session.summary,
-                metadata=dict(current_agent.metadata),
-                handoff_path=list(trace.orchestration_path),
-                deps=deps,
-                session=resolved_session,
-                cancellation_token=cancellation_token,
-            )
-            await _call_error_hooks_preserving(
-                [*run_hooks, *current_agent.hooks],
-                error_context,
-                current_agent,
-                failure_error,
-            )
-            await publish(
-                AgentErrorEvent(error=failure_error),
-                durable_state_committed=agent.run_store is not None,
-            )
-            raise failure_error
+            await run.report_failure(failure_error)
+            raise failure_error  # noqa: B904 - re-raises the handled failure
         finally:
             exit_budget_scope(budget_token)
 
@@ -1277,6 +733,8 @@ class AgentRuntime:
                 )
         if tracked is not None and caller_messages is not None:
             caller_messages[:] = tracked.caller_messages()
+            if isinstance(caller_messages, _CallerMessages):
+                caller_messages.context_indexes = tracked.context_indexes()
             request.messages = list(tracked)
         return request
 
@@ -1410,7 +868,7 @@ class AgentRuntime:
             structured_output_instructions=structured_output_instructions,
         )
         input_count = len(messages) if messages is not None else int(prompt is not None)
-        transcript_input: list[ModelMessage] = []
+        transcript_input = _CallerMessages()
         _persist_active_skills(session, active_skill_activations)
         guarded_input = await self._run_input_guardrails(
             agent=agent,
@@ -1451,6 +909,7 @@ class AgentRuntime:
             context=context,
             emit=emit,
             hooks=hooks,
+            resumable=output_agent.run_store is not None,
         )
         lifecycle_model = _LifecycleLanguageModel(
             cast(LanguageModel, agent.model),
@@ -1471,8 +930,20 @@ class AgentRuntime:
                 "gen_ai.request.model": str(getattr(agent.model, "model_id", "")),
             },
         )
-        buffer_live_text = live_stream and agent.model.capabilities.streaming and bool(agent.output_guardrails)
-        buffered_text_deltas: list[str] = []
+        from .safety import _agent_redaction_policies, _redact_handoff, _redact_tool_messages, _redact_tool_results
+
+        redactions = _agent_redaction_policies(agent)
+        events = _SegmentEvents(
+            agent=agent,
+            session=session,
+            run_id=run_id,
+            trace=trace,
+            context=context,
+            emit=emit,
+            hooks=hooks,
+            redactions=redactions,
+            buffer_live_text=live_stream and agent.model.capabilities.streaming and bool(agent.output_guardrails),
+        )
         accumulated_steps: list[GenerateTextStep] = []
         accumulated_tool_results: list[ToolExecutionResult] = []
         conversation_messages = list(built_messages)
@@ -1480,100 +951,12 @@ class AgentRuntime:
         remaining_steps = _effective_max_steps(agent.run_limits, max_steps)
         resolved_tool_execution = tool_execution if tool_execution is not None else agent.tool_execution
 
-        async def resolve_provider_managed_approval(
-            approval: _ProviderManagedApproval,
-        ) -> ModelMessage:
-            if agent.approval_policy is None:
-                raise RuntimeError(
-                    "Provider-managed approvals require an approval_policy on the agent."
-                )
-            trace.approval_count += 1
-            request = ToolApprovalRequest(
-                run_id=run_id,
-                session_id=session.id,
-                agent_name=agent.name,
-                tool_name=approval.tool_name,
-                tool_input=approval.tool_input,
-                tool_permissions=[],
-                tool_source="hosted",
-                tool_metadata={
-                    "provider": approval.provider,
-                    "server_label": approval.server_label,
-                    "hosted_tool_class": "remote-mcp",
-                    "provider_event_type": "mcp_approval_request",
-                    "raw_provider_payload": approval.raw_payload,
-                },
-                context=context,
-                handoff_path=list(trace.orchestration_path),
-            )
-            decision = _normalize_approval_decision(await _maybe_await(agent.approval_policy(request)))
-            await _call_agent_hooks(hooks, "on_approval", context, agent, request, decision)
-            await emit(
-                AgentToolApprovalEvent(
-                    tool_name=approval.tool_name,
-                    tool_input=approval.tool_input,
-                    approved=decision.approved,
-                    reason=decision.reason,
-                    provider=approval.provider,
-                    provider_managed=True,
-                    approval_request_id=approval.approval_request_id,
-                    tool_source="hosted",
-                    metadata={
-                        "provider": approval.provider,
-                        "server_label": approval.server_label,
-                        "hosted_tool_class": "remote-mcp",
-                        "provider_event_type": "mcp_approval_request",
-                        "raw_provider_payload": approval.raw_payload,
-                    },
-                )
-            )
-            return _provider_managed_approval_response_message(
-                approval,
-                approved=decision.approved,
-                reason=decision.reason,
-            )
-
         try:
-            emitted_live_text = False
-            emitted_live_tool_events = False
             while True:
                 if remaining_steps is not None and remaining_steps <= 0:
-                    raise RuntimeError("Agent run exceeded max steps while handling provider-managed approvals.")
-                pending_provider_responses: list[ModelMessage] = []
-                handled_provider_approvals: set[str] = set()
-                handled_provider_tool_events: set[str] = set()
+                    raise _CompatRuntimeError("Agent run exceeded max steps while handling provider-managed approvals.")
+                events.begin_round()
                 if live_stream and agent.model.capabilities.streaming:
-
-                    async def handle_stream_event(event: Any) -> None:
-                        nonlocal emitted_live_text, emitted_live_tool_events
-                        if isinstance(event, StreamTextDeltaEvent):
-                            if buffer_live_text:
-                                buffered_text_deltas.append(event.text_delta)
-                            else:
-                                emitted_live_text = True
-                                await emit(AgentTextDeltaEvent(text_delta=event.text_delta))
-                        elif isinstance(event, StreamToolCallEvent):
-                            emitted_live_tool_events = True
-                            await emit(AgentToolCallEvent(tool_call=event.tool_call))
-                        elif isinstance(event, StreamToolResultEvent):
-                            emitted_live_tool_events = True
-                            await emit(AgentToolResultEvent(tool_result=event.tool_result))
-                        elif isinstance(event, StreamProviderDataEvent):
-                            provider_part = provider_data_part(event.provider, event.data)
-                            provider_tool_event = _parse_provider_managed_tool_trace_part(provider_part)
-                            if (
-                                provider_tool_event is not None
-                                and provider_tool_event.event_key not in handled_provider_tool_events
-                            ):
-                                handled_provider_tool_events.add(provider_tool_event.event_key)
-                                emitted_live_tool_events = True
-                                await emit(AgentToolCallEvent(tool_call=provider_tool_event.tool_call))
-                            approval = _parse_provider_managed_approval_part(provider_part)
-                            if approval is None or approval.approval_request_id in handled_provider_approvals:
-                                return
-                            handled_provider_approvals.add(approval.approval_request_id)
-                            pending_provider_responses.append(await resolve_provider_managed_approval(approval))
-
                     streamed = stream_text(
                         model=lifecycle_model,
                         messages=conversation_messages,
@@ -1589,7 +972,7 @@ class AgentRuntime:
                         max_retries=max_retries,
                         retry_backoff_ms=retry_backoff_ms,
                         structured_output=structured_output,
-                        on_event=handle_stream_event,
+                        on_event=events.handle_stream_event,
                         stream_buffer_size=1,
                     )
                     result = await streamed.collect()
@@ -1616,62 +999,33 @@ class AgentRuntime:
                 if remaining_steps is not None:
                     remaining_steps -= max(1, len(result.steps))
 
-                new_response_messages: list[ModelMessage] = []
-                for step in result.steps:
-                    response_messages = _response_messages(step)
-                    if response_messages:
-                        new_response_messages.extend(response_messages)
-                        conversation_messages.extend(response_messages)
-                        persisted_run_messages.extend(response_messages)
-                for tool_result in result.tool_results:
-                    tool_message = ModelMessage(role="tool", parts=[tool_result_part(tool_result)])
-                    conversation_messages.append(tool_message)
-                    persisted_run_messages.append(tool_message)
+                new_response_messages = [message for step in result.steps for message in _response_messages(step)]
+                ordered_messages = _interleave_tool_results(result.steps, result.tool_results)
+                conversation_messages.extend(ordered_messages)
+                persisted_run_messages.extend(ordered_messages)
 
-                for message in new_response_messages:
-                    for part in message.parts:
-                        provider_tool_event = _parse_provider_managed_tool_trace_part(part)
-                        if provider_tool_event is not None and provider_tool_event.event_key not in handled_provider_tool_events:
-                            handled_provider_tool_events.add(provider_tool_event.event_key)
-                            await emit(AgentToolCallEvent(tool_call=provider_tool_event.tool_call))
-                        approval = _parse_provider_managed_approval_part(part)
-                        if approval is None or approval.approval_request_id in handled_provider_approvals:
-                            continue
-                        handled_provider_approvals.add(approval.approval_request_id)
-                        pending_provider_responses.append(await resolve_provider_managed_approval(approval))
+                await events.handle_response_messages(new_response_messages)
 
-                if pending_provider_responses:
-                    conversation_messages.extend(pending_provider_responses)
-                    persisted_run_messages.extend(pending_provider_responses)
+                if events.pending_provider_responses:
+                    conversation_messages.extend(events.pending_provider_responses)
+                    persisted_run_messages.extend(events.pending_provider_responses)
+                    tool_choice = _follow_up_tool_choice(cast(Any, tool_choice))
                     continue
                 break
+        except ToolExecutionSuspended as suspended:
+            setattr(suspended, "_context_indexes", transcript_input.context_indexes)
+            self._finish_span(span, error=suspended)
+            raise
         except Exception as error:
             self._finish_span(span, error=error)
             raise
-        model_attributes: dict[str, Any] = {
-            "finish.reason": result.finish_reason,
-            "gen_ai.response.finish_reasons": [result.finish_reason or "unknown"],
-        }
-        if result.usage is not None:
-            if result.usage.input_tokens is not None:
-                model_attributes["gen_ai.usage.input_tokens"] = result.usage.input_tokens
-            if result.usage.output_tokens is not None:
-                model_attributes["gen_ai.usage.output_tokens"] = result.usage.output_tokens
-            if result.usage.total_tokens is not None:
-                model_attributes["gen_ai.usage.total_tokens"] = result.usage.total_tokens
-        self._finish_span(span, attributes=model_attributes)
+        self._finish_span(span, attributes=_model_result_attributes(result))
 
-        if not emitted_live_tool_events:
-            for tool_call in _extract_tool_calls_from_steps(accumulated_steps):
-                await emit(AgentToolCallEvent(tool_call=tool_call))
-            for tool_result in _extract_provider_tool_results_from_steps(accumulated_steps):
-                await emit(AgentToolResultEvent(tool_result=tool_result))
+        await events.emit_tool_calls(accumulated_steps)
         segment_text = _segment_text(result)
         segment_finish_reason = _segment_finish_reason(result)
         segment_provider_finish_reason = _segment_provider_finish_reason(result)
-        if not emitted_live_tool_events:
-            for tool_result in accumulated_tool_results:
-                await emit(AgentToolResultEvent(tool_result=tool_result))
+        await events.emit_tool_results(accumulated_tool_results)
         # Every approval continuation belongs to this segment. Keep the
         # generated responses separate from old history and runtime approval
         # response messages when applying guardrail replacements.
@@ -1697,48 +1051,23 @@ class AgentRuntime:
             emit=emit,
         )
         segment_text = guarded_output.text
+        handoff = _detect_handoff(accumulated_tool_results)
+        if redactions:
+            accumulated_tool_results = _redact_tool_results(agent, accumulated_tool_results)
+            conversation_messages = _redact_tool_messages(agent, conversation_messages)
+            persisted_run_messages = _redact_tool_messages(agent, persisted_run_messages)
+            if handoff is not None:
+                handoff = _redact_handoff(agent, handoff)
         _apply_guarded_output(segment_generation, text=segment_text, messages=guarded_output.messages)
         conversation_messages = _replace_messages_by_identity(conversation_messages, original_assistants, guarded_output.messages)
         persisted_run_messages = _replace_messages_by_identity(persisted_run_messages, original_assistants, guarded_output.messages)
-        if segment_text and not emitted_live_text and not buffer_live_text:
-            await emit(AgentTextDeltaEvent(text_delta=segment_text))
-        if buffer_live_text:
-            if buffered_text_deltas and segment_text == "".join(buffered_text_deltas):
-                for text_delta in buffered_text_deltas:
-                    await emit(AgentTextDeltaEvent(text_delta=text_delta))
-            elif segment_text:
-                await emit(AgentTextDeltaEvent(text_delta=segment_text))
-        handoff = _detect_handoff(accumulated_tool_results)
+        await events.emit_final_text(segment_text)
         segment_output = None if handoff is not None else _parse_agent_output(output_agent, segment_text)
         transcript = list(session.messages)
         transcript.extend(transcript_input)
         transcript.extend(persisted_run_messages)
         session.messages = transcript
-        if agent.memory is not None and _should_refresh_summary(agent.memory, session):
-            summary_span = self._start_span(
-                "zhivex.agent.summary",
-                {"agent.name": agent.name, "run.id": run_id, "session.id": session.id},
-            )
-            session.summary = await agent.memory.summarize(
-                session_id=session.id,
-                state=AgentMemoryState(
-                    messages=list(session.messages),
-                    summary=session.summary,
-                    metadata={**dict(session.metadata), "state": dict(session.state)},
-                ),
-                agent=agent,
-            )
-            self._finish_span(summary_span, attributes={"summary.updated": bool(session.summary)})
-            await emit(AgentSummaryUpdateEvent(summary=session.summary))
-        if agent.memory is not None:
-            await agent.memory.save(
-                session.id,
-                AgentMemoryState(
-                    messages=list(session.messages),
-                    summary=session.summary,
-                    metadata={**dict(session.metadata), "state": dict(session.state)},
-                ),
-            )
+        await _persist_segment_memory(self, agent, session, run_id, emit)
 
         await _save_checkpoints(
             checkpoint_store=agent.checkpoint_store,
@@ -1757,22 +1086,7 @@ class AgentRuntime:
             emit=emit,
             trace=trace,
         )
-        artifacts = _extract_skill_artifacts(accumulated_tool_results)
-        if artifacts:
-            session.metadata = {
-                **session.metadata,
-                "skill_artifacts": [
-                    {
-                        "name": artifact.name,
-                        "path": artifact.path,
-                        "media_type": artifact.media_type,
-                        "role": artifact.role,
-                        "description": artifact.description,
-                        "metadata": dict(artifact.metadata),
-                    }
-                    for artifact in artifacts
-                ],
-            }
+        artifacts = _record_skill_artifacts(session, accumulated_tool_results)
         segment_result = AgentRunResult(
             run_id=run_id,
             agent_name=agent.name,
@@ -1804,94 +1118,24 @@ class AgentRuntime:
         context: AgentContext,
         emit: Callable[[AgentEvent], Awaitable[None]],
         hooks: list[AgentHooks],
+        resumable: bool | None = None,
     ) -> ToolSet:
         wrapped: ToolSet = {}
         tool_limit = agent.run_limits.max_tool_calls
         tools_started = time.monotonic()
 
-        async def run_tool_guardrails(
-            *,
-            stage: Literal["input", "output"],
-            definition: ToolDefinition,
-            tool_name: str,
-            tool_input: Any,
-            value: Any,
-            tool_context: ToolExecutionContext,
-        ) -> Any:
-            guardrails = definition.input_guardrails if stage == "input" else definition.output_guardrails
-            guarded_value = value
-            for guardrail in guardrails:
-                guardrail_name = _guardrail_name(guardrail)
-                if stage == "input":
-                    request: Any = ToolInputGuardrailRequest(
-                        tool_name=tool_name,
-                        input=guarded_value,
-                        context=tool_context,
-                    )
-                else:
-                    request = ToolOutputGuardrailRequest(
-                        tool_name=tool_name,
-                        input=tool_input,
-                        output=guarded_value,
-                        context=tool_context,
-                    )
-                try:
-                    raw_outcome = await _maybe_await(guardrail(request))
-                    if isinstance(raw_outcome, ToolGuardrailResult):
-                        outcome = raw_outcome
-                    elif isinstance(raw_outcome, bool):
-                        outcome = ToolGuardrailResult(tripwire_triggered=raw_outcome)
-                    elif raw_outcome is None:
-                        outcome = ToolGuardrailResult()
-                    else:
-                        raise TypeError("Tool guardrails must return ToolGuardrailResult, bool, or None.")
-                except Exception as error:
-                    reason = "Guardrail evaluation failed."
-                    trace.guardrail_trigger_count += 1
-                    await emit(
-                        AgentGuardrailEvent(
-                            stage=stage,
-                            guardrail_name=guardrail_name,
-                            triggered=True,
-                            reason=reason,
-                            metadata={"scope": "tool", "tool_name": tool_name, "tool_stage": stage},
-                        )
-                    )
-                    raise ToolGuardrailTripwireTriggered(
-                        stage=stage,
-                        tool_name=tool_name,
-                        guardrail_name=guardrail_name,
-                        reason=reason,
-                    ) from error
-
-                event_metadata = {
-                    **dict(outcome.metadata),
-                    "scope": "tool",
-                    "tool_name": tool_name,
-                    "tool_stage": stage,
-                    "transformed": outcome.replace,
-                }
-                await emit(
-                    AgentGuardrailEvent(
-                        stage=stage,
-                        guardrail_name=guardrail_name,
-                        triggered=outcome.tripwire_triggered,
-                        reason=outcome.reason,
-                        metadata=event_metadata,
-                    )
-                )
-                if outcome.tripwire_triggered:
-                    trace.guardrail_trigger_count += 1
-                    raise ToolGuardrailTripwireTriggered(
-                        stage=stage,
-                        tool_name=tool_name,
-                        guardrail_name=guardrail_name,
-                        reason=outcome.reason,
-                        metadata=outcome.metadata,
-                    )
-                if outcome.replace:
-                    guarded_value = outcome.replacement
-            return guarded_value
+        pipeline = _ToolPipeline(
+            runtime=self,
+            agent=agent,
+            registry=registry,
+            run_id=run_id,
+            session_id=session_id,
+            trace=trace,
+            context=context,
+            emit=emit,
+            hooks=hooks,
+            resumable=resumable,
+        )
 
         for tool_name, definition in registry.items():
             if not is_callable_tool_definition(definition):
@@ -1911,37 +1155,15 @@ class AgentRuntime:
                     cancellation_token=context.cancellation_token,
                 )
                 if agent.run_limits.max_wall_time_ms is not None and (time.monotonic() - tools_started) * 1000 > agent.run_limits.max_wall_time_ms:
-                    raise RuntimeError("Agent run exceeded max wall time.")
+                    raise _CompatRuntimeError("Agent run exceeded max wall time.")
 
                 trace.tool_call_count += 1
                 if tool_limit is not None and trace.tool_call_count > tool_limit:
-                    raise RuntimeError(f'Agent exceeded max tool calls ({tool_limit}).')
+                    raise _CompatRuntimeError(f'Agent exceeded max tool calls ({tool_limit}).')
 
-                tool_context = ToolExecutionContext(
-                    tool_name=_tool_name,
-                    tool_call_id=call_context.tool_call_id if call_context is not None else "",
-                    idempotency_key=(
-                        call_context.idempotency_key
-                        if call_context is not None and call_context.idempotency_key
-                        else f"{run_id}:{call_context.tool_call_id if call_context is not None else _tool_name}"
-                    ),
-                    deadline_ms=call_context.deadline_ms if call_context is not None else None,
-                    run_id=run_id,
-                    session_id=session_id,
-                    agent_name=agent.name,
-                    memory_summary=context.memory_summary,
-                    permissions=list(_definition.permissions),
-                    source=_definition.source,
-                    metadata={
-                        **context.metadata, **_definition.metadata,
-                        "provider_metadata": deepcopy(call_context.metadata.get("provider_metadata", {})) if call_context is not None else {},
-                    },
-                    handoff_path=list(trace.orchestration_path),
-                    deps=context.deps,
-                    cancellation_token=context.cancellation_token,
-                )
+                tool_context = pipeline.tool_context(_tool_name, _definition, call_context)
                 tool_context.raise_if_cancelled()
-                guarded_input = await run_tool_guardrails(
+                guarded_input = await pipeline.run_guardrails(
                     stage="input",
                     definition=_definition,
                     tool_name=_tool_name,
@@ -1954,206 +1176,10 @@ class AgentRuntime:
                 except Exception as error:
                     raise ValidationError(f'Invalid guarded input for tool "{_tool_name}": {error}') from error
 
-                request = ToolApprovalRequest(
-                    run_id=run_id,
-                    session_id=session_id,
-                    agent_name=agent.name,
-                    tool_name=_tool_name,
-                    tool_input=guarded_input,
-                    tool_permissions=list(_definition.permissions),
-                    tool_source=_definition.source,
-                    tool_metadata=dict(_definition.metadata),
-                    context=context,
-                    handoff_path=list(trace.orchestration_path),
-                )
-                decision = ApprovalDecision(approved=True)
-                approval_required = _definition.requires_approval is True or (
-                    _definition.requires_approval is None and _definition.source in {"remote", "mcp"}
-                )
-                if approval_required or (
-                    _definition.requires_approval is None and agent.approval_policy is not None
-                ):
-                    if approval_required and agent.approval_policy is None:
-                        raise RuntimeError(
-                            f'Tool "{_tool_name}" requires an approval_policy on the agent.'
-                        )
-                    trace.approval_count += 1
-                    if agent.approval_policy is not None:
-                        decision = _normalize_approval_decision(await _maybe_await(agent.approval_policy(request)))
-                    await _call_agent_hooks(hooks, "on_approval", context, agent, request, decision)
-                    pending_approval = (
-                        _pending_approval_from_request(
-                            request,
-                            decision,
-                            tool_call_id=call_context.tool_call_id if call_context is not None else "",
-                            tool_fingerprint=_tool_definition_fingerprint(_definition),
-                        )
-                        if decision.suspend
-                        else None
-                    )
-                    if pending_approval is not None and agent.metadata.get("zhivex_workflow_step_idempotency_key"):
-                        pending_approval.metadata["zhivex_workflow_tool_key"] = tool_context.idempotency_key
-                    await emit(
-                        AgentToolApprovalEvent(
-                            tool_name=_tool_name,
-                            tool_input=guarded_input,
-                            approved=decision.approved,
-                            reason=decision.reason,
-                            approval_request_id=pending_approval.id if pending_approval is not None else decision.approval_id,
-                            tool_source=_definition.source,
-                            metadata={"suspended": decision.suspend} if decision.suspend else {},
-                        )
-                    )
-                    if pending_approval is not None:
-                        raise ToolExecutionSuspended(
-                            decision.reason or f'Tool "{_tool_name}" is waiting for human approval.',
-                            pending_approval=pending_approval,
-                        )
-                if decision.suspend:
-                    raise ToolExecutionSuspended(
-                        decision.reason or f'Tool "{_tool_name}" is waiting for human approval.',
-                        pending_approval=_pending_approval_from_request(
-                            request,
-                            decision,
-                            tool_call_id=call_context.tool_call_id if call_context is not None else "",
-                            tool_fingerprint=_tool_definition_fingerprint(_definition),
-                        ),
-                    )
-                if not decision.approved:
-                    raise RuntimeError(decision.reason or f'Tool "{_tool_name}" denied by approval policy.')
+                await pipeline.approve(_tool_name, _definition, guarded_input, tool_context, call_context)
+                return await pipeline.invoke(_tool_name, _definition, guarded_input, tool_context)
 
-                span = self._start_span(
-                    "zhivex.agent.tool",
-                    {
-                        "tool.name": _tool_name,
-                        "tool.source": _definition.source,
-                        "agent.name": agent.name,
-                        "run.id": run_id,
-                        "gen_ai.operation.name": "execute_tool",
-                        "gen_ai.tool.name": _tool_name,
-                        "gen_ai.tool.type": _definition.source,
-                    },
-                )
-                skill_name = str(_definition.metadata.get("skill_name") or "")
-                skill_entrypoint = str(_definition.metadata.get("skill_entrypoint") or "")
-                try:
-                    if skill_name and skill_entrypoint:
-                        await emit(AgentSkillExecutionStartEvent(skill_name=skill_name, entrypoint=skill_entrypoint))
-                    await _call_agent_hooks(
-                        hooks,
-                        "on_tool_start",
-                        context,
-                        agent,
-                        _definition,
-                        guarded_input,
-                        tool_context,
-                    )
-                    tool_context.raise_if_cancelled()
-                    result = await registry.execute(_definition, guarded_input, tool_context)
-                    tool_context.raise_if_cancelled()
-                    await _raise_if_agent_run_cancelled(
-                        run_store=agent.run_store,
-                        run_id=run_id,
-                        cancellation_token=context.cancellation_token,
-                    )
-                    result = await run_tool_guardrails(
-                        stage="output",
-                        definition=_definition,
-                        tool_name=_tool_name,
-                        tool_input=guarded_input,
-                        value=result,
-                        tool_context=tool_context,
-                    )
-                except Exception as error:
-                    if skill_name and skill_entrypoint:
-                        await emit(AgentSkillExecutionFinishEvent(skill_name=skill_name, entrypoint=skill_entrypoint, ok=False))
-                    self._finish_span(span, error=error)
-                    try:
-                        await _call_agent_hooks(
-                            hooks,
-                            "on_tool_error",
-                            context,
-                            agent,
-                            _definition,
-                            guarded_input,
-                            tool_context,
-                            error,
-                            reverse=True,
-                        )
-                    except Exception as hook_error:
-                        error.add_note(f"Agent on_tool_error hook also failed: {hook_error}")
-                    raise
-                if skill_name and skill_entrypoint:
-                    await emit(AgentSkillExecutionFinishEvent(skill_name=skill_name, entrypoint=skill_entrypoint, ok=True))
-                    if isinstance(result, dict):
-                        for item in list(result.get("artifacts") or []):
-                            if isinstance(item, dict):
-                                artifact_path = str(item.get("path") or "").strip()
-                                if artifact_path:
-                                    artifact_metadata = item.get("metadata")
-                                    await emit(
-                                        AgentSkillArtifactCreatedEvent(
-                                            skill_name=skill_name,
-                                            entrypoint=skill_entrypoint,
-                                            artifact=SkillArtifact(
-                                                name=str(item.get("name") or Path(artifact_path).name),
-                                                path=artifact_path,
-                                                media_type=str(item.get("media_type") or "") or None,
-                                                role=str(item.get("role") or "primary"),  # type: ignore[arg-type]
-                                                description=str(item.get("description") or "") or None,
-                                                metadata=cast(dict[str, Any], artifact_metadata)
-                                                if isinstance(artifact_metadata, dict)
-                                                else {},
-                                            ),
-                                        )
-                                    )
-                self._finish_span(span)
-                await _call_agent_hooks(
-                    hooks,
-                    "on_tool_end",
-                    context,
-                    agent,
-                    _definition,
-                    guarded_input,
-                    tool_context,
-                    result,
-                    reverse=True,
-                )
-                return result
-
-            wrapped[tool_name] = ToolDefinition(
-                name=definition.name,
-                description=definition.description,
-                schema=definition.schema,
-                execute=execute,
-                input_examples=list(definition.input_examples),
-                strict=definition.strict,
-                defer_loading=definition.defer_loading,
-                eager_input_streaming=definition.eager_input_streaming,
-                allowed_callers=list(definition.allowed_callers),
-                output_schema=definition.output_schema,
-                cache_control=dict(definition.cache_control) if definition.cache_control is not None else None,
-                tags=list(definition.tags),
-                requires_approval=definition.requires_approval,
-                permissions=list(definition.permissions),
-                source=definition.source,
-                metadata={
-                    **definition.metadata,
-                    "zhivex_tool_idempotency_prefix": str(
-                        agent.metadata.get("zhivex_workflow_step_idempotency_key") or run_id
-                    ),
-                    "zhivex_agent_approval_gated": bool(
-                        definition.requires_approval is True
-                        or (definition.requires_approval is None and definition.source in {"remote", "mcp"})
-                        or (definition.requires_approval is None and agent.approval_policy is not None)
-                    ),
-                },
-                supports_streaming=definition.supports_streaming,
-                remote_config=definition.remote_config,
-                mcp_config=definition.mcp_config,
-                input_guardrails=list(definition.input_guardrails),
-                output_guardrails=list(definition.output_guardrails),
-            )
+            wrapped[tool_name] = _wrapped_tool_definition(agent, run_id, definition, execute)
 
         return wrapped
 
@@ -2336,7 +1362,7 @@ async def run_agent_group(
             index = indexed_tasks[task]
             outputs[index] = AgentGroupMemberResult(
                 name=members[index].name,
-                error=RuntimeError(f'Cancelled because agent group member "{failed_member}" failed fast.'),
+                error=_CompatRuntimeError(f'Cancelled because agent group member "{failed_member}" failed fast.'),
             )
 
     return AgentGroupRunResult(
@@ -2646,6 +1672,15 @@ def resume_agent_run(
             raise ValidationError(f'Pending approval "{selected_pending.id}" was not found on run "{run_id}" after claiming it.')
 
         async def resume_claimed_run() -> AgentRunResult[AgentOutputT]:
+            session, resume_messages = await _restore_resume_session(
+                suspended_state,
+                _resume_messages_from_state(suspended_state),
+                agent=resume_agent_instance,
+                metadata={
+                    "resumed_from_run_id": run_id,
+                    "resolved_approval_id": pending.id,
+                },
+            )
             approval_hooks = [*resolved_runtime._hooks, *list(hooks or []), *resume_agent_instance.hooks]
             approval_result = await _execute_resolved_approval_tool(
                 agent=resume_agent_instance,
@@ -2660,21 +1695,14 @@ def resume_agent_run(
                 hooks=approval_hooks,
             )
             if approval_options is not None and approval_options.stop_on_error and approval_result.is_error:
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     f'Tool "{approval_result.tool_name}" failed: '
                     f'{approval_result.error.message if approval_result.error else "Unknown tool error."}'
                 )
-            resume_messages = _resume_messages_from_state(suspended_state)
+            from .safety import _redact_tool_results
+
+            approval_result = _redact_tool_results(resume_agent_instance, [approval_result])[0]
             resume_messages.append(ModelMessage(role="tool", parts=[tool_result_part(approval_result)]))
-            session = create_agent_session(
-                id=suspended_state.session_id,
-                messages=[],
-                summary="",
-                metadata={
-                    "resumed_from_run_id": run_id,
-                    "resolved_approval_id": pending.id,
-                },
-            )
             result = await resolved_runtime.run(
                 agent=resume_agent_instance,
                 session=session,
@@ -2713,6 +1741,7 @@ def resume_agent_run(
                 suspended_state.child_runs.append(agent_child_run_from_state(result.state))
             resolved_metadata = dict(suspended_state.metadata)
             resolved_metadata.pop("resume_claim", None)
+            resolved_metadata.pop("resume_session", None)
             suspended_state.metadata = {
                 **resolved_metadata,
                 "resumed_by_run_id": result.run_id,

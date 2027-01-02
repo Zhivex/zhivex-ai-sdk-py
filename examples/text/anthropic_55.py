@@ -1,4 +1,4 @@
-"""Claude 5.5 reasoning controls on the direct Anthropic API (requires a key)."""
+"""Claude 5.5 and 5.6 reasoning controls on the direct Anthropic API (requires a key)."""
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +12,9 @@ from zhivex_ai import ReasoningConfig, aclose_default_clients, create_anthropic,
 
 
 async def main() -> None:
-    provider = create_anthropic()
+    # API version 2026-10-21 removes temperature, top_p and top_k.
+    # "error" fails loudly if earlier history changes; use "drop_block" to recover.
+    provider = create_anthropic(anthropic_version="2026-10-21", prefix_mismatch_behavior="error")
     try:
         opus = await generate_text(
             model=provider("claude-opus-5-5"),
@@ -35,6 +37,13 @@ async def main() -> None:
             max_tokens=256,
         )
         print(haiku.text)
+        # Claude 5.6 keeps thinking on; use "low" where Sonnet 5.5 took "none".
+        sonnet56 = await generate_text(
+            model=provider("claude-sonnet-5-6"),
+            prompt="Rewrite this concisely: We will try again if the operation fails.",
+            reasoning=ReasoningConfig(effort="low"),  # max_tokens defaults to 16000
+        )
+        print(sonnet56.text)
     finally:
         await aclose_default_clients()
 

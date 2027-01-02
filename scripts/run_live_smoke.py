@@ -55,6 +55,7 @@ from zhivex_ai import (  # noqa: E402
     transcribe_audio,
     stream_text,
 )
+from zhivex_ai.experimental import create_openrouter  # noqa: E402
 from scripts.provider_certification import (  # noqa: E402
     ArtifactEvidence,
     CertificationEvidence,
@@ -77,6 +78,7 @@ _SUPPORTED_PROVIDERS = {
     "deepseek",
     "meta",
     "vllm",
+    "openrouter",
 }
 _URL_RE = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
 _PROVIDER_MODEL_ENV = {
@@ -91,7 +93,10 @@ _PROVIDER_MODEL_ENV = {
     "deepseek": "ZHIVEX_SMOKE_DEEPSEEK_MODEL",
     "meta": "ZHIVEX_SMOKE_META_MODEL",
     "vllm": "ZHIVEX_SMOKE_VLLM_MODEL",
+    "openrouter": "ZHIVEX_SMOKE_OPENROUTER_MODEL",
 }
+_MODEL_TARGET_MAX_TOKENS = 4096
+_MODEL_TARGET_TIMEOUT_MS = 120_000
 _RELEASE_SMOKE_OPERATIONS = frozenset(
     {"generation", "streaming", "structured-output", "portable-retrieval", "agent-tool"}
 )
@@ -222,6 +227,11 @@ def _load_release_smoke_policy() -> dict[str, Any] | None:
         model = requirement.get("model")
         if model is not None and (not isinstance(model, str) or not model.strip()):
             raise ValueError(f'Release smoke provider "{provider}" model must be a string.')
+        if "target_id" in requirement and (
+            model is None or not isinstance(requirement["target_id"], str)
+            or requirement.get("surface", "standard") not in {"standard", "deployment"}
+        ):
+            raise ValueError(f'Release smoke provider "{provider}" target_id needs a model and a valid surface.')
     return payload
 
 
@@ -389,6 +399,9 @@ def _write_release_smoke_evidence(
     for provider in sorted(providers):
         model = os.getenv(_PROVIDER_MODEL_ENV[provider]) or "unconfigured"
         target_id, surface = _certification_target(provider, model)
+        bound = policy.get("required_providers", {}).get(provider, {}) if policy is not None else {}
+        if "target_id" in bound:
+            target_id, surface = bound["target_id"], bound.get("surface", "standard")
         if provider in failed:
             result = "failed"
             diagnostic_code = (
@@ -505,6 +518,10 @@ def _openai_smoke_reasoning(model_id: str) -> ReasoningConfig | None:
     return None
 
 
+def _gemini_smoke_reasoning(model_id: str) -> ReasoningConfig | None:
+    return ReasoningConfig(effort="low") if model_id.startswith(("gemini-3.8", "gemini-4-hydrogen")) else None
+
+
 def _safe_error_message(error: BaseException) -> str:
     message = str(error)
     secret_markers = (
@@ -602,7 +619,10 @@ def _is_external_blocker(diagnostic_code: str) -> bool:
     }
 
 
-async def _run_agent_tool_smoke(*, provider: str, model: LanguageModel) -> None:
+async def _run_agent_tool_smoke(
+    *, provider: str, model: LanguageModel, model_target: bool = False,
+    target_reasoning: ReasoningConfig | None = None,
+) -> None:
     nonce = "zhivex-agent-smoke"
     executions: list[dict[str, str]] = []
 
@@ -627,6 +647,8 @@ async def _run_agent_tool_smoke(*, provider: str, model: LanguageModel) -> None:
         },
     )
     generation_options = _agent_smoke_generation_options(provider)
+    if model_target:
+        generation_options = {"temperature": None, "max_tokens": _MODEL_TARGET_MAX_TOKENS}
     result = await run_agent(
         agent=agent,
         prompt=(
@@ -636,18 +658,20 @@ async def _run_agent_tool_smoke(*, provider: str, model: LanguageModel) -> None:
         max_steps=3,
         temperature=generation_options["temperature"],
         max_tokens=generation_options["max_tokens"],
-        reasoning=(
+        reasoning=target_reasoning if model_target else (
             ReasoningConfig(effort="none")
             if provider == "qwen"
             else _openai_smoke_reasoning(model.model_id)
             if provider == "openai"
             else ReasoningConfig(effort="low")
-            if provider == "meta" or (provider in {"gemini", "vertex"} and model.model_id.startswith("gemini-3.8"))
+            if provider == "meta"
+            else _gemini_smoke_reasoning(model.model_id)
+            if provider in {"gemini", "vertex"}
             else None
         ),
         max_retries=1,
         retry_backoff_ms=250,
-        timeout_ms=30_000,
+        timeout_ms=_MODEL_TARGET_TIMEOUT_MS if model_target else 30_000,
     )
     matching_results = [item for item in result.tool_results if item.tool_name == "validate_agent_smoke"]
     if executions != [{"nonce": nonce}]:
@@ -788,7 +812,7 @@ async def _run_gemini() -> tuple[str, bool, str, bool]:
         )
     provider = create_gemini()
     language_model = provider(model)
-    reasoning = ReasoningConfig(effort="low") if model.startswith("gemini-3.8") else None
+    reasoning = _gemini_smoke_reasoning(model)
     result = await generate_text(
         model=language_model,
         prompt="Reply with exactly GEMINI_SMOKE_OK.",
@@ -926,10 +950,13 @@ async def _run_vertex() -> tuple[str, bool, str, bool]:
         )
     provider = create_vertex(project_id=project_id, location=location)
     language_model = provider(model)
+    # Vertex 3.8 certification historically ran generation and streaming at the default effort.
+    reasoning = _gemini_smoke_reasoning(model) if model.startswith("gemini-4") else None
     result = await generate_text(
         model=language_model,
         prompt="Reply with exactly VERTEX_SMOKE_OK.",
         max_tokens=512,
+        reasoning=reasoning,
         max_retries=1,
         retry_backoff_ms=250,
         timeout_ms=20_000,
@@ -961,7 +988,7 @@ async def _run_vertex() -> tuple[str, bool, str, bool]:
             media_details.append(f"media={media_model}")
     certification_ran = _enabled("ZHIVEX_SMOKE_PORTABLE_CERTIFICATION")
     if certification_ran:
-        await _run_portable_certification(provider="vertex", model=language_model)
+        await _run_portable_certification(provider="vertex", model=language_model, reasoning=reasoning)
         media_details.append("portable-certification=ok")
     agent_ran = _enabled("ZHIVEX_SMOKE_AGENTS")
     if agent_ran:
@@ -1080,7 +1107,8 @@ async def _run_qwen() -> tuple[str, bool, str, bool]:
             speech = await generate_speech(
                 model=provider.native.speech_model(tts_model),
                 input="Zhivex Qwen smoke test.",
-                provider_options={"language_type": os.getenv("ZHIVEX_SMOKE_QWEN_TTS_LANGUAGE_TYPE", "English")},
+                provider_options=None if tts_model.startswith("qwen-audio-") else {
+                    "language_type": os.getenv("ZHIVEX_SMOKE_QWEN_TTS_LANGUAGE_TYPE", "English")},
                 max_retries=1,
                 retry_backoff_ms=250,
                 timeout_ms=30_000,
@@ -1322,6 +1350,105 @@ async def _run_vllm() -> tuple[str, bool, str, bool]:
     return ("vllm", True, f"ok: {model}{suffix}", agent_ran)
 
 
+def _model_target_client(provider: str, surface: str) -> Any | None:
+    """Build the client for a per-model target, or return None when it is not configured."""
+    env = os.getenv
+    if provider == "openai":
+        return create_openai() if env("OPENAI_API_KEY") else None
+    if provider == "anthropic":
+        return create_anthropic() if env("ANTHROPIC_API_KEY") else None
+    if provider == "gemini":
+        return create_gemini() if _gemini_api_key() else None
+    if provider == "azure-openai":
+        key, endpoint = env("AZURE_OPENAI_API_KEY"), env("AZURE_OPENAI_ENDPOINT")
+        return create_azure_openai(api_key=key, endpoint=endpoint) if key and endpoint else None
+    if provider == "vertex":
+        token = env("VERTEX_ACCESS_TOKEN") or env("GOOGLE_ACCESS_TOKEN") or env("GOOGLE_APPLICATION_CREDENTIALS")
+        project = env("GOOGLE_CLOUD_PROJECT") or env("GCLOUD_PROJECT")
+        if not (env("VERTEX_API_KEY") or env("GOOGLE_API_KEY") or (token and project)):
+            return None
+        return create_vertex(project_id=project, location=env("VERTEX_LOCATION", "global"))
+    if provider == "qwen":
+        key = env("QWEN_API_KEY") or env("DASHSCOPE_API_KEY")
+        return create_qwen(
+            api_key=key, region=env("ZHIVEX_SMOKE_QWEN_REGION") or "intl",  # type: ignore[arg-type]
+            base_url=env("ZHIVEX_SMOKE_QWEN_BASE_URL") or None,
+            responses_base_url=env("ZHIVEX_SMOKE_QWEN_RESPONSES_BASE_URL") or None,
+        ) if key else None
+    if provider == "kimi":
+        key = env("MOONSHOT_API_KEY") or env("KIMI_API_KEY")
+        base_url = env("ZHIVEX_SMOKE_KIMI_BASE_URL") or env("MOONSHOT_BASE_URL")
+        return create_kimi(api_key=key, base_url=base_url) if key else None
+    if provider == "deepseek":
+        key = env("DEEPSEEK_API_KEY")
+        base_url = env("ZHIVEX_SMOKE_DEEPSEEK_BASE_URL") or env("DEEPSEEK_BASE_URL")
+        return create_deepseek(api_key=key, base_url=base_url) if key else None
+    if provider == "meta":
+        key = env("MODEL_API_KEY")
+        base_url = env("ZHIVEX_SMOKE_META_BASE_URL") or env("META_BASE_URL")
+        return create_meta(api_key=key, **({"base_url": base_url} if base_url else {})) if key else None
+    if provider == "openrouter":
+        key = env("OPENROUTER_API_KEY")
+        return create_openrouter(api_key=key) if key else None
+    if provider == "ollama":
+        base_url, key = env("ZHIVEX_SMOKE_OLLAMA_BASE_URL"), env("OLLAMA_API_KEY")
+        if surface == "deployment":
+            return create_ollama(base_url=base_url) if base_url else None
+        return create_ollama(api_key=key, base_url="https://ollama.com/v1") if key else None
+    raise ValueError(f'Provider "{provider}" has no per-model certification runner.')
+
+
+def _model_target_reasoning(provider: str, model_id: str) -> ReasoningConfig | None:
+    # Generic routes keep the host default, since their effort levels are unverified.
+    if provider in {"openrouter", "ollama"} or model_id == "chat-latest":
+        return None
+    if provider == "azure-openai" and not model_id.startswith(("gpt-6.2", "gpt-6.3")):
+        return None
+    return ReasoningConfig(effort="low")
+
+
+async def _run_model_target(provider: str, requirement: dict[str, Any]) -> set[str] | None:
+    """Run exactly the operations a per-model target requires."""
+    model_id = requirement["model"]
+    client = _model_target_client(provider, requirement.get("surface", "standard"))
+    if client is None:
+        return None
+    required = set(requirement["operations"])
+    completed: set[str] = set()
+    marker = provider.replace("-", "_")
+    with _record_operation(completed, "generation"):
+        # OpenRouter and Ollama expose only the native namespace.
+        model = client.native.language_model(model_id) if provider in {"openrouter", "ollama"} else client(model_id)
+        reasoning = _model_target_reasoning(provider, model_id)
+        options: dict[str, Any] = {
+            "model": model, "reasoning": reasoning, "max_tokens": _MODEL_TARGET_MAX_TOKENS,
+            "max_retries": 1, "retry_backoff_ms": 250, "timeout_ms": _MODEL_TARGET_TIMEOUT_MS,
+        }
+        token = f"{marker.upper()}_SMOKE_OK"
+        result = await generate_text(prompt=f"Reply with exactly {token}.", **options)
+        if not _matches_smoke_token(result.text, token):
+            raise _SmokeOutputMismatch(f"{provider} generation smoke returned unexpected text")
+    if "streaming" in required:
+        with _record_operation(completed, "streaming"):
+            token = f"ZHIVEX_{marker.upper()}_STREAM_OK"
+            streamed = await stream_text(prompt=f"Reply with exactly {token}.", **options).collect()
+            if not _matches_smoke_token(streamed.text, token):
+                raise _SmokeOutputMismatch(f"{provider} streaming smoke returned unexpected text")
+    if "structured-output" in required:
+        with _record_operation(completed, "structured-output"):
+            nonce = f"zhivex-{marker}-structured-smoke"
+            structured = await generate_object(
+                prompt=f'Return only JSON with the exact shape {{"nonce":"{nonce}"}}.',
+                schema=_PortableStructuredSmokeOutput, schema_name=f"{marker}_release_smoke", **options,
+            )
+            if structured.object.nonce != nonce:
+                raise _SmokeOutputMismatch(f"{provider} structured-output smoke returned unexpected data")
+    if "agent-tool" in required:
+        with _record_operation(completed, "agent-tool"):
+            await _run_agent_tool_smoke(provider=provider, model=model, model_target=True, target_reasoning=reasoning)
+    return completed
+
+
 async def main() -> int:
     _load_dotenv_if_available()
     try:
@@ -1357,6 +1484,27 @@ async def main() -> int:
         checks.append(_run_meta)
     if _want("vllm", selected):
         checks.append(_run_vllm)
+    model_targets = {
+        provider: requirement
+        for provider, requirement in (policy or {}).get("required_providers", {}).items()
+        if "target_id" in requirement
+    }
+    target_operations: dict[str, set[str]] = {}
+
+    def model_target_check(provider: str, requirement: dict[str, Any]):
+        async def check() -> tuple[str, bool, str, bool]:
+            completed = await _run_model_target(provider, requirement)
+            if completed is None:
+                return (provider, False, f"skip: configure credentials for {requirement['target_id']}", False)
+            target_operations[provider] = completed
+            return (provider, True, f"ok: {requirement['model']}, target={requirement['target_id']}",
+                    "agent-tool" in completed)
+        check.__name__ = f"_run_{provider.replace('-', '_')}"
+        return check
+
+    checks = [
+        check for check in checks if check.__name__.removeprefix("_run_").replace("_", "-") not in model_targets
+    ] + [model_target_check(provider, requirement) for provider, requirement in model_targets.items()]
 
     failures = 0
     executed_providers: set[str] = set()
@@ -1372,7 +1520,7 @@ async def main() -> int:
             print(f"[{provider}] {message}")
             if ran:
                 executed_providers.add(provider)
-                executed_operations[provider] = _operations_for_outcome(
+                executed_operations[provider] = target_operations.get(provider) or _operations_for_outcome(
                     provider,
                     agent_ran=agent_ran,
                 )

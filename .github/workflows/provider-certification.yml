@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       provider:
-        description: Tier-1 target to certify from the exact 0.23.0 wheel
+        description: Tier-1 target to certify from a wheel built at this commit
         required: true
         type: choice
         options:
@@ -18,12 +18,48 @@ on:
           - deepseek
           - meta
           - vllm
+          - openrouter
+          - ollama
+      target:
+        description: Optional per-model target ID from the current policy. Empty selects the Tier-1 target.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the commit to certify
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.4"
+
+      - name: Build the candidate wheel
+        run: |
+          uv sync --locked --all-extras --python 3.12
+          uv build --no-build-isolation --wheel
+
+      - name: Upload the candidate wheel
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: provider-certification-candidate
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 30
+
   certify:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: provider-certification
@@ -35,19 +71,12 @@ jobs:
       ZHIVEX_SMOKE_META_CERTIFICATION: "1"
       ZHIVEX_SMOKE_SANITIZED_DIAGNOSTICS: "1"
       ZHIVEX_SMOKE_PROVIDERS: ${{ inputs.provider }}
-      ZHIVEX_SMOKE_ARTIFACT_PATH: dist/zhivex_ai_sdk-0.23.0-py3-none-any.whl
-      ZHIVEX_SMOKE_OPENAI_MODEL: gpt-5.6-luna
-      ZHIVEX_SMOKE_ANTHROPIC_MODEL: claude-fable-5-1
+      ZHIVEX_SMOKE_TARGET: ${{ inputs.target }}
+      ZHIVEX_SMOKE_OLLAMA_BASE_URL: ${{ secrets.ZHIVEX_CERT_OLLAMA_BASE_URL }}
       ZHIVEX_SMOKE_AZURE_OPENAI_MODEL: ${{ vars.ZHIVEX_CERT_AZURE_OPENAI_MODEL }}
-      ZHIVEX_SMOKE_GEMINI_MODEL: gemini-3.8-flash
-      ZHIVEX_SMOKE_VERTEX_MODEL: gemini-3.8-flash
-      ZHIVEX_SMOKE_QWEN_MODEL: qwen3.8-max-0902
-      ZHIVEX_SMOKE_KIMI_MODEL: kimi-k3
-      ZHIVEX_SMOKE_DEEPSEEK_MODEL: deepseek-v4-flash
-      ZHIVEX_SMOKE_META_MODEL: muse-spark-1.2
       ZHIVEX_SMOKE_VLLM_MODEL: ${{ vars.ZHIVEX_CERT_VLLM_MODEL }}
       ZHIVEX_SMOKE_VLLM_BASE_URL: ${{ secrets.ZHIVEX_CERT_VLLM_BASE_URL }}
-      VERTEX_LOCATION: ${{ vars.ZHIVEX_CERT_VERTEX_LOCATION || 'us-central1' }}
+      VERTEX_LOCATION: ${{ vars.ZHIVEX_CERT_VERTEX_LOCATION || 'global' }}
       GOOGLE_CLOUD_PROJECT: ${{ vars.ZHIVEX_CERT_GOOGLE_CLOUD_PROJECT }}
       OPENAI_API_KEY: ${{ secrets.ZHIVEX_CERT_OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ZHIVEX_CERT_ANTHROPIC_API_KEY }}
@@ -60,6 +89,8 @@ jobs:
       DEEPSEEK_API_KEY: ${{ secrets.ZHIVEX_CERT_DEEPSEEK_API_KEY }}
       MODEL_API_KEY: ${{ secrets.ZHIVEX_CERT_MODEL_API_KEY }}
       VLLM_API_KEY: ${{ secrets.ZHIVEX_CERT_VLLM_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.ZHIVEX_CERT_OPENROUTER_API_KEY }}
+      OLLAMA_API_KEY: ${{ secrets.ZHIVEX_CERT_OLLAMA_API_KEY }}
 
     steps:
       - name: Check out certification controls
@@ -72,57 +103,41 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Select the reviewed target policy
-        id: target
+      - name: Download the candidate wheel
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: provider-certification-candidate
+          path: dist/
+
+      - name: Install the candidate wheel
+        run: python -m pip install --disable-pip-version-check dist/*.whl
+
+      - name: Bind the reviewed target policy to the wheel
         shell: bash
         run: |
-          case "$ZHIVEX_SMOKE_PROVIDERS" in
-            qwen|kimi|deepseek|meta|vllm) cohort="hu8" ;;
-            openai|anthropic|azure-openai|gemini|vertex) cohort="hu7" ;;
-            *) exit 2 ;;
-          esac
-          case "$ZHIVEX_SMOKE_PROVIDERS" in
-            vllm) target_id="vllm-deployment" ;;
-            *) target_id="${ZHIVEX_SMOKE_PROVIDERS}-standard" ;;
-          esac
-          policy="docs/releases/0.23.0-${cohort}-${ZHIVEX_SMOKE_PROVIDERS}-smoke-policy.json"
-          evidence="docs/releases/0.23.0-${cohort}-${ZHIVEX_SMOKE_PROVIDERS}-certification.json"
-          test -f "$policy"
-          rm -f "$evidence"
-          echo "ZHIVEX_RELEASE_SMOKE_POLICY=$policy" >> "$GITHUB_ENV"
-          echo "ZHIVEX_SMOKE_EVIDENCE_PATH=$evidence" >> "$GITHUB_ENV"
-          echo "target_id=$target_id" >> "$GITHUB_OUTPUT"
-          echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
-
-      - name: Download the exact published wheel
-        run: >-
-          python -m pip download --disable-pip-version-check --no-deps --only-binary=:all:
-          zhivex-ai-sdk==0.23.0 -d dist
-
-      - name: Verify and install the exact wheel
-        run: |
-          python -c 'import hashlib, pathlib; p=pathlib.Path("dist/zhivex_ai_sdk-0.23.0-py3-none-any.whl"); expected="ccf02e9727edbfbd9bb4019efcfe646b21c31e97d384037ed24b723e1662a464"; observed=hashlib.sha256(p.read_bytes()).hexdigest(); assert observed == expected, "wheel SHA256 mismatch"'
-          python -m pip install --disable-pip-version-check dist/zhivex_ai_sdk-0.23.0-py3-none-any.whl
+          python scripts/prepare_provider_certification.py \
+            --provider "$ZHIVEX_SMOKE_PROVIDERS" --target "$ZHIVEX_SMOKE_TARGET" --wheel dist/*.whl \
+            --revision "$GITHUB_SHA" --output-dir certification > "$RUNNER_TEMP/certification.env"
+          cat "$RUNNER_TEMP/certification.env" >> "$GITHUB_ENV"
 
       - name: Run bounded exact-artifact certification
         run: python scripts/run_live_smoke.py
 
       - name: Validate successful certification evidence
-        if: ${{ always() }}
+        if: ${{ always() && env.ZHIVEX_CERTIFICATION_TARGET != '' }}
         run: >-
           python scripts/verify_provider_certification.py
-          --evidence "${{ steps.target.outputs.evidence }}"
+          --policy "$ZHIVEX_CERTIFICATION_POLICY"
+          --evidence "$ZHIVEX_SMOKE_EVIDENCE_PATH"
           --check-schema
-          --require-target "${{ steps.target.outputs.target_id }}"
-          --report provider-certification-report.json
+          --require-target "$ZHIVEX_CERTIFICATION_TARGET"
+          --report certification/provider-certification-report.json
 
       - name: Upload retained evidence or blocker
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: tier1-${{ inputs.provider }}-certification
-          path: |
-            ${{ steps.target.outputs.evidence }}
-            provider-certification-report.json
+          name: tier1-${{ inputs.target || inputs.provider }}-certification
+          path: certification/
           if-no-files-found: warn
           retention-days: 30

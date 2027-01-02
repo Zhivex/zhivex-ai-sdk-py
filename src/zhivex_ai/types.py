@@ -4,6 +4,7 @@ import builtins
 from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, Protocol, TypeAlias, TypeVar
+from .errors import ZhivexAIError, _CompatRuntimeError
 
 JsonPrimitive = str | int | float | bool | None
 JsonValue = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
@@ -21,9 +22,20 @@ HostedToolClass = Literal["web-search", "file-search", "remote-mcp", "computer-u
 
 @dataclass(slots=True)
 class TokenUsage:
+    """Token counts for a model call or run.
+
+    ``input_tokens`` and ``output_tokens`` are inclusive totals. The remaining
+    fields break those totals down and stay ``None`` when a provider omits them:
+    ``cached_input_tokens`` and ``cache_write_input_tokens`` are part of
+    ``input_tokens``, and ``reasoning_tokens`` is part of ``output_tokens``.
+    """
+
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    cache_write_input_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass(slots=True)
@@ -1362,7 +1374,7 @@ class ToolExecutionContext(Generic[ToolContextDepsT]):
             raise_if_cancelled()
             return
         if self.cancellation_requested:
-            raise RuntimeError("Tool execution was cancelled.")
+            raise _CompatRuntimeError("Tool execution was cancelled.")
 
 
 ToolGuardrailStage = Literal["input", "output"]
@@ -1406,7 +1418,7 @@ class ToolOutputGuardrail(Protocol):
     ) -> ToolGuardrailResult | bool | None | Awaitable[ToolGuardrailResult | bool | None]: ...
 
 
-class ToolGuardrailTripwireTriggered(RuntimeError):
+class ToolGuardrailTripwireTriggered(ZhivexAIError, RuntimeError):
     def __init__(
         self,
         *,

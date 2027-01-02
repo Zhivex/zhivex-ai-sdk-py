@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -33,6 +34,38 @@ class ConfigurationError(ZhivexAIError):
 
 class ValidationError(ZhivexAIError):
     pass
+
+
+class _CompatValidationError(ValidationError, ValueError):
+    """Validation error for call sites that historically raised ``ValueError``."""
+
+
+def _rebuild_compat_error(kind: str, args: tuple[Any, ...]) -> Exception:
+    return (_CompatRuntimeError if kind == "RuntimeError" else _CompatValueError)(*args)
+
+
+class _CompatRuntimeError(ZhivexAIError, RuntimeError):
+    """SDK error for call sites that historically raised ``RuntimeError``.
+
+    It derives from the base SDK error so that handlers for specific SDK
+    errors keep their behavior. The reported class name stays ``RuntimeError``
+    in error codes, telemetry and stream payloads.
+    """
+
+    def __reduce__(self) -> Any:
+        return (_rebuild_compat_error, ("RuntimeError", self.args), self.__dict__)
+
+
+class _CompatValueError(ZhivexAIError, ValueError):
+    """SDK error for call sites that historically raised ``ValueError``."""
+
+    def __reduce__(self) -> Any:
+        return (_rebuild_compat_error, ("ValueError", self.args), self.__dict__)
+
+
+for _compat, _builtin in ((_CompatRuntimeError, RuntimeError), (_CompatValueError, ValueError)):
+    _compat.__name__ = _compat.__qualname__ = _builtin.__name__
+del _compat, _builtin
 
 
 class WorkflowConflictError(ValidationError):
@@ -157,6 +190,43 @@ class ProviderHTTPError(ZhivexAIError):
         return f"{message} Response body: {snippet}"
 
 
+class ProviderConnectionError(ZhivexAIError):
+    """Raised when a request fails in transit before a complete response arrives.
+
+    Errors raised by the built-in transport also subclass the original
+    ``httpx`` exception type, and ``__cause__`` holds that exception.
+    """
+
+    def __init__(self, message: str, *, retryable: bool = True, timed_out: bool = False) -> None:
+        Exception.__init__(self, message)
+        self.retryable = retryable
+        self.timed_out = timed_out
+
+
+class ProviderResponseError(ZhivexAIError):
+    """Raised when a provider returns a response body that cannot be decoded."""
+
+    retryable = False
+
+
+class _ProviderJSONDecodeError(ProviderResponseError, json.JSONDecodeError):
+    # Keeps existing ``except json.JSONDecodeError`` and ``except ValueError`` handlers working.
+    def __init__(self, msg: str, doc: str, pos: int) -> None:
+        json.JSONDecodeError.__init__(self, msg, doc, pos)
+
+
+def _provider_json_error(error: json.JSONDecodeError) -> _ProviderJSONDecodeError:
+    return _ProviderJSONDecodeError(error.msg, error.doc, error.pos)
+
+
+def _response_headers(response: Any) -> dict[str, Any]:
+    headers = getattr(response, "headers", None)
+    try:
+        return dict(headers or {})
+    except (TypeError, ValueError):
+        return {}
+
+
 def redact_provider_error_body(body: str, *, max_length: int = 500) -> str:
     text = str(body or "").strip()
     if not text:
@@ -202,15 +272,17 @@ def _parse_retry_after_ms(headers: dict[str, Any] | None) -> int | None:
             break
     if value is None:
         return None
-    if isinstance(value, (int, float)):
-        return max(int(float(value) * 1000), 0)
     text = str(value).strip()
     if not text:
         return None
     try:
-        return max(int(float(text) * 1000), 0)
+        milliseconds = float(text) * 1000
     except ValueError:
-        pass
+        milliseconds = None
+    except OverflowError:
+        return None
+    if milliseconds is not None:
+        return max(int(milliseconds), 0) if math.isfinite(milliseconds) else None
     try:
         retry_at = parsedate_to_datetime(text)
     except (TypeError, ValueError, IndexError, OverflowError):

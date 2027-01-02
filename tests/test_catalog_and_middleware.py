@@ -598,29 +598,38 @@ class CatalogAndMiddlewareTests(IsolatedAsyncioTestCase):
         december_refresh = {
             ("openai", "gpt-6.2-astra"), ("openai", "gpt-6.2-sol"),
             ("openrouter", "openai/gpt-6.2-sol"),
-            ("gemini", "gemini-4-hydrogen"), ("gemini", "gemini-4-neon"),
-            ("gemini", "gemini-4-live"), ("gemini", "gemini-4-live-translate"),
-            ("vertex", "gemini-4-argon"), ("vertex", "gemini-4-hydrogen"),
-            ("vertex", "gemini-4-neon"), ("qwen", "qwen4-max"), ("qwen", "qwen4-max-preview"),
+            ("vertex", "gemini-4-hydrogen"), ("vertex", "gemini-4-neon"), ("qwen", "qwen4-max-preview"),
         }
         self.assertEqual(december_refresh, {
             (entry.provider, entry.model_id) for entry in entries if entry.verified_at == "2026-12-08"
         })
-        self.assertEqual(len(entries), 246)
-        self.assertEqual(sum(e.support_evidence == "offline-contract" for e in entries), 82)
+        from zhivex_ai._media_catalog import media_catalog_entries
+
+        media = list(media_catalog_entries())
+        self.assertEqual(len(entries), 348 + len(media))
+        self.assertEqual(
+            sum(e.support_evidence == "offline-contract" for e in entries),
+            153 + sum(e.support_evidence == "offline-contract" for e in media),
+        )
         self.assertFalse(any(e.support_evidence == "live-smoke" for e in entries))
         for entry in entries:
             with self.subTest(provider=entry.provider, model=entry.model_id):
                 self.assertIsNotNone(entry.capabilities)
                 self.assertIsNone(entry.cost_per_1k_tokens)
                 if entry.availability != "retired":
-                    self.assertIn(entry.verified_at, {"2026-12-08", "2026-12-12", "2026-12-16"})
+                    self.assertIn(entry.verified_at, {"2026-12-08", "2026-12-12", "2026-12-16", "2027-01-01"})
                 if (entry.provider, entry.model_id) in december_refresh:
                     self.assertEqual(entry.support_evidence, "offline-contract")
                 if entry.replacement_model_id:
                     target = default_model_catalog.find(entry.provider, entry.replacement_model_id)
                     self.assertIsNotNone(target)
                     self.assertNotEqual(target.availability, "retired")
+                elif entry.availability == "retired" and entry.provider == "qwen":
+                    # Qwen names no cataloged successor for these four.
+                    self.assertIn(entry.model_id, {
+                        "qwen3-coder-plus", "qwen3-tts-instruct-flash",
+                        "qwen3-tts-instruct-flash-2026-01-26", "qwen3-asr-flash-2026-02-10",
+                    })
                 elif entry.availability == "retired":
                     # The host only recommends self-deployment for these five.
                     self.assertEqual(entry.provider, "vertex")

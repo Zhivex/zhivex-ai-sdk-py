@@ -7,7 +7,7 @@ import os
 from typing import Any, TypeVar
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError
+from ..errors import ProviderHTTPError, UnsupportedFeatureError, ValidationError, _response_headers
 from ..messages import validate_message_parts
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
@@ -21,6 +21,7 @@ from ..types import (
     ToolChoiceName,
 )
 from ._chat_completions import ChatCompletionsResultMixin, chat_messages
+from ._openrouter_media import install_openrouter_media
 from .base import create_provider_bundle
 from .openai_compat import create_openai_compatible_provider
 
@@ -33,8 +34,8 @@ def _sol_capabilities() -> ModelCapabilities:
     return ModelCapabilities(
         streaming=True,
         tools=True,
-        structured_output=False,
-        json_mode=False,
+        structured_output=True,
+        json_mode=True,
         tool_choice=True,
         parallel_tool_calls=False,
         vision=True,
@@ -54,7 +55,7 @@ def _sol_capabilities() -> ModelCapabilities:
 
 @dataclass
 class _OpenRouterSol(ChatCompletionsResultMixin):
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     model_id: str = _SOL_ROUTE
@@ -64,13 +65,23 @@ class _OpenRouterSol(ChatCompletionsResultMixin):
     def _body(self, input: ModelGenerateInput, stream: bool) -> dict[str, Any]:
         validate_message_parts(self, input.messages)
         body = deepcopy(input.provider_options or {})
+        structured = input.structured_output
+        if structured and structured.mode == "native":
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": structured.name or "response",
+                    "strict": True,
+                    "schema": create_schema_adapter(structured.schema).json_schema(),
+                },
+            }
         fmt = body.get("response_format")
-        if (input.structured_output and input.structured_output.mode == "native") or (
-            isinstance(fmt, dict) and fmt.get("type") in {"json_schema", "json_object"}
-        ):
-            raise UnsupportedFeatureError(
-                f"{_SOL_ROUTE} does not support native structured output or JSON mode."
-            )
+        if isinstance(fmt, dict) and fmt.get("type") in {"json_schema", "json_object"}:
+            # Not every upstream endpoint enforces JSON output for this model.
+            routing = body.get("provider") or {}
+            if not isinstance(routing, dict):
+                raise ValidationError("OpenRouter provider routing must be an object.")
+            body["provider"] = {"require_parameters": True, **routing}
         if body.get("parallel_tool_calls"):
             raise UnsupportedFeatureError(
                 f"{_SOL_ROUTE} does not support parallel_tool_calls."
@@ -155,6 +166,7 @@ class _OpenRouterSol(ChatCompletionsResultMixin):
                     f"OpenRouter request failed with status {response.status_code}.",
                     response.status_code,
                     response_body=await response.text(),
+                    response_headers=_response_headers(response),
                 )
             return response
 
@@ -212,7 +224,9 @@ def create_openrouter(
 
     native.language_model_factory = language_model
     native.embedding_model_factory = _exclude_sol(native.embedding_model_factory)
+    install_openrouter_media(native, api_key=resolved_key, base_url=base_url, fetch=fetch or default_fetch)
     native.speech_model_factory = _exclude_sol(native.speech_model_factory)
+    native.transcription_model_factory = _exclude_sol(native.transcription_model_factory)
     return create_provider_bundle(
         name="openrouter",
         native=native,
@@ -226,7 +240,7 @@ def create_openrouter(
             embeddings=True,
             grounding=False,
             retrieval=True,
-            transcription=False,
+            transcription=True,
             speech=True,
             portable_badge=False,
             tier="native-only",

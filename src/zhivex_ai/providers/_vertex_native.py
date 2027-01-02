@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from .._http import Fetcher
-from ..errors import ProviderHTTPError, ValidationError, UnsupportedFeatureError
+from ..errors import ProviderHTTPError, ValidationError, UnsupportedFeatureError, _response_headers
 from ..types import (
     CachedContent,
     RetryOptions,
@@ -18,6 +18,8 @@ from ..types import (
 )
 from ..runtime import with_retry
 from . import _gemini_4 as g4
+from . import _gemini_media as gm
+from ._media import MediaHTTP, decode_base64
 from .gemini import (
     GeminiBatchesClient,
     GeminiCachedContentsClient,
@@ -105,8 +107,8 @@ class VertexInteractionsClient(GeminiInteractionsClient):
         if model in {g4.LIVE, g4.LIVE_TRANSLATE}:
             raise UnsupportedFeatureError(f"{model} has no documented Vertex Interactions route.")
         if model in g4.THINKING_LEVELS:
-            if self.model_location and self.model_location not in {"global", "us", "eu"}:
-                raise ValidationError(f"Vertex {model} requires location global, us, or eu.")
+            if self.model_location and self.model_location not in g4.vertex_locations(model):
+                raise ValidationError(g4.vertex_location_error(model))
             g4.validate_interaction(body)
         return await self._create_interaction(deepcopy(body), options)
 
@@ -184,6 +186,7 @@ async def _request(
                 f"Vertex request failed with status {response.status_code}.",
                 response.status_code,
                 response_body=await response.text(),
+                response_headers=_response_headers(response),
             )
         if response.status_code == 204 or not await response.text():
             return {}
@@ -295,6 +298,14 @@ class VertexBatchesClient(GeminiBatchesClient):
 
 
 class VertexVideosClient(GeminiVideosClient):
+    express = False
+
+    def _interactions(self) -> MediaHTTP:
+        if self.express:
+            raise UnsupportedFeatureError("Gemini Omni on Vertex requires a standard project/location configuration.")
+        version = urlsplit(self.base_url).path.strip("/").split("/")[0]
+        return MediaHTTP("vertex", self.base_url.replace(f"/{version}/", "/v1beta1/", 1), {}, self.fetch)
+
     def _normalize_operation(self, payload: dict[str, Any]) -> VideoOperation:
         normalized = deepcopy(payload)
         response = normalized.get("response")
@@ -305,6 +316,13 @@ class VertexVideosClient(GeminiVideosClient):
         return operation
 
     async def download(self, uri: str, options: RetryOptions | None = None) -> bytes:
+        if uri.startswith(gm.OPERATION_PREFIX):
+            media = (await gm.get_video(self._interactions(), uri, options)).raw_response["generated_media"]
+            if not media:
+                raise ValidationError(f'"{uri}" has no video to download.')
+            if media[0].b64_data:
+                return decode_base64(media[0].b64_data, "Vertex video")
+            uri = media[0].url
         if uri.startswith("gs://"):
             parsed = urlsplit(uri)
             if (
@@ -320,6 +338,8 @@ class VertexVideosClient(GeminiVideosClient):
     async def get_operation(
         self, name: str, options: RetryOptions | None = None
     ) -> VideoOperation:
+        if name.startswith(gm.OPERATION_PREFIX):
+            return await gm.get_video(self._interactions(), name, options)
         if "/operations/" not in name:
             raise ValidationError("Expected a full Vertex Veo operation name.")
         model_name = name.rsplit("/operations/", 1)[0]

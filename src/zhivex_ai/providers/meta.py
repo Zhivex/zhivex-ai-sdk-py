@@ -9,11 +9,13 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from .._http import Fetcher, ResponseLike, default_fetch
-from .._sse import parse_sse
+from .._sse import decode_sse_json, parse_sse, truncated_stream_error
 from ..errors import ConfigurationError, ProviderHTTPError, UnsupportedFeatureError, ValidationError
-from ..messages import hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
+from ..messages import _chat_finish_reason, _resolve_finish_reason, hosted_tool, is_hosted_tool_definition, normalize_finish_reason, validate_file_part, validate_message_parts
+from ..realtime import RealtimeConnectionFactory
 from ..runtime import with_retry
 from ..schema import create_schema_adapter
+from .._usage import with_openai_usage_details
 from ..types import (
     AgentCapabilities,
     FilePart,
@@ -40,7 +42,13 @@ from ..types import (
     ToolChoiceName,
     ToolResultPart,
 )
+from ._openai_responses_normalization import _has_response_refusal, _parse_response_finish_reason
+from ._meta_media import install_meta_media
 from ._payload import drop_none
+from ._responses_replay import (
+    ENCRYPTED_REASONING, LAYOUT_TYPE, StreamReplay, message_phase, ordered_items, reasoning_input,
+    restore_layout,
+)
 from ._url_security import validate_provider_url
 from .base import ProviderAdapter, ProviderBundle, create_provider_bundle
 from .openai_compat import OpenAICompatibleFilesClient, OpenAICompatibleResponsesClient
@@ -196,7 +204,27 @@ def _has_file_parts(input: ModelGenerateInput) -> bool:
     return any(isinstance(part, FilePart) for message in input.messages for part in message.parts)
 
 
-def _api_mode(input: ModelGenerateInput) -> Literal["chat", "responses"]:
+_MUSE_MODELS = ("muse-spark", "muse-wonder", "muse-ember")
+# Options with the same meaning on Chat Completions and Responses.
+_SHARED_OPTIONS = frozenset({
+    "store", "include", "top_p", "parallel_tool_calls", "safety_identifier", "prompt_cache_retention", "prompt_cache_key",
+})
+
+
+def _wants_reasoning_continuity(model_id: str, input: ModelGenerateInput, options: dict[str, Any]) -> bool:
+    """Only Responses carries Muse reasoning across turns, so tool loops use it."""
+    if not model_id.strip().lower().startswith(_MUSE_MODELS):
+        return False
+    if options.keys() - _SHARED_OPTIONS or (input.max_tokens is not None and input.max_tokens < 16):
+        return False
+    return bool(input.tools) or any(
+        isinstance(part, ProviderDataPart) and part.provider == "meta" and isinstance(part.data, dict)
+        and (part.data.get("type") == LAYOUT_TYPE or reasoning_input(part.data, "meta") is not None)
+        for message in input.messages for part in message.parts
+    )
+
+
+def _api_mode(input: ModelGenerateInput, model_id: str = "") -> Literal["chat", "responses"]:
     mode, options = _provider_options(input)
     needs_responses = _has_hosted_tools(input) or _has_file_parts(input) or "previous_response_id" in options
     if mode == "chat" and needs_responses:
@@ -204,6 +232,8 @@ def _api_mode(input: ModelGenerateInput) -> Literal["chat", "responses"]:
             'Provider "meta" requires api_mode="responses" for hosted tools, file/audio inputs, and previous_response_id.'
         )
     if mode == "responses" or needs_responses:
+        return "responses"
+    if mode == "auto" and _wants_reasoning_continuity(model_id, input, options):
         return "responses"
     return "chat"
 
@@ -346,7 +376,7 @@ def _responses_content(message: ModelMessage) -> list[dict[str, Any]]:
     content: list[dict[str, Any]] = []
     for part in message.parts:
         if isinstance(part, TextPart):
-            content.append({"type": "input_text", "text": part.text})
+            content.append({"type": "output_text" if message.role == "assistant" else "input_text", "text": part.text})
         elif isinstance(part, ImagePart):
             content.append({"type": "input_image", "image_url": part.image})
         elif isinstance(part, FilePart):
@@ -354,7 +384,31 @@ def _responses_content(message: ModelMessage) -> list[dict[str, Any]]:
     return content
 
 
-def _responses_input(messages: list[ModelMessage]) -> list[dict[str, Any]]:
+def _assistant_items(message: ModelMessage, *, replay: bool) -> list[dict[str, Any]]:
+    if not replay:
+        message = ModelMessage(role="assistant", parts=[
+            part for part in restore_layout(list(message.parts))
+            if reasoning_input(getattr(part, "data", None), "meta") is None
+        ])
+    items = ordered_items(
+        message, "meta",
+        content=lambda parts: _responses_content(ModelMessage(role="assistant", parts=parts)),
+        call=lambda part: {
+            "type": "function_call", "call_id": part.tool_call.id, "name": part.tool_call.name,
+            "arguments": json.dumps(part.tool_call.input),
+        },
+    )
+    # Meta rejects assistant text before a function call unless it is commentary.
+    followed_by_call = False
+    for item in reversed(items):
+        if item["type"] == "function_call":
+            followed_by_call = True
+        elif item["type"] == "message" and followed_by_call:
+            item["phase"] = "commentary"
+    return items
+
+
+def _responses_input(messages: list[ModelMessage], *, replay: bool = True) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for message in messages:
         if message.role == "system":
@@ -370,20 +424,12 @@ def _responses_input(messages: list[ModelMessage]) -> list[dict[str, Any]]:
                         }
                     )
             continue
+        if message.role == "assistant":
+            items.extend(_assistant_items(message, replay=replay))
+            continue
         content = _responses_content(message)
         if content:
             items.append({"type": "message", "role": message.role, "content": content})
-        if message.role == "assistant":
-            for part in message.parts:
-                if isinstance(part, ToolCallPart):
-                    items.append(
-                        {
-                            "type": "function_call",
-                            "call_id": part.tool_call.id,
-                            "name": part.tool_call.name,
-                            "arguments": json.dumps(part.tool_call.input),
-                        }
-                    )
     return items
 
 
@@ -469,12 +515,22 @@ def _chat_body(model_id: str, input: ModelGenerateInput, *, stream: bool) -> dic
 
 
 def _responses_body(model_id: str, input: ModelGenerateInput, *, stream: bool) -> dict[str, Any]:
-    _, options = _provider_options(input)
+    mode, options = _provider_options(input)
+    chained = options.get("previous_response_id") is not None
+    if not chained:
+        include = options.get("include") or []
+        if not isinstance(include, list):
+            raise ValidationError('Provider "meta" include must be a list.')
+        if model_id.strip().lower().startswith(_MUSE_MODELS):
+            options["include"] = list(dict.fromkeys([*include, ENCRYPTED_REASONING]))
+        if mode == "auto" and not _has_hosted_tools(input) and not _has_file_parts(input):
+            # Tool loops moved here from stateless Chat Completions stay stateless.
+            options.setdefault("store", False)
     return drop_none(
         {
             "model": model_id,
             "instructions": _system_instructions(input.messages),
-            "input": _responses_input(input.messages),
+            "input": _responses_input(input.messages, replay=not chained),
             "tools": _map_tools(input.tools, responses=True),
             "tool_choice": input.tool_choice,
             "text": _structured_output(input, responses=True),
@@ -510,20 +566,25 @@ def _usage(payload: dict[str, Any]) -> TokenUsage | None:
     usage = payload.get("usage") or {}
     if not usage:
         return None
-    return TokenUsage(
+    return with_openai_usage_details(TokenUsage(
         input_tokens=usage.get("input_tokens", usage.get("prompt_tokens")),
         output_tokens=usage.get("output_tokens", usage.get("completion_tokens")),
         total_tokens=usage.get("total_tokens"),
-    )
+    ), usage)
 
 
-def _response_finish_reason(status: str | None, *, has_tool_calls: bool = False) -> FinishReason | None:
-    if has_tool_calls and status == "completed":
-        return "tool-calls"
+def _response_finish_reason(
+    status: str | None, *, has_tool_calls: bool = False, payload: dict[str, Any] | None = None, refused: bool = False,
+) -> FinishReason | None:
+    payload = payload or {}
     if status == "completed":
-        return "stop"
+        if refused or _has_response_refusal(payload):
+            return "refusal"
+        return "tool-calls" if has_tool_calls else "stop"
     if status == "failed":
         return "error"
+    if status == "incomplete" and (payload.get("incomplete_details") or {}).get("reason"):
+        return _parse_response_finish_reason({**payload, "status": status})[0]
     return normalize_finish_reason(status)
 
 
@@ -542,7 +603,7 @@ def _chat_result(payload: dict[str, Any]) -> GenerateResult:
     return GenerateResult(
         messages=[message],
         text="".join(part.text for part in parts if isinstance(part, TextPart)),
-        finish_reason=normalize_finish_reason(finish),
+        finish_reason=_chat_finish_reason(finish, raw_message, parts),
         provider_finish_reason=finish,
         usage=_usage(payload),
         raw_response=payload,
@@ -557,7 +618,10 @@ def _responses_result(payload: dict[str, Any]) -> GenerateResult:
         if item.get("type") == "message" and item.get("role") == "assistant":
             for content in item.get("content") or []:
                 if isinstance(content, dict) and content.get("type") in {"output_text", "text"} and content.get("text"):
-                    parts.append(TextPart(text=str(content["text"]), provider_metadata=dict(content)))
+                    phase = message_phase(item, "meta")
+                    parts.append(TextPart(
+                        text=str(content["text"]), provider_metadata={**content, **({"phase": phase} if phase else {})},
+                    ))
         elif item.get("type") == "function_call":
             parts.append(
                 ToolCallPart(
@@ -575,7 +639,7 @@ def _responses_result(payload: dict[str, Any]) -> GenerateResult:
         parts.append(TextPart(text=str(payload["output_text"])))
     status = str(payload.get("status") or "") or None
     has_tool_calls = any(isinstance(part, ToolCallPart) for part in parts)
-    finish = _response_finish_reason(status, has_tool_calls=has_tool_calls)
+    finish = _response_finish_reason(status, has_tool_calls=has_tool_calls, payload=payload)
     message = ModelMessage(role="assistant", parts=parts)
     return GenerateResult(
         messages=[message],
@@ -591,14 +655,14 @@ def _responses_result(payload: dict[str, Any]) -> GenerateResult:
 class MetaLanguageModel(LanguageModel):
     provider: str
     model_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     fetch: Fetcher
     capabilities: ModelCapabilities = field(default_factory=lambda: META_CAPABILITIES)
 
     async def generate(self, input: ModelGenerateInput) -> GenerateResult:
         _validate_generation_input(self, input)
-        mode = _api_mode(input)
+        mode = _api_mode(input, self.model_id)
         body = _responses_body(self.model_id, input, stream=False) if mode == "responses" else _chat_body(self.model_id, input, stream=False)
         response = await with_retry(
             lambda: _checked_fetch(
@@ -617,7 +681,7 @@ class MetaLanguageModel(LanguageModel):
 
     async def stream(self, input: ModelGenerateInput) -> AsyncIterable[StreamEvent]:
         _validate_generation_input(self, input)
-        mode = _api_mode(input)
+        mode = _api_mode(input, self.model_id)
         body = _responses_body(self.model_id, input, stream=True) if mode == "responses" else _chat_body(self.model_id, input, stream=True)
         response = await with_retry(
             lambda: _checked_fetch(
@@ -637,6 +701,7 @@ class MetaLanguageModel(LanguageModel):
 async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
     tool_calls: dict[int, dict[str, Any]] = {}
     finish_reason: str | None = None
+    refused = False
     usage_payload: dict[str, Any] | None = None
     flushed = False
 
@@ -645,12 +710,14 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
         if flushed:
             return
         flushed = True
+        if finish_reason is None:
+            raise truncated_stream_error("meta")
         for value in tool_calls.values():
             yield StreamToolCallEvent(tool_call=_chat_tool_call(value))
         if finish_reason is not None or usage_payload is not None or tool_calls:
             provider_finish = finish_reason or ("tool_calls" if tool_calls else None)
             yield StreamFinishEvent(
-                finish_reason="tool-calls" if tool_calls else normalize_finish_reason(provider_finish),
+                finish_reason="tool-calls" if tool_calls else _resolve_finish_reason(provider_finish, refused=refused),
                 provider_finish_reason=provider_finish,
                 usage=_usage({"usage": usage_payload or {}}),
             )
@@ -660,11 +727,12 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
             async for item in terminal():
                 yield item
             return
-        payload = json.loads(event.data)
+        payload = decode_sse_json(event.data)
         if isinstance(payload.get("usage"), dict):
             usage_payload = dict(payload["usage"])
         choice = ((payload.get("choices") or [{}])[0] or {})
         delta = choice.get("delta") or {}
+        refused = refused or bool(delta.get("refusal"))
         if delta.get("content"):
             yield StreamTextDeltaEvent(text_delta=str(delta["content"]))
         for item in delta.get("tool_calls") or []:
@@ -688,7 +756,8 @@ async def _chat_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
 async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent]:
     states: dict[str, dict[str, Any]] = {}
     emitted: set[str] = set()
-    finished = False
+    finished = refused = False
+    replay = StreamReplay("meta")
 
     def state_for(payload: dict[str, Any], item: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
         value = item or {}
@@ -726,13 +795,15 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
 
     async for event in parse_sse(response.iter_lines()):
         if event.data == "[DONE]":
-            async for tool in pending_tools():
-                yield tool
-            return
-        payload = json.loads(event.data)
+            break
+        payload = decode_sse_json(event.data)
+        replay.observe(payload)
         event_type = str(payload.get("type") or "")
         if event_type == "response.output_text.delta":
             yield StreamTextDeltaEvent(text_delta=str(payload.get("delta") or ""))
+            continue
+        if event_type in {"response.refusal.delta", "response.refusal.done"}:
+            refused = True
             continue
         if event_type == "response.output_item.added":
             item = payload.get("item") or {}
@@ -740,7 +811,7 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
                 _, state = state_for(payload, item)
                 if item.get("arguments"):
                     state["arguments"] = str(item["arguments"])
-            elif isinstance(item, dict) and item.get("type") in {"reasoning", "web_search_call", "tool_search_call"}:
+            elif isinstance(item, dict) and item.get("type") in {"web_search_call", "tool_search_call"}:
                 yield StreamProviderDataEvent(provider="meta", data=deepcopy(item))
             continue
         if event_type == "response.function_call_arguments.delta":
@@ -770,18 +841,21 @@ async def _responses_stream(response: ResponseLike) -> AsyncIterable[StreamEvent
                 yield tool
             response_payload = payload.get("response") or {}
             status = str(response_payload.get("status") or event_type.removeprefix("response."))
+            if status != "failed":
+                for replay_event in replay.finish(response_payload):
+                    yield replay_event
             has_tools = bool(emitted)
             yield StreamFinishEvent(
-                finish_reason=_response_finish_reason(status, has_tool_calls=has_tools),
+                finish_reason=_response_finish_reason(status, has_tool_calls=has_tools, payload=response_payload, refused=refused),
                 provider_finish_reason=status,
                 usage=_usage(response_payload),
             )
             finished = True
 
+    if not finished:
+        raise truncated_stream_error("meta")
     async for tool in pending_tools():
         yield tool
-    if not finished and emitted:
-        yield StreamFinishEvent(finish_reason="tool-calls", provider_finish_reason="tool_calls")
 
 
 @dataclass(slots=True)
@@ -794,6 +868,7 @@ def create_meta(
     api_key: str | None = None,
     base_url: str = META_DEFAULT_BASE_URL,
     fetch: Fetcher | None = None,
+    realtime_connection_factory: RealtimeConnectionFactory | None = None,
 ) -> ProviderBundle:
     resolved_key = api_key or os.getenv("MODEL_API_KEY")
     if not resolved_key:
@@ -823,6 +898,8 @@ def create_meta(
             fetch=requester,
         ),
     )
+    install_meta_media(native, api_key=resolved_key, base_url=resolved_base, fetch=requester,
+                       connection_factory=realtime_connection_factory)
     return create_provider_bundle(
         name="meta",
         native=native,

@@ -1,6 +1,22 @@
 # Versioning
 
-The [0.32.0 candidate](docs/releases/0.32.0.md) adds model profiles and the Beta catalog surface `decisions`. Consumers matching `ModelApiSurface` exhaustively should handle this value. Exact IDs can now trigger model-specific validation. Legacy model IDs remain distinct catalog records. The SDK catalog alias `gemini-flash-latest` now resolves to 3.8 on both hosts.
+## 0.32.0 compatibility
+
+The [0.32.0 release](docs/releases/0.32.0.md) keeps every Stable export and adds `ZhivexAIError`, `ProviderConnectionError` and `ProviderResponseError`. It corrects observable behavior in agent approvals and memory, stream failures, forced tool choice, structured output validation, finish reasons and token counts. These corrections ship in a minor release of the Beta line with [migration guidance](docs/releases/0.32.0.md#upgrading). `create_azure_openai(api_version=...)` is deprecated, and the removed Imagen route follows Google's retirement of those models. The sections below describe each change.
+
+`ModelPricing.per_minute`, `per_image` and `per_request` are optional trailing fields that default to `None`. Existing constructor calls and serialized records remain valid. A price may now carry only a unit rate, so `conservative_cost_per_1k_tokens()` can return `None` inside an active window. See [unit pricing](docs/MODEL_REFRESH_2027_01_01.md#unit-pricing).
+
+`ModelCatalogEntry.retirement_date` is an optional trailing field that defaults to `None`. Existing constructor calls and serialized records remain valid.
+
+The [January 1 refresh](docs/MODEL_REFRESH_2027_01_01.md) changes how unprofiled model IDs are handled. General GPT-6.2 and later IDs now accept tools and structured output, and later Kimi K3, Claude and Gemini IDs follow their family's request rules. Requests to those IDs that relied on the older handling may now be validated before dispatch.
+
+Vertex `<publisher>/<model>` IDs that used to reach the Gemini endpoint now follow the [third-party routing rules](docs/providers/vertex-partner-models.md#behavior-changes) or fail before dispatch.
+
+`create_bedrock` gains optional keyword arguments. Recognized model families change some request behavior, listed under [Bedrock behavior changes](docs/providers/bedrock.md#behavior-changes).
+
+The [shared decisions contract](docs/DECISIONS.md) is additive and Beta, and ships only in the new `zhivex_ai.decisions` namespace. The raw Gemini decisions client keeps its behavior.
+
+The same release adds model profiles and the Beta catalog surface `decisions`. Consumers matching `ModelApiSurface` exhaustively should handle this value. Exact IDs can now trigger model-specific validation. Legacy model IDs remain distinct catalog records. The SDK catalog alias `gemini-flash-latest` now resolves to 3.8 on both hosts.
 
 `ModelPricing.next_pricing` is an optional trailing field. Existing single-window prices and serialized records remain valid. Use `for_date()` to get the active window. The original fields still describe the first window. A successor must use the same currency and start the day after the previous inclusive end date.
 
@@ -32,6 +48,14 @@ Related documents:
 - [SUPPORT.md](./SUPPORT.md)
 - [CHANGELOG.md](./CHANGELOG.md)
 
+## UI, CLI and middleware hardening
+
+The Stable `to_ui_message_stream_response(...)` no longer forwards exception text or provider response bodies to clients. Error chunks keep their shape and carry a generic message. The additive `error_mapper` option selects a client-safe message; applications that need the original text can pass `error_mapper=str` at their own risk.
+
+The Beta UI message parsers reject `system` messages unless `allowed_roles` includes that role, and report malformed input with `ParseError`. The Beta `zhivex serve` command requires a bearer token or `--allow-unauthenticated` on non-loopback hosts. Beta model middleware now covers streams and keeps circuit breaker state per model. The file cache JSON format is unchanged.
+
+The Stable `generate_text(...)` and `stream_text(...)` add an optional `observer` keyword. Calls that omit it behave as before. `AgentTraceArtifact.tool_errors` is an optional trailing field, and the Beta `AgentTraceCollector` is bounded by default.
+
 ## Policy
 
 - Stable APIs must not change in silently breaking ways.
@@ -57,6 +81,7 @@ The stable surface is defined in [STABILITY.md](./STABILITY.md) and enforced by 
 - Stable gateway attempt telemetry preserves the `on_attempt` callback and existing payload field names. The `0.22.0` terminal-event correction removes the undocumented premature success-shaped callback, adds `attemptId`, `phase`, `terminal`, and `errorType`, and emits one terminal payload per executed retry or skipped target. Consumers must count only terminal payloads and must not use observer exceptions as provider control flow.
 - Additive fields on `Agent`, `AgentContext`, `AgentRunRequest`, `AgentRunResult`, and `ToolExecutionContext` must preserve existing positional construction and string-only `result.text` behavior. Generic typing and `result.output` are additive in `0.14.0`.
 - Stable workflow changes must preserve definition identity, checkpoint append ordering, schema-v1 readability, typed failures, resume/fork/cancel semantics, and the public callback envelope. New serialized fields require an explicit versioned migration and compatibility evidence.
+- `create_azure_openai(api_version=...)` is deprecated because requests use the versionless `/openai/v1` API. Passing it emits a `DeprecationWarning`; migrate by removing the argument. Removal follows the deprecation workflow below.
 - Provider certification is versioned operational evidence, not an API stability classification. Evidence is target-, model-, operation-, artifact-, commit-, workflow-, and time-specific; expiry or failure removes `release-certified` status without changing the provider factory's compatibility level.
 
 ## Namespace policy
@@ -64,8 +89,13 @@ The stable surface is defined in [STABILITY.md](./STABILITY.md) and enforced by 
 The package root is a compatibility aggregator for the current Beta release line, while focused namespaces expose optional product areas:
 
 - `zhivex_ai.evals`
+- `zhivex_ai.model_profiles`
+- `zhivex_ai.decisions`
 - `zhivex_ai.workflows`
 - `zhivex_ai.integrations.protocols`
+- `zhivex_ai.integrations.responses`
+- `zhivex_ai.beta.*`
+- `zhivex_ai.live`
 - `zhivex_ai.experimental`
 
 Existing top-level imports keep their documented stability level. Recommending a focused namespace is not a removal or promotion. New Beta or Experimental symbols should not be added to the package root by default; adding one requires an explicit compatibility rationale, stability-manifest entry, changelog coverage, documentation, and contract tests.
@@ -134,6 +164,8 @@ Optional `context_window_tokens`, `max_input_tokens` and `max_output_tokens` on 
 
 The local persistence and application-owned catalog cohorts are Stable from `0.24.0`. Existing imports and calls require no migration. Factory signatures and returned memory/checkpoint operations, run-state revision and claim semantics, and readability of previously supported SQLite data follow the Stable deprecation policy. Memory saves replace a session snapshot; callers serialize concurrent session updates. InMemory values are process-local and may share nested mutable objects; they are not durable snapshots.
 
+Corrections in `0.32.0` change what agent memory sends to the model without changing signatures or stored formats. Full history is sent until a summary is due, the recent window keeps tool calls with their results, and the default summary keeps the newest content once. Existing stored sessions need no migration. See [context window and summaries](./docs/agents/durable-state.md#context-window-and-summaries).
+
 Catalog construction and lookup, metadata fields and literal values, identifier collision rejection, defensive copies, and `ModelPricing` units and date-window behavior now follow the Stable compatibility policy. Capability types are Stable schemas; provider discovery helpers and the default catalog content remain Beta. Catalog metadata changes do not certify a model or alter this compatibility contract.
 
 ## September 16 compatibility notes
@@ -165,3 +197,62 @@ remain Beta and do not promote partner models to the Stable Google contract.
 ## September 2026 model compatibility
 
 The latest-model refresh adds catalog entries, optional native support flags, optional stream metadata and long-context pricing fields without renaming root exports. Provider requests remain subject to each model's upstream contract. GPT-6 Sol/Luna reject `minimal` effort; Astra/GPT-6.1 Sol reject `none` and `minimal`. Sampling requires a model supporting effort `none`. Replace GPT-6 `prompt_cache_retention` with native `prompt_cache_options.ttl`. Claude 5.5 rejects manual thinking budgets and forced tool selection; Sonnet 5.5 maps normalized effort `none` to upstream `between_tools`. Invalid combinations now fail before HTTP dispatch. These checks do not change Azure or Bedrock adapter contracts.
+
+## Generation and streaming reliability
+
+These fixes keep every Stable signature and export. They correct failure handling and multi-step behavior:
+
+- `stream_text(...).text_stream()` and `to_text_stream(...)` raise the error that ended the stream. Catch it around the loop, or read `event_stream()` to keep receiving failures as events.
+- Streams without a terminal event fail with `ParseError` instead of `finish_reason="stop"`. Custom `LanguageModel.stream` implementations and scripted mock events must end with `StreamFinishEvent`.
+- Forced `tool_choice` applies only to the first step. To force a tool on every step, call `generate_text` once per step with `max_steps=1` and pass the returned messages forward.
+- Parallel `stop_on_error=True` cancels running sibling tools. Set `parallel=False` when no started tool may be interrupted.
+
+## Structured output validation
+
+- Replace `except pydantic.ValidationError` around `generate_object`, `stream_object(...).collect()` and typed agent output with `except zhivex_ai.ValidationError`. Handlers for `ValueError` keep working, and `__cause__` holds the original error.
+- `mode` must be `"auto"`, `"native"` or `"prompted"`. Other values previously behaved like `"prompted"` and now raise `ValidationError`.
+- Dict JSON Schemas were previously returned unchecked. Loosen or correct schemas whose constraints callers relied on being ignored. Valid values are returned unchanged.
+
+## Normalized finish reasons and transport errors
+
+`ProviderConnectionError` and `ProviderResponseError` are additive Stable root exports. They live beside `ProviderHTTPError` because Stable generation calls raise them. Errors from the built-in transport keep their former `httpx` or `json.JSONDecodeError` base class, so existing `except` clauses still match; code comparing `type(error).__name__` should switch to `isinstance`.
+
+The `FinishReason` values are unchanged, but several provider outcomes now map to a more accurate value. Tool-calling turns on OpenAI Responses and Gemini report `"tool-calls"` where they reported `"stop"`, OpenAI refusals report `"refusal"`, and outcomes that were `"unknown"` or `None` may now be `"stop"`, `"length"`, `"content-filter"` or `"error"`. Applications and evaluation expectations that compare exact values should accept the new mapping or compare `provider_finish_reason`, which is unchanged. Agent runs ending in a newly mapped `"error"` are recorded as failed.
+
+The gateway records `"content-filter"` results as refusals. `GatewayConfig.stream_idle_timeout_ms` is an additive trailing field that defaults to `None`. Opt-in `max_retries` now takes effect on adapters that ignored it, and waits requested by `Retry-After` above 60 seconds end retrying early.
+
+## Token usage breakdown
+
+`TokenUsage` adds `cached_input_tokens`, `cache_write_input_tokens` and `reasoning_tokens` as trailing optional fields that default to `None`. Existing constructors and persisted payloads keep working, and older readers ignore the extra keys. `dataclasses.asdict(usage)` now returns six keys. `TokenPricing` adds two trailing optional cache rates.
+
+`input_tokens` and `output_tokens` are inclusive on every provider. For Gemini and Vertex, `output_tokens` now includes thinking tokens. For Anthropic and Bedrock, `input_tokens` and `total_tokens` now include cached input. To recover the earlier exclusive counts, subtract `reasoning_tokens` from Gemini `output_tokens`, or subtract `cached_input_tokens` and `cache_write_input_tokens` from Anthropic and Bedrock `input_tokens`. Usage stored before this change keeps its original counts.
+
+## Media migration
+
+OpenAI `gpt-realtime-*` IDs passed to `speech_model()` now use the Realtime API, which needs the `realtime` extra and returns WAV by default. Legacy TTS IDs keep their route. `gpt-live-*` IDs passed to `realtime_model()` now use `/live/sessions`. See the [media guide](docs/providers/media.md).
+
+`qwen-audio-3*` and later IDs now use the DashScope media APIs, whose `provider_options` differ from Qwen3-TTS and Qwen3-ASR. Older IDs keep their routes.
+
+DeepSeek keeps Chat Completions by default. `create_deepseek(api_mode="responses")` opts into the Responses route, which rejects strict tools, prefix completion and Chat-only options such as `stop`.
+
+OpenRouter speech for dedicated TTS models now uses `/audio/speech` and defaults to PCM; replace `provider_options["audio"]["format"]` with `response_format`. `openai/*` and `google/lyria*` keep the previous route. Later Gemini media IDs inherit their family contract, so a live-only ID such as `gemini-live-2` is rejected on text routes.
+
+## Provider factory controls and reasoning continuity
+
+`create_gemini(store=...)` and `create_anthropic(prefix_mismatch_behavior=...)` are additive keyword-only arguments. Existing calls keep working.
+
+- `create_gemini()` now sends `store=false` on Generate Content requests. Pass `store=None` to omit the field and follow the project setting, as before.
+- `prefix_mismatch_behavior` defaults to `None`, which leaves Anthropic requests unchanged.
+- OpenAI, Azure OpenAI, OpenRouter, Meta, Qwen, vLLM and Ollama replay reasoning from earlier turns, which adds input tokens. Drop reasoning parts from history to avoid that.
+- On GPT-6.2 and later, `system` travels as a `developer` message. Set `provider_options["instructions"]` on a native model to keep the top-level field.
+- Meta Muse tool loops use stateless Responses. Set `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions.
+
+## Focused Beta namespaces
+
+The `zhivex_ai.beta` submodules re-export the Beta root exports that had no focused namespace. They return the same objects, change no stability level, and leave every root import working without warnings. [STABILITY.md](./STABILITY.md) lists the recommended namespace for each export, generated from `src/zhivex_ai/api_stability.py`.
+
+## SDK base error
+
+`ZhivexAIError` is now a Stable root export. About 100 failures in the agent runtime, tools, evaluations, skills, observability, protocols, optional dependencies and the CLI now derive from both `ZhivexAIError` and their original `RuntimeError` or `ValueError`. `GuardrailTripwireTriggered` and `ToolGuardrailTripwireTriggered` also derive from `ZhivexAIError`.
+
+Existing `except RuntimeError` and `except ValueError` handlers keep working. Messages, the reported class name in error codes and telemetry, and retry behavior stay the same. These errors are not `ValidationError` instances, so handlers for specific SDK errors are unaffected. Use `except ZhivexAIError` to catch every SDK error.

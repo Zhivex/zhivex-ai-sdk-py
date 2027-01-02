@@ -9,12 +9,19 @@ Use the repository private advisory flow or the maintainer security channel used
 ## Secrets
 
 - Store provider API keys, cloud credentials, MCP bearer tokens, database DSNs, and webhook secrets in your secret manager.
+- Provider adapters send credentials in request headers, including Gemini's `x-goog-api-key`, and omit them from `repr()`. The credential attributes remain readable and `dataclasses.asdict()` still copies them, so do not serialize model or client objects. Forward the `x-goog-api-key` header through any proxy or custom `fetch` in front of Gemini.
 - Never put secrets in prompts, tool inputs, agent metadata, workflow state/resume values, trace artifacts, approval records, or example fixtures.
 - Pass request-scoped clients and credentials through `deps=` only when necessary. Agent and tool contexts hide dependencies from their repr and the SDK does not serialize them, but application hooks and middleware can still access the live object; never log, trace, or copy `context.deps` into durable state.
 - Use environment variables only as a process boundary, not as an audit store.
-- Apply `create_redaction_policy(...)` before logging prompts, tool payloads, provider payloads, approval records, or trace summaries.
+- Apply `create_redaction_policy(...)` before logging prompts, tool payloads, provider payloads, approval records, or trace summaries. Attached to an agent, it redacts messages and tool results before they are stored. Pending approval arguments stay intact because resume executes them; see [persistence](./docs/AGENTS.md#persistence) for the remaining exclusions.
 - Treat provider response bodies in errors as sensitive unless your app has already redacted and classified them.
 - Agent checkpoint persistence strips configured remote/MCP credentials, sensitive URL credentials/query values, provider options, and raw provider responses. Workflow checkpoints persist application-supplied JSON state, node output, metadata, interrupt payloads, and resume values as provided. Neither path makes prompts, generated text, approvals, or arbitrary business data non-sensitive.
+
+## HTTP Exposure
+
+- `parse_ui_message_request(...)` and the UI message converters reject client-supplied `system` messages. Keep conversation history on the server when clients are untrusted; see [client-supplied UI messages](./docs/OPERATIONS.md#client-supplied-ui-messages).
+- UI message streams send a generic error message. Return only client-safe text from `error_mapper`.
+- `zhivex serve` binds to loopback by default. Other hosts require a bearer token in `ZHIVEX_SERVE_TOKEN` or the explicit `--allow-unauthenticated` flag.
 
 ## Data Retention
 
@@ -28,6 +35,8 @@ The SDK does not decide how long to retain prompts, tool inputs, generated text,
 
 Use summaries or redacted trace artifacts when full prompt retention is not required for support.
 
+`create_gemini()` sends `store=false` so the Gemini API does not log Generate Content requests. See [Gemini request storage](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage). Conversation history can contain encrypted reasoning items from the provider; protect it like the rest of the prompt.
+
 ## Tool Execution
 
 Local tools run inside your application process. A tool can read data, write data, call networks, delete records, or trigger external side effects if you give it that capability. Secure defaults for production:
@@ -35,7 +44,7 @@ Local tools run inside your application process. A tool can read data, write dat
 - register only named tools needed by the workflow
 - attach permission tags such as `read`, `write`, `filesystem`, `network`, `shell`, `code-execution`, or `external-side-effect`
 - require approval for write, network, filesystem, shell-like, code-execution, deploy, and delete operations
-- use `create_safety_policy(preset="review_sensitive")` or stricter for user-facing agents
+- use `create_safety_policy(preset="review_sensitive")` or stricter for user-facing agents, with a `run_store` so sensitive calls wait for human review
 - keep approval queues, role checks, escalation, and audit records in app-owned storage
 - require human approval for tools that can mutate systems or disclose tenant data
 - make destructive tools idempotent and auditable
@@ -87,6 +96,5 @@ The SDK helps identify and gate these paths with approval policies, redaction po
 
 ## Related Guides
 
-- [docs/PRODUCTION.md](./docs/PRODUCTION.md)
 - [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md)
 - [docs/OPERATIONS.md](./docs/OPERATIONS.md)

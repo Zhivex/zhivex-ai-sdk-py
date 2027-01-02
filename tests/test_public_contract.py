@@ -210,7 +210,10 @@ DOCUMENTED_STABLE_EXPORTS = {
     "GatewayObjectResponse",
     "GatewayResponse",
     "create_gateway",
+    "ProviderConnectionError",
     "ProviderHTTPError",
+    "ProviderResponseError",
+    "ZhivexAIError",
     "ToolExecutionOutcomeUnknown",
     "ConfigurationError",
     "ValidationError",
@@ -237,10 +240,17 @@ WORKFLOW_STABLE_EXPORTS = {
 }
 DOCUMENTED_STABLE_EXPORTS |= WORKFLOW_STABLE_EXPORTS | {"JsonValue"}
 
-COMPATIBILITY_ROOT_EXPORTS_SHA256 = "4821040f56026b228b1c6424ad9dc95a571525fd6a783a6af646d3aa1587cb5e"
+COMPATIBILITY_ROOT_EXPORTS_SHA256 = "d22ce6e95e67a809941a50000faa14b813251c96ede124d32b097364171c89b3"
 
 
 class PublicContractTests(TestCase):
+    def test_token_usage_breakdown_fields_are_additive(self) -> None:
+        usage = zhivex_ai.TokenUsage(1, 2, 3)
+        self.assertEqual((usage.input_tokens, usage.output_tokens, usage.total_tokens), (1, 2, 3))
+        self.assertIsNone(usage.cached_input_tokens)
+        self.assertIsNone(usage.cache_write_input_tokens)
+        self.assertIsNone(usage.reasoning_tokens)
+
     def test_catalog_token_limits_and_cache_write_rate_are_optional(self) -> None:
         from dataclasses import fields
 
@@ -249,10 +259,13 @@ class PublicContractTests(TestCase):
         self.assertIsNone(entry.max_input_tokens)
         self.assertIsNone(price.cache_write_per_1m_tokens)
         self.assertIsNone(price.next_pricing)
+        self.assertIsNone(price.per_minute)
+        self.assertIsNone(price.per_image)
+        self.assertIsNone(price.per_request)
 
         # Slotted dataclasses write positional pickle states. Restore the state
         # layout from before and after the optional cache-write rate was added.
-        for record, new_fields in ((entry, 3), (price, 2), (price, 1)):
+        for record, new_fields in ((entry, 4), (entry, 1), (price, 5), (price, 4), (price, 3)):
             state = [getattr(record, field.name) for field in fields(record)]
             restored = type(record).__new__(type(record))
             restored.__setstate__(state[:-new_fields])
@@ -260,6 +273,8 @@ class PublicContractTests(TestCase):
 
         with self.assertRaises(ValidationError):
             zhivex_ai.ModelCatalogEntry("custom", "v1", max_output_tokens=True)
+        with self.assertRaises(ValidationError):
+            zhivex_ai.ModelCatalogEntry("custom", "v1", retirement_date="soon")
         with self.assertRaises(ValidationError):
             zhivex_ai.ModelCatalogEntry(
                 "custom", "v1", context_window_tokens=10, max_input_tokens=11
@@ -432,3 +447,18 @@ class PublicContractTests(TestCase):
         self.assertIn("beta skill-package layer", readme)
         self.assertIn('pip install "zhivex-ai-sdk[docx]"', readme)
         self.assertIn('zhivex-skills = "zhivex_ai.skill_cli:main"', pyproject)
+
+    def test_stable_provider_factory_controls(self) -> None:
+        import inspect
+
+        for factory, name, default in (
+            ("create_gemini", "store", False),
+            ("create_anthropic", "prefix_mismatch_behavior", None),
+        ):
+            with self.subTest(factory=factory):
+                self.assertIn(factory, STABLE_EXPORTS)
+                parameter = inspect.signature(getattr(zhivex_ai, factory)).parameters[name]
+                self.assertIs(parameter.kind, inspect.Parameter.KEYWORD_ONLY)
+                self.assertIs(parameter.default, default)
+                for doc in ("STABILITY.md", "VERSIONING.md"):
+                    self.assertIn(name, (ROOT / doc).read_text("utf-8"))

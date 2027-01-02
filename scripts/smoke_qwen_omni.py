@@ -189,7 +189,7 @@ async def main() -> None:
     finally:
         await aclose_default_clients()
     root = Path(__file__).resolve().parents[1]
-    source_files = ["src/zhivex_ai/providers/qwen.py", "src/zhivex_ai/providers/_qwen_omni.py", "src/zhivex_ai/providers/openai_compat.py", "src/zhivex_ai/catalog.py", "scripts/smoke_qwen_omni.py"]
+    source_files = ["src/zhivex_ai/providers/qwen.py", "src/zhivex_ai/providers/_qwen_omni.py", "src/zhivex_ai/providers/openai_compat.py", "src/zhivex_ai/providers/_openai_compat_http.py", "src/zhivex_ai/providers/_openai_compat_requests.py", "src/zhivex_ai/catalog.py", "scripts/smoke_qwen_omni.py"]
     report = {
         "model": "qwen3.8-omni-flash", "provider": "qwen",
         "evidence": "installed-wheel-local-integration" if USE_INSTALLED else "local-integration",

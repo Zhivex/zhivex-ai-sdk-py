@@ -30,7 +30,7 @@ class GPTLiveCertificationTests(TestCase):
                 audio.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
                 audio.writeframes(bytes(4800))
         self.report = {
-            'schema_version': 1, 'provider': 'openai', 'model': 'gpt-live-1', 'backend_model': 'gpt-5.6-luna',
+            'schema_version': 1, 'provider': 'openai', 'model': 'gpt-live-1.1', 'backend_model': 'gpt-5.6-luna',
             'created_at': datetime.now(timezone.utc).isoformat(), 'wheel_sha256': digest(self.wheel.read_bytes()),
             'source_manifest': {'zhivex_ai/__init__.py': digest(source.read_bytes())},
             'runner_sha256': digest(runner.read_bytes()), 'all_passed': True, 'results': [],
@@ -50,6 +50,15 @@ class GPTLiveCertificationTests(TestCase):
 
     def test_complete_local_matrix(self):
         self.check()
+
+    def test_target_is_current_and_matches_runner(self):
+        from zhivex_ai import default_model_catalog
+
+        runner = (Path(__file__).resolve().parents[1] / 'scripts/certify_gpt_live.py').read_text()
+        self.assertIn(f'MODEL = "{self.report["model"]}"', runner)
+        self.assertEqual(default_model_catalog.find('openai', self.report['model']).availability, 'stable')
+        with self.assertRaisesRegex(ValueError, 'wrong_target'):
+            self.check({**self.report, 'model': 'gpt-live-1'})
 
     def test_rejects_incomplete_duplicate_or_unverified_cases(self):
         for field, value in (('marker_matched', False), ('finalized', False), ('usage_present', False),

@@ -1,20 +1,22 @@
 # Claude 5.5 on the direct Anthropic API
 
+For Claude Opus and Sonnet 5.6, see the [January 1 refresh](../MODEL_REFRESH_2027_01_01.md#claude-56).
+
 The SDK validates the September–October 2026 Claude API contracts offline. The
 package remains Beta; these tests do not establish live access or release
-certification. Azure remains outside this refresh. Bedrock lists
-`anthropic.claude-haiku-5-5` in the catalog.
+certification. Azure remains outside this refresh. See the
+[Bedrock guide](bedrock.md) for Claude on Bedrock.
 
 | Model | Portable reasoning | Native thinking | Tool choice |
 | --- | --- | --- | --- |
 | `claude-opus-5-5` | `low` through `max` | adaptive, always on | auto / none |
 | `claude-sonnet-5-5` | `low` through `max`; `none` maps to `between_tools` | adaptive / between_tools | auto / none |
-| `claude-haiku-5-5` | `low` through `max` (no `none`) | adaptive only | auto / none / forced |
+| `claude-haiku-5-5` | `low` through `max`; `none` maps to `disabled` | adaptive / disabled | auto / none / forced |
 
 Sonnet's `none` skips up-front reasoning; it still permits thinking between tool
-calls. Haiku 5.5 rejects `effort=none`, `thinking.disabled`, and `between_tools`;
-use a lower adaptive effort such as `low`. Native `disabled` and manual token
-budgets are rejected on Opus/Sonnet/Haiku 5.5. `between_tools` remains
+calls. Haiku 5.5 accepts `thinking.disabled` at effort `high` or below and
+rejects `between_tools`. Native `disabled` is rejected on Opus/Sonnet 5.5, and
+manual token budgets are rejected on Opus/Sonnet/Haiku 5.5. `between_tools` remains
 Sonnet-only and accepts effort at most `high`. Opus defaults to `medium`;
 Sonnet defaults to `high`; Haiku defaults to `medium`. Opus and Sonnet reject
 forced tool use; Haiku 5.5 allows it per the Claude API. Haiku 5.5 has no
@@ -45,7 +47,8 @@ raw Messages preserves complete response blocks. Keep the conversation append-on
 while reusing signatures. Local serialization cannot verify Anthropic's account,
 model or history bindings. Inspect `raw_response.input_transformations` when using
 `thinking-binding-controls-2026-08-01`; the service can drop incompatible blocks. Streams surface reported transformations
-as provider-data events.
+as provider-data events. Choose the outcome of a failed prefix check with
+[`create_anthropic(prefix_mismatch_behavior=...)`](../MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding).
 
 Sonnet 5.5 supports mid-conversation system messages. Rich inline tools and
 per-message effort are available through raw native Messages with explicit beta

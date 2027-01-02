@@ -311,10 +311,9 @@ class OpenAILatestModelTests(IsolatedAsyncioTestCase):
                 await provider.native.responses().create({"model": model_id, "temperature": 0})
         for unprofiled in ("gpt-6.3", "gpt-6.3-sol", "gpt-6.3-astra-preview", "gpt-6.2", "gpt-6.2-terra", "gpt-6.2-astra-preview", "gpt-6.2-sol-2026-11-17"):
             model = provider(unprofiled)
-            self.assertFalse(model.capabilities.tools)
-            self.assertFalse(model.capabilities.reasoning)
-            with self.assertRaises(UnsupportedFeatureError):
-                await generate_text(model=model, prompt="hi", reasoning=ReasoningConfig(effort="low"))
+            self.assertTrue(model.capabilities.tools)
+            self.assertTrue(model.capabilities.reasoning)
+            self.assertTrue(model.capabilities.structured_output)
 
     async def test_ordinary_final_phase_without_agent_preserves_generation_and_stream_text(self):
         final = {"type": "message", "id": "ordinary-final", "role": "assistant",
@@ -502,7 +501,7 @@ class LatestCatalogTests(TestCase):
                 with self.subTest(provider=provider, model=model_id):
                     entry = default_model_catalog.find(provider, model_id)
                     self.assertIsNotNone(entry)
-                    self.assertEqual(entry.verified_at, "2026-12-16")
+                    self.assertEqual(entry.verified_at, "2027-01-01" if provider in ("anthropic", "gemini") else "2026-12-16")
                     self.assertEqual(entry.support_evidence, "offline-contract")
                     self.assertTrue(entry.source_urls)
         rerank = default_model_catalog.find("qwen", "qwen3.7-text-rerank")

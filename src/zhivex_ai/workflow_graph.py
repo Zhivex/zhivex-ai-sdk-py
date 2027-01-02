@@ -24,6 +24,7 @@ from .errors import (
     WorkflowInterruptError,
     WorkflowLeaseLostError,
     WorkflowRunNotFoundError,
+    _CompatRuntimeError,
 )
 from .types import JsonValue
 from .workflow import (
@@ -1269,7 +1270,7 @@ class WorkflowGraph:
         error = None
         if outcome.error is not None:
             message = outcome.error.get("message") or outcome.error.get("code") or "Workflow adapter step failed."
-            error = RuntimeError(str(message))
+            error = _CompatRuntimeError(str(message))
         status = outcome.status
         if status not in {"completed", "failed", "suspended", "cancelled"}:
             return _NodeExecution(status="failed", error=ValidationError("Workflow adapter returned invalid status."))
@@ -1506,7 +1507,7 @@ class WorkflowGraph:
             node = checkpoint.nodes[step.name]
             if node.status == "pending":
                 continue
-            persisted_error = RuntimeError(node.error) if node.error else None
+            persisted_error = _CompatRuntimeError(node.error) if node.error else None
             output_text = node.output if isinstance(node.output, str) else json.dumps(node.output, sort_keys=True)
             step_results.append(
                 WorkflowStepResult(

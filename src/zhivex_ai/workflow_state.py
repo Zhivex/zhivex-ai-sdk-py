@@ -19,6 +19,7 @@ from .errors import (
     WorkflowConflictError,
     WorkflowLeaseLostError,
     WorkflowRunNotFoundError,
+    _CompatRuntimeError,
 )
 from .types import JsonValue
 
@@ -1518,7 +1519,7 @@ class _PostgresPoolOwner:
                 try:
                     import asyncpg  # type: ignore[import-not-found,import-untyped]
                 except Exception as error:
-                    raise RuntimeError('Postgres support requires the optional dependency "asyncpg".') from error
+                    raise _CompatRuntimeError('Postgres support requires the optional dependency "asyncpg".') from error
                 self._pool = await asyncpg.create_pool(
                     dsn=self._dsn,
                     min_size=self._pool_min_size,
@@ -1599,7 +1600,7 @@ class _PostgresWorkflowBackend:
             component,
         )
         if version != WORKFLOW_POSTGRES_SCHEMA_VERSION:
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Unsupported workflow Postgres {component} schema version {version}; '
                 f"expected {WORKFLOW_POSTGRES_SCHEMA_VERSION}."
             )

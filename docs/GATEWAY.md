@@ -41,7 +41,9 @@ gateway = create_gateway(
 
 With this setting, a missing adapter raises `GatewayError` instead of silently moving to a fallback target.
 
-Gateway routing returns generated refusals by default. When a provider returns `finish_reason="refusal"` or `provider_finish_reason="refusal"`, the attempt is recorded with `ok=False`, `reason="provider_refusal"`, and `error_type="refusal"`, while the refusal response is returned from the selected target. Set `GatewayConfig(fallback_on_refusal=True)` to explicitly retry refusals on fallback models.
+Gateway routing returns generated refusals by default. When a provider returns `finish_reason="refusal"` or `"content-filter"`, or a `provider_finish_reason` that maps to either, the attempt is recorded with `ok=False`, `reason="provider_refusal"`, and `error_type="refusal"`, while the refusal response is returned from the selected target. Set `GatewayConfig(fallback_on_refusal=True)` to explicitly retry refusals on fallback models. This covers OpenAI refusals and content filters, Gemini safety stops and blocked prompts, and Anthropic refusals. In streams with this option enabled, provider metadata received before any output is held until the outcome is known. Structured output calls record a declined answer the same way and move to the next target, because a refusal has no object to return. With `fallback_on_refusal=True` this also applies to `stream_object(...)`.
+
+A stream that closes without its terminal event before any output is committed is treated like a dropped connection: the attempt is retryable and recorded with `error_type="transport_error"`. After output has been committed, the error reaches the caller.
 
 ## Stream retention
 
@@ -85,7 +87,7 @@ catalog = create_model_catalog(
 config = GatewayConfig(adapters=adapters, model_catalog=catalog)
 ```
 
-`recommended_for` influences ranking only. It never implies a runtime capability. For strict `required_capabilities`, set `ModelCatalogEntry.capabilities` to a reviewed `ModelCapabilities` value. A cataloged target is skipped with `reason="capability_mismatch"` when required metadata is absent or false, before any provider invocation. The adapter's runtime capability metadata is then checked as a second guard. For compatibility, uncataloged targets continue to use adapter capabilities.
+`recommended_for` influences ranking only. It never implies a runtime capability. For strict `required_capabilities`, set `ModelCatalogEntry.capabilities` to a reviewed `ModelCapabilities` value. A cataloged target is skipped with `reason="capability_mismatch"` when required metadata is absent or false, before any provider invocation. The adapter's runtime capability metadata is then checked as a second guard. For compatibility, uncataloged targets continue to use adapter capabilities. For image input, uncataloged DeepSeek targets follow the adapter's vision models, and uncataloged Bedrock targets are limited to Nova and Claude 3 or later; configure a catalog for other Bedrock vision models.
 
 Catalog aliases must be API-level aliases for the same provider route. A snapshot, previous version, preview, or separately billable model must have its own entry and lifecycle state. Entries marked `retired` are skipped with `reason="model_unavailable"`; entries whose `api_surface` is not `language` are skipped with `reason="unsupported_api_surface"`. Preview, limited, and deprecated fallbacks remain eligible but receive a ranking penalty and stay visible in route evidence.
 
@@ -141,6 +143,10 @@ Application overrides remain one monetary rate per 1,000 total tokens. Typed `Mo
 
 For text and object streams, the gateway can retry or switch to a fallback when startup fails before the first provider event. The attempt timeout bounds this startup phase. Once the gateway publishes an event, the stream belongs to that provider and the total request deadline still applies. A later failure is reported by `collect()` and recorded against the selected target. Await `collect()` when the application needs the final outcome, even if it has already received text or partial objects.
 
+`total_timeout_ms` defaults to `None`, so after the first event only the transport read timeout (300 seconds by default) limits a stalled stream. For production streams set `total_timeout_ms`, `stream_idle_timeout_ms`, or both. `stream_idle_timeout_ms` limits the gap between consecutive events; choose a value longer than the silent reasoning phase of your models. Output that an adapter holds back, such as Claude 5.6 structured output, still counts as activity for `attempt_timeout_ms` and `stream_idle_timeout_ms`, and the gateway can fall back until that output is released.
+
+A `Retry-After` above 60 seconds skips the remaining retries for that target and moves to the next one. Network failures are recorded as `transport_error`, or `timeout` when the transport timed out.
+
 Use `GatewayConfig(on_attempt=...)` to log every terminal attempt. Include your request ID in the closure so gateway logs can be correlated with API logs.
 
 When cancellation or a request deadline interrupts a stream, cleanup allows the asynchronous observer up to 100 ms to finish. This can extend shutdown beyond the request deadline. For slower exporters, enqueue the payload in the observer and send it from an application worker.
@@ -162,4 +168,4 @@ For production APIs:
 - keep fallback order explicit and reviewed
 - prefer tier-1 providers for long-term public contracts
 
-See [../PRODUCTION_APIS.md](../PRODUCTION_APIS.md), `examples/integrations/fastapi_gateway_api.py`, and `examples/production/fastapi_agent_api.py` for API wiring.
+See [OPERATIONS.md](./OPERATIONS.md), `examples/integrations/fastapi_gateway_api.py`, and `examples/production/fastapi_agent_api.py` for API wiring.

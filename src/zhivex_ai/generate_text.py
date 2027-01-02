@@ -9,14 +9,17 @@ from typing import Any, cast
 from ._agent_budget import before_model, after_model, before_tool, after_tool
 from ._agent_contracts import GuardrailTripwireTriggered
 from ._tool_execution import _invoke_tool_callable_async, tool_idempotency_key
+from ._sse import mark_truncated
 from ._streaming import Broadcast, DEFAULT_STREAM_BUFFER_SIZE, OwnedStream
 from ._computer_execution import computer_effect_scope
+from ._tracing import traced_generate, traced_stream
 from .errors import (
     ParseError,
     ToolExecutionOutcomeUnknown,
     ToolExecutionSuspended,
     UnsupportedFeatureError,
     ValidationError,
+    _CompatRuntimeError,
 )
 from .messages import (
     create_text_message,
@@ -25,7 +28,6 @@ from .messages import (
     get_text_from_result,
     is_hosted_tool_definition,
     is_callable_tool_definition,
-    normalize_finish_reason,
     provider_data_part,
     result_messages,
     serialize_json_value,
@@ -35,7 +37,9 @@ from .messages import (
 )
 from .runtime import budgeted, execution_scope, validate_execution_options
 from .schema import create_schema_adapter
+from ._usage import merge_usage_details
 from .types import (
+    FinishReason,
     GenerateResult,
     GenerateTextOutput,
     GenerateTextStep,
@@ -121,6 +125,13 @@ def _validate_tool_choice(model: LanguageModel, tools: ToolSet | None, tool_choi
                 f'The selected tool "{tool_choice.tool_name}" is provider-managed. '
                 'This model does not support named hosted tool choice.'
             )
+
+
+def _follow_up_tool_choice(tool_choice: ToolChoice | None) -> ToolChoice | None:
+    """Release a forced tool choice once the first step has run."""
+    if tool_choice == "required" or isinstance(tool_choice, ToolChoiceName):
+        return None
+    return tool_choice
 
 
 def _validate_hosted_tools(model: LanguageModel, tools: ToolSet | None, tool_choice: ToolChoice | None) -> None:
@@ -374,7 +385,7 @@ async def _execute_tools(
                 raise
             sequential_results.append(result)
             if stop_on_error and result.is_error:
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     f'Tool "{result.tool_name}" failed: {(result.error.message if result.error else "Unknown tool error.")}'
                 )
         return sequential_results
@@ -387,7 +398,13 @@ async def _execute_tools(
         while cursor < len(tool_calls):
             index = cursor
             cursor += 1
-            results[index] = await execute_single(tool_calls[index])
+            result = await execute_single(tool_calls[index])
+            if stop_on_error and result.is_error:
+                # Raising here stops this worker and cancels its siblings.
+                raise _CompatRuntimeError(
+                    f'Tool "{result.tool_name}" failed: {(result.error.message if result.error else "Unknown tool error.")}'
+                )
+            results[index] = result
 
     workers = [asyncio.create_task(worker()) for _ in range(min(max_concurrency, len(tool_calls)))]
     try:
@@ -397,14 +414,7 @@ async def _execute_tools(
             task.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
         raise
-    resolved = [result for result in results if result is not None]
-    if stop_on_error:
-        first_error = next((result for result in resolved if result.is_error), None)
-        if first_error is not None:
-            raise RuntimeError(
-                f'Tool "{first_error.tool_name}" failed: {(first_error.error.message if first_error.error else "Unknown tool error.")}'
-            )
-    return resolved
+    return [result for result in results if result is not None]
 
 
 def _record_suspended_tool_state(
@@ -440,10 +450,17 @@ def _raise_for_provider_builtin_tool_calls(
     model: LanguageModel,
     tool_calls: list[ToolCall],
     provider_options: dict[str, Any] | None,
+    tools: ToolSet | None = None,
 ) -> None:
     if model.provider != "gemini":
         return
-    builtin_search_calls = [call for call in tool_calls if call.name in _GEMINI_BUILTIN_SEARCH_TOOLS]
+    registered = tools or {}
+    builtin_search_calls = [
+        call
+        for call in tool_calls
+        if call.name in _GEMINI_BUILTIN_SEARCH_TOOLS
+        and not (call.name in registered and is_callable_tool_definition(registered[call.name]))
+    ]
     if not builtin_search_calls:
         return
     if provider_options and provider_options.get("google_search"):
@@ -476,7 +493,7 @@ def _merge_usage(usages: list[TokenUsage | None]) -> TokenUsage | None:
         if all(usage.total_tokens is not None for usage in present)
         else None
     )
-    return TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens, total_tokens=total_tokens)
+    return TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens, total_tokens=total_tokens, **merge_usage_details(present))
 
 
 def _extract_tool_calls(messages: list[ModelMessage]) -> list[ToolCall]:
@@ -499,6 +516,7 @@ def _validate_computer_replay(messages: list[ModelMessage]) -> None:
             seen.add(part.tool_call.id)
 
 
+@traced_generate
 @budgeted
 async def generate_text(
     *,
@@ -521,6 +539,7 @@ async def generate_text(
     retry_jitter: float | None = None,
     max_retries: int | None = None,
     retry_backoff_ms: int | None = None,
+    observer: Any = None,
 ) -> GenerateTextOutput:
     steps_limit = max(1, max_steps or 1)
     all_messages = normalize_messages(prompt=prompt, messages=messages, system=system)
@@ -547,7 +566,7 @@ async def generate_text(
             reasoning=reasoning,
             provider_options=provider_options,
             structured_output=structured_output,
-            tool_choice=tool_choice,
+            tool_choice=tool_choice if not steps else _follow_up_tool_choice(tool_choice),
             retry=retry,
         )
         before_model()
@@ -562,7 +581,7 @@ async def generate_text(
         step_tool_calls = _extract_tool_calls(response_messages)
         if not step_tool_calls:
             break
-        _raise_for_provider_builtin_tool_calls(model, step_tool_calls, provider_options)
+        _raise_for_provider_builtin_tool_calls(model, step_tool_calls, provider_options, tools)
         try:
             current_results = await _execute_tools(
                 step_tool_calls,
@@ -611,6 +630,8 @@ class _StreamTextResult(OwnedStream[GenerateTextOutput]):
             async for event in self._broadcast.stream():
                 if isinstance(event, StreamTextDeltaEvent):
                     yield event.text_delta
+                elif isinstance(event, StreamErrorEvent):
+                    raise event.error if event.error is not None else ParseError("Model stream returned an error.")
 
         return generator()
 
@@ -618,6 +639,7 @@ class _StreamTextResult(OwnedStream[GenerateTextOutput]):
         return await self._runner
 
 
+@traced_stream
 def stream_text(
     *,
     model: LanguageModel,
@@ -641,6 +663,7 @@ def stream_text(
     retry_backoff_ms: int | None = None,
     stream_buffer_size: int | None = DEFAULT_STREAM_BUFFER_SIZE,
     on_event: Callable[[StreamEvent], Awaitable[None]] | None = None,
+    observer: Any = None,
 ) -> _StreamTextResult:
     validate_execution_options(total_timeout_ms, retry_jitter)
     base_messages = normalize_messages(prompt=prompt, messages=messages, system=system)
@@ -678,14 +701,16 @@ def stream_text(
                         reasoning=reasoning,
                         provider_options=provider_options,
                         structured_output=structured_output,
-                        tool_choice=tool_choice,
+                        tool_choice=tool_choice if not steps else _follow_up_tool_choice(tool_choice),
                         retry=retry,
                     )
                     before_model()
                     stream = await model.stream(request)
                     assistant_parts: list[Any] = []
                     text_buffer = ""
-                    finish_reason = normalize_finish_reason("stop")
+                    finish_reason: FinishReason | None = None
+                    finished = False
+                    stream_error: Exception | None = None
                     provider_finish_reason: str | None = None
                     usage = None
 
@@ -703,7 +728,14 @@ def stream_text(
                                 assistant_parts.append(tool_call_part(event.tool_call))
                             elif isinstance(event, StreamProviderDataEvent):
                                 assistant_parts.append(provider_data_part(event.provider, event.data))
+                                if isinstance(event.data, dict) and event.data.get("type") == "responses_layout":
+                                    from .providers._responses_replay import restore_layout
+
+                                    assistant_parts = restore_layout(assistant_parts)
+                            elif isinstance(event, StreamErrorEvent):
+                                stream_error = event.error
                             elif isinstance(event, StreamFinishEvent):
+                                finished = True
                                 finish_reason = event.finish_reason
                                 provider_finish_reason = event.provider_finish_reason
                                 usage = event.usage
@@ -714,6 +746,12 @@ def stream_text(
                         close = getattr(iterator, "aclose", None)
                         if close is not None:
                             await close()
+                    if not finished:
+                        if stream_error is not None:
+                            raise stream_error
+                        raise mark_truncated(ParseError(
+                            f'Stream from "{model.provider}/{model.model_id}" ended without a finish event.'
+                        ))
 
                     response_messages = [ModelMessage(role="assistant", parts=assistant_parts)] if assistant_parts else []
                     response = GenerateResult(
@@ -732,7 +770,7 @@ def stream_text(
                     step_tool_calls = _extract_tool_calls(response_messages)
                     if not step_tool_calls:
                         break
-                    _raise_for_provider_builtin_tool_calls(model, step_tool_calls, provider_options)
+                    _raise_for_provider_builtin_tool_calls(model, step_tool_calls, provider_options, tools)
                     try:
                         current_results = await _execute_tools(
                             step_tool_calls,

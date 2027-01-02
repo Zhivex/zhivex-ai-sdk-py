@@ -20,14 +20,29 @@ from ..types import (
     ToolCall,
     ToolChoiceName,
 )
+from ._model_families import is_qwen4_family
 
 Qwen4Route = Literal["chat", "responses"]
 _TOKEN_PLAN_HOSTS = {"token-plan.maas.qwencloudapi.com", "token-plan.ap-southeast-1.maas.aliyuncs.com"}
 _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
+_KNOWN_QWEN4 = {"qwen4-max", "qwen4-max-preview", "qwen4-35b-a3b"}
+# Unprofiled IDs may raise these limits, so only their lower bounds are checked locally.
+_UNBOUNDED = 2**53
+
+
 def is_qwen4(model_id: str) -> bool:
-    return model_id.lower() in {"qwen4-max", "qwen4-max-preview"}
+    return model_id.lower() in _KNOWN_QWEN4 or is_qwen4_family(model_id)
+
+
+def _is_pdf(part: FilePart) -> bool:
+    media_type = (part.media_type or "").strip().lower()
+    if media_type:
+        return media_type == "application/pdf"
+    if part.data:
+        return part.data.startswith("data:application/pdf")
+    return (part.filename or urlsplit(part.url or "").path).lower().endswith(".pdf")
 
 
 def check_qwen4_endpoint(model_id: str, base_url: str) -> None:
@@ -58,7 +73,19 @@ def qwen4_part_options(part: TextPart | ImagePart | FilePart) -> dict[str, Any]:
     return {key: part.provider_metadata[key] for key in keys if key in part.provider_metadata}
 
 
+def _pdf_content(part: FilePart, *, chat: bool) -> dict[str, Any]:
+    if part.url is not None:
+        return {"type": "file", "file": {"file_url": part.url}} if chat else {"type": "input_file", "file_url": part.url}
+    if not chat or not part.data:
+        raise UnsupportedFeatureError("Qwen4 PDF input requires a URL, or inline data on the Chat route.")
+    data = part.data if part.data.startswith("data:") else f"data:application/pdf;base64,{part.data}"
+    return {"type": "file", "file": {"file_data": data, "filename": part.filename or "document.pdf"}}
+
+
 def qwen4_video_content(part: FilePart, *, chat: bool) -> dict[str, Any]:
+    """Map a Qwen4 file input: a video or a PDF document."""
+    if _is_pdf(part):
+        return _pdf_content(part, chat=chat)
     if part.url is not None:
         source = part.url
     elif part.data:
@@ -133,7 +160,12 @@ def _check_content(messages: list[ModelMessage], preview: bool) -> None:
             qwen4_chat_ciphertext(message)
         for part in message.parts:
             if isinstance(part, FilePart) and not (part.media_type or "").lower().startswith("video/"):
-                raise UnsupportedFeatureError("Qwen4 file inputs require video/*; use ImagePart for images.")
+                if preview or not _is_pdf(part):
+                    raise UnsupportedFeatureError(
+                        "Qwen4 file inputs require video/* or application/pdf; use ImagePart for images."
+                    )
+                if part.url is None and not part.data:
+                    raise UnsupportedFeatureError("Qwen4 PDF input requires a URL or inline data.")
             if isinstance(part, (ImagePart, FilePart)) and message.role != "user":
                 raise UnsupportedFeatureError("Qwen4 visual inputs require a user message.")
             if not isinstance(part, (TextPart, ImagePart, FilePart)):
@@ -212,7 +244,7 @@ def _validate_options(input: ModelGenerateInput, options: dict[str, Any], previe
 
 
 def _reasoning_options(
-    input: ModelGenerateInput, options: dict[str, Any], preview: bool
+    input: ModelGenerateInput, options: dict[str, Any], preview: bool, known: bool = True
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     nested = options.pop("reasoning", {})
     if not isinstance(nested, dict):
@@ -231,7 +263,7 @@ def _reasoning_options(
     if effort is not None and effort not in _EFFORTS:
         raise ValidationError("Unsupported Qwen4 reasoning effort.")
     if budget is not None:
-        _bounded_integer("thinking_budget", budget, 0 if preview else 1, 262144)
+        _bounded_integer("thinking_budget", budget, 0 if preview else 1, 262144 if known else _UNBOUNDED)
         if effort is not None:
             raise ValidationError("Qwen4 reasoning effort and token budget cannot be combined.")
     enable = options.pop("enable_thinking", None)
@@ -287,7 +319,8 @@ def prepare_qwen4(
         raise ValidationError("Qwen4 api_mode must be auto, chat, or responses.")
     preview = model_id.lower() == "qwen4-max-preview"
     _validate_options(input, options, preview)
-    chat_reasoning, response_reasoning = _reasoning_options(input, options, preview)
+    known = model_id.lower() in _KNOWN_QWEN4
+    chat_reasoning, response_reasoning = _reasoning_options(input, options, preview, known)
     disabled = chat_reasoning.get("enable_thinking") is False
     max_output = options.pop("max_output_tokens", None)
     chat_limit = _single_option(
@@ -296,7 +329,8 @@ def prepare_qwen4(
     limit = input.max_tokens
     for value in (limit, chat_limit, max_output):
         if value is not None:
-            _bounded_integer("output limit", value, 1, 393216 if preview else 131072 if disabled else 262144)
+            ceiling = 393216 if preview else 131072 if disabled else 262144
+            _bounded_integer("output limit", value, 1, ceiling if known else _UNBOUNDED)
             if limit is not None and value != limit:
                 raise ValidationError("Qwen4 output limits must agree.")
     hosted = [tool for tool in (input.tools or {}).values() if is_hosted_tool_definition(tool)]
@@ -319,8 +353,14 @@ def prepare_qwen4(
         )
     if options.get("tool_stream") is True and not streaming:
         raise UnsupportedFeatureError("Qwen4 tool_stream requires streaming.")
+    # Qwen documents inline PDF data for Chat Completions only.
+    inline_pdf = any(
+        isinstance(part, FilePart) and _is_pdf(part) and part.url is None
+        for message in input.messages for part in message.parts
+    )
     needs_chat = (
         structured
+        or inline_pdf
         or "thinking_budget" in chat_reasoning
         or chat_limit is not None
         or "response_format" in options

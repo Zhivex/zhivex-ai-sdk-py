@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, TypeAlias, TypeVar
 from uuid import uuid4
 
-from .errors import AgentRunCancelled
+from .errors import AgentRunCancelled, ZhivexAIError
 from .skills import SkillArtifact
 from .types import (
     AnyToolDefinition,
@@ -293,7 +293,7 @@ class OutputGuardrail(Protocol):
     ) -> GuardrailResult | bool: ...
 
 
-class GuardrailTripwireTriggered(RuntimeError):
+class GuardrailTripwireTriggered(ZhivexAIError, RuntimeError):
     def __init__(
         self,
         *,

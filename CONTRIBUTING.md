@@ -26,7 +26,8 @@ Supported production imports come from `zhivex_ai`. If `zhivex_ai.__all__` chang
 
 - `src/zhivex_ai/api_stability.py`
 - contract tests
-- `STABILITY.md`
+- `STABILITY.md`, with `python scripts/generate_stability_docs.py`
+- a focused namespace for each Beta or Experimental export
 - `CHANGELOG.md`
 - user-facing docs/examples when behavior changes
 
@@ -40,9 +41,9 @@ Do not hand-edit the generated support matrix in `README.md` unless you are usin
 
 ## Examples And Docs
 
-Examples are product surface. Prefer offline deterministic examples for docs and tests. Live provider examples should clearly list required credentials and model IDs.
+Examples are product surface. Prefer offline deterministic examples for docs and tests. Live provider examples should clearly list required credentials and model IDs. `make example-models-check` rejects retired and deprecated catalog models in examples and documentation snippets.
 
-When changing user-visible behavior, update the relevant docs in the same change.
+When changing user-visible behavior, update the relevant docs in the same change. Keep `README.md` short, put longer recipes in `docs/guides/`, and put operational guidance in `docs/OPERATIONS.md`.
 
 ## Release Checks
 
@@ -64,4 +65,4 @@ ZHIVEX_SMOKE_PROVIDERS=openai make smoke
 
 ## Dependency compatibility update
 
-Development and CI use a reviewed uv lock with independent minimum/latest range tests. Realtime remains Experimental and its default websocket transport now requires `zhivex-ai-sdk[realtime]`; core/provider imports remain available without websockets. See [dependency compatibility](./docs/DEPENDENCY_COMPATIBILITY.md) for migration and update commands.
+Development and CI use a reviewed uv lock with independent minimum/latest range tests. Normalized realtime is Stable and its default websocket transport now requires `zhivex-ai-sdk[realtime]`; core/provider imports remain available without websockets. See [dependency compatibility](./docs/DEPENDENCY_COMPATIBILITY.md) for migration and update commands.

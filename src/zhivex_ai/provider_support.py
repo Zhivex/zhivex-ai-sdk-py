@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from .providers.base import ProviderBundle
 from .types import AgentCapabilities, NativeSupport, PortableProviderTier, PortableSupport, ProviderEvidenceStatus
+from .errors import _CompatValueError
 
 TIER_1_PROVIDERS = (
     "openai",
@@ -52,7 +53,7 @@ def build_provider_support_rows(
     unknown_certifications = certified - provider_names
     if unknown_certifications:
         formatted = ", ".join(sorted(unknown_certifications))
-        raise ValueError(f"Release certification references unknown provider(s): {formatted}.")
+        raise _CompatValueError(f"Release certification references unknown provider(s): {formatted}.")
     rows = [
         ProviderSupportRow(
             provider=bundle.name,
@@ -265,7 +266,7 @@ def replace_readme_support_matrix(markdown: str, rows: Iterable[ProviderSupportR
     begin = README_SUPPORT_MATRIX_BEGIN
     end = README_SUPPORT_MATRIX_END
     if begin not in markdown or end not in markdown:
-        raise ValueError("README support-matrix markers are missing.")
+        raise _CompatValueError("README support-matrix markers are missing.")
     start = markdown.index(begin)
     finish = markdown.index(end) + len(end)
     return markdown[:start] + render_provider_support_readme_block(rows) + markdown[finish:]

@@ -18,7 +18,7 @@ from .agent import (
     run_agent,
     stream_agent,
 )
-from .errors import ParseError, ValidationError
+from .errors import ParseError, ValidationError, _CompatRuntimeError
 from .messages import create_text_message
 from .protocols import (
     HostedAgentRunOptions,
@@ -227,9 +227,9 @@ def _usage(usage: TokenUsage | None) -> dict[str, JsonValue]:
     )
     return {
         "input_tokens": input_tokens,
-        "input_tokens_details": {"cached_tokens": 0},
+        "input_tokens_details": {"cached_tokens": (usage.cached_input_tokens if usage else 0) or 0},
         "output_tokens": output_tokens,
-        "output_tokens_details": {"reasoning_tokens": 0},
+        "output_tokens_details": {"reasoning_tokens": (usage.reasoning_tokens if usage else 0) or 0},
         "total_tokens": total_tokens,
     }
 
@@ -1159,7 +1159,7 @@ def create_responses_app(
     try:
         from fastapi import FastAPI  # type: ignore[import-not-found]
     except ImportError as error:
-        raise RuntimeError(
+        raise _CompatRuntimeError(
             'Responses hosting requires `pip install "zhivex-ai-sdk[api]"`.'
         ) from error
     effective_limits = limits or ProtocolLimits(
@@ -1217,7 +1217,7 @@ def create_agent_playground_app(
         from fastapi import FastAPI  # type: ignore[import-not-found]
         from fastapi.responses import HTMLResponse, JSONResponse  # type: ignore[import-not-found]
     except ImportError as error:
-        raise RuntimeError(
+        raise _CompatRuntimeError(
             'The playground requires `pip install "zhivex-ai-sdk[api]"`.'
         ) from error
     effective_limits = limits or ProtocolLimits(

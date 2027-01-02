@@ -46,6 +46,12 @@ jobs:
       - name: Check generated provider documentation
         run: uv run --no-sync python scripts/generate_support_matrix.py --check-docs
 
+      - name: Check generated stability documentation
+        run: uv run --no-sync python scripts/generate_stability_docs.py --check
+
+      - name: Check that examples use current models
+        run: uv run --no-sync python scripts/check_example_models.py
+
       - name: Run Ruff
         run: uv run --no-sync make PYTHON=python lint
 
