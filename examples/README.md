@@ -1,6 +1,6 @@
 # Examples
 
-For the [0.32.0 candidate](../docs/releases/0.32.0.md), run `audio/generate_speech.py` and then `TRANSCRIBE_PROVIDER=gemini python examples/audio/transcribe_audio.py` from the project root. Try `text/gemini_decisions.py` for Beta classification. The realtime example defaults to Live 1. Only select `GEMINI_LIVE_MODEL=gemini-live-duplex-1` for a billable session that sends silence during pauses. Set `GEMINI_LIVE_FRAME=photo.jpg` to send one JPEG frame.
+For the [0.32.0 release](../docs/releases/0.32.0.md), start with `agents/quickstart_offline.py`, which needs no API key. Run `audio/generate_speech.py` and then `TRANSCRIBE_PROVIDER=gemini python examples/audio/transcribe_audio.py` from the project root. Try `text/shared_decisions.py` or `text/gemini_decisions.py` for Beta classification. The realtime example defaults to Live 1. Only select `GEMINI_LIVE_MODEL=gemini-live-duplex-1` for a billable session that sends silence during pauses. Set `GEMINI_LIVE_FRAME=photo.jpg` to send one JPEG frame.
 
 This folder contains runnable Python examples for the core agent journey and the SDK's optional extensions. If you are new to the SDK, start with one portable agent; workflows, protocols, skills, and realtime are separate adoption choices.
 

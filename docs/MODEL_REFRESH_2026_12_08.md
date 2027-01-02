@@ -1,6 +1,6 @@
 # December model refresh
 
-See the [December 16 update](releases/0.32.0.md) for Carbon continuations, Vertex availability and current model migrations. This page records the earlier December 8 and 12 contracts.
+See the [0.32.0 release notes](releases/0.32.0.md) for Carbon continuations, Vertex availability and current model migrations. This page records the earlier December 8 and 12 contracts.
 
 ## GPT-6.3 Astra
 

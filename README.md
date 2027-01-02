@@ -10,7 +10,7 @@ Zhivex AI SDK for Python is an async-first runtime for building reliable agents 
 [Quickstart](./docs/QUICKSTART.md) · [Agent guide](./docs/AGENTS.md) ·
 [Python documentation](https://sdk.zhivex.ai/doc/python/getting-started)
 
-Version 0.32.0 is in preparation; see the [provider upgrade guide](docs/releases/0.32.0.md). The latest published release is [0.31.0](https://pypi.org/project/zhivex-ai-sdk/0.31.0/). **Before upgrading**, finish or reconcile in-flight retryable agent steps as described in the [upgrade guide](docs/releases/0.31.0.md#upgrading).
+Version 0.32.0 corrects agent history, approvals and streaming, normalizes results and token usage across providers, and adds coverage for new text, media and decision models. **Before upgrading**, read the [0.32.0 upgrade guide](docs/releases/0.32.0.md#upgrading). From versions earlier than 0.31.0, also finish or reconcile in-flight retryable agent steps as described in the [0.31.0 upgrade guide](docs/releases/0.31.0.md#upgrading).
 
 ## Quick Start
 

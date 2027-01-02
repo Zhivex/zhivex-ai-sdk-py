@@ -10,7 +10,7 @@ The Experimental [model-aware Bedrock routes](docs/providers/bedrock.md) have of
 
 The Beta [shared decisions contract](docs/DECISIONS.md) covers OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM with offline coverage only.
 
-The [0.32.0 candidate](docs/releases/0.32.0.md) adds model-specific offline coverage. Regional access, model permissions and live certification remain separate. Use Gemini Developer API TTS 3.8 ahead of the January 30, 2027 shutdown. Vertex has an independent lifecycle. The [December review](docs/MODEL_REFRESH_2026_12_16.md) records retirements and region-specific pricing. The new protected checks require Meta Standard `muse-spark-1.2`. Contributor was removed from the API on December 16.
+The [0.32.0 release](docs/releases/0.32.0.md) keeps the provider tiers and adds model-specific offline coverage, including the [media clients](docs/providers/media.md). Replace OpenAI `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` before January 6, 2027. Regional access, model permissions and live certification remain separate. Use Gemini Developer API TTS 3.8 ahead of the January 30, 2027 shutdown. Vertex has an independent lifecycle. The [December review](docs/MODEL_REFRESH_2026_12_16.md) records retirements and region-specific pricing. The new protected checks require Meta Standard `muse-spark-1.2`. Contributor was removed from the API on December 16.
 
 The [0.31.0 release](https://pypi.org/project/zhivex-ai-sdk/0.31.0/) keeps
 Python 3.11 as the minimum and preserves provider tiers. The

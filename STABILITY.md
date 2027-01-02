@@ -297,7 +297,7 @@ The [model-aware Bedrock routes](docs/providers/bedrock.md) stay Experimental wi
 
 The [shared decisions contract](docs/DECISIONS.md) is Beta and lives in `zhivex_ai.decisions`.
 
-The [0.32.0 candidate](docs/releases/0.32.0.md) preserves Stable exports. The catalog gains a `decisions` surface. Gemini Decisions, Duplex WebSocket integration and provider-hosted web tools are Beta. The existing realtime contract retains its stability level. Stable `ModelPricing` adds optional `next_pricing` and `for_date()`. Bundled rates remain Beta.
+The [0.32.0 release](docs/releases/0.32.0.md) preserves Stable exports and adds `ZhivexAIError`, `ProviderConnectionError` and `ProviderResponseError`. `zhivex_ai.model_profiles` and `zhivex_ai.experimental.media` are Beta. The catalog gains a `decisions` surface. Gemini Decisions, Duplex WebSocket integration and provider-hosted web tools are Beta. The existing realtime contract retains its stability level. Stable `ModelPricing` adds optional `next_pricing` and `for_date()`. Bundled rates remain Beta.
 
 The [0.31.0 release](docs/releases/0.31.0.md) preserves the Stable exports,
 workflow checkpoint schema and replay defaults. The live-agent redaction policy

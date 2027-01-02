@@ -1,5 +1,9 @@
 # Versioning
 
+## 0.32.0 compatibility
+
+The [0.32.0 release](docs/releases/0.32.0.md) keeps every Stable export and adds `ZhivexAIError`, `ProviderConnectionError` and `ProviderResponseError`. It corrects observable behavior in agent approvals and memory, stream failures, forced tool choice, structured output validation, finish reasons and token counts. These corrections ship in a minor release of the Beta line with [migration guidance](docs/releases/0.32.0.md#upgrading). `create_azure_openai(api_version=...)` is deprecated, and the removed Imagen route follows Google's retirement of those models. The sections below describe each change.
+
 `ModelPricing.per_minute`, `per_image` and `per_request` are optional trailing fields that default to `None`. Existing constructor calls and serialized records remain valid. A price may now carry only a unit rate, so `conservative_cost_per_1k_tokens()` can return `None` inside an active window. See [unit pricing](docs/MODEL_REFRESH_2027_01_01.md#unit-pricing).
 
 `ModelCatalogEntry.retirement_date` is an optional trailing field that defaults to `None`. Existing constructor calls and serialized records remain valid.
@@ -12,7 +16,7 @@ Vertex `<publisher>/<model>` IDs that used to reach the Gemini endpoint now foll
 
 The [shared decisions contract](docs/DECISIONS.md) is additive and Beta, and ships only in the new `zhivex_ai.decisions` namespace. The raw Gemini decisions client keeps its behavior.
 
-The [0.32.0 candidate](docs/releases/0.32.0.md) adds model profiles and the Beta catalog surface `decisions`. Consumers matching `ModelApiSurface` exhaustively should handle this value. Exact IDs can now trigger model-specific validation. Legacy model IDs remain distinct catalog records. The SDK catalog alias `gemini-flash-latest` now resolves to 3.8 on both hosts.
+The same release adds model profiles and the Beta catalog surface `decisions`. Consumers matching `ModelApiSurface` exhaustively should handle this value. Exact IDs can now trigger model-specific validation. Legacy model IDs remain distinct catalog records. The SDK catalog alias `gemini-flash-latest` now resolves to 3.8 on both hosts.
 
 `ModelPricing.next_pricing` is an optional trailing field. Existing single-window prices and serialized records remain valid. Use `for_date()` to get the active window. The original fields still describe the first window. A successor must use the same currency and start the day after the previous inclusive end date.
 
@@ -160,7 +164,7 @@ Optional `context_window_tokens`, `max_input_tokens` and `max_output_tokens` on 
 
 The local persistence and application-owned catalog cohorts are Stable from `0.24.0`. Existing imports and calls require no migration. Factory signatures and returned memory/checkpoint operations, run-state revision and claim semantics, and readability of previously supported SQLite data follow the Stable deprecation policy. Memory saves replace a session snapshot; callers serialize concurrent session updates. InMemory values are process-local and may share nested mutable objects; they are not durable snapshots.
 
-Corrections after `0.32.0` change what agent memory sends to the model without changing signatures or stored formats. Full history is sent until a summary is due, the recent window keeps tool calls with their results, and the default summary keeps the newest content once. Existing stored sessions need no migration. See [context window and summaries](./docs/agents/durable-state.md#context-window-and-summaries).
+Corrections in `0.32.0` change what agent memory sends to the model without changing signatures or stored formats. Full history is sent until a summary is due, the recent window keeps tool calls with their results, and the default summary keeps the newest content once. Existing stored sessions need no migration. See [context window and summaries](./docs/agents/durable-state.md#context-window-and-summaries).
 
 Catalog construction and lookup, metadata fields and literal values, identifier collision rejection, defensive copies, and `ModelPricing` units and date-window behavior now follow the Stable compatibility policy. Capability types are Stable schemas; provider discovery helpers and the default catalog content remain Beta. Catalog metadata changes do not certify a model or alter this compatibility contract.
 

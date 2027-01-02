@@ -19,6 +19,10 @@ Related documents:
 
 ## Unreleased
 
+## 0.32.0 — Unreleased
+
+See the [upgrade guidance](docs/releases/0.32.0.md#upgrading) before moving from 0.31.0.
+
 ### Added
 
 - Exported `ZhivexAIError`, the base class of SDK errors, from `zhivex_ai`.
@@ -39,19 +43,15 @@ Related documents:
 - UI message parsers accept `allowed_roles`, and UI message streams accept `error_mapper`.
 - `generate_text(...)` and `stream_text(...)` accept an optional `observer` and emit `zhivex.generate_text` and `zhivex.stream_text` spans.
 - `create_agent_trace_collector(...)` accepts `max_runs`, `max_events_per_run` and `run_id`, and reports `events_dropped`. `AgentTraceArtifact` records `tool_errors`.
-- Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants accept `reasoning.effort`.
 - Added Experimental [model-aware Bedrock support](docs/providers/bedrock.md): reasoning with replay, native structured output, strict tools and cache checkpoints for Claude, GPT, Kimi, Ergo and Nova 2; Responses and Chat Completions through `create_bedrock(api_mode=..., api_key=..., base_url=..., fetch=...)`; the Nova Sonic realtime protocol; and 16 catalog entries keyed by inference profile ID.
 - Added the Beta [shared decisions contract](docs/DECISIONS.md) in `zhivex_ai.decisions`: `create_decision_model` and `decide` answer predicate, choice and score questions on OpenAI, Gemini, Vertex, Qwen, Ollama and vLLM. The catalog gains five decision models.
-- `base_model` profiles send the declared ID on every Vertex route, including Claude, Muse, GPT, Grok and DeepSeek.
-- Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants check their documented locations.
-- `base_model` profiles also apply to the DeepSeek Responses route.
+- Added Beta normalized routes and 22 catalog entries for [third-party Vertex models](docs/providers/vertex-partner-models.md): Claude through the Anthropic adapter, Meta Muse and OpenAI GPT over stateless Responses with reasoning replay, and Grok and DeepSeek V4.1 over Chat Completions. Gemini `-cyber-permissive` variants accept `reasoning.effort` and check their documented locations.
 - Added the DeepSeek [Files API client](docs/MODEL_REFRESH_2027_01_01.md#adapter-corrections) at `provider.files()` and `FilePart(file_id=...)` input on `deepseek-flash`.
 - Qwen4 accepts PDF input. Claude Haiku 5.5 accepts `reasoning.effort="none"`. vLLM maps `reasoning.budget_tokens` to `thinking_token_budget`.
 - `create_anthropic(prefix_mismatch_behavior=...)` sets [Claude thinking block binding](docs/MODEL_REFRESH_2027_01_01.md#claude-thinking-block-binding) on portable and native models. The SDK adds the required beta header.
 - `create_gemini(store=...)` controls [Gemini request logging](docs/MODEL_REFRESH_2027_01_01.md#gemini-request-storage).
-- Beta [`zhivex_ai.model_profiles`](docs/MODEL_REFRESH_2027_01_01.md#declared-model-profiles): `with_model_profiles` and `ModelProfile` declare a base model, capabilities and limits per model or Azure deployment ID.
+- Beta [`zhivex_ai.model_profiles`](docs/MODEL_REFRESH_2027_01_01.md#declared-model-profiles): `with_model_profiles` and `ModelProfile` declare a base model, capabilities and limits per model or Azure deployment ID. A `base_model` sends the declared ID on every route, including third-party Vertex models and DeepSeek Responses, and scopes Bedrock reasoning replay to that ID.
 - [Profiles and catalog entries](docs/MODEL_REFRESH_2027_01_01.md#additional-text-profiles) for `gpt-6-cyber`, Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra`, and Vertex Gemini cyber models.
-- DeepSeek Responses accepts `FilePart` input: uploaded files as `input_file` and inline images as `input_image`.
 - `generate_speech` synthesizes with `gpt-realtime-2.1-mini` and other GPT Realtime models over the Realtime API, replacing the OpenAI TTS models that shut down on 2027-01-06. See the [media guide](docs/providers/media.md).
 - `gpt-transcribe` support and catalog entry, with `languages[]` and `keywords[]` encoding.
 - Beta `zhivex_ai.experimental.media` namespace with an OpenAI custom voices client and a normalized GPT-Live session.
@@ -59,13 +59,16 @@ Related documents:
 - Qwen Audio 3.x and 4 speech, transcription, streaming recognition, realtime and Live support through the DashScope APIs, with catalog entries. See the [media guide](docs/providers/media.md#qwen-media-beta).
 - Qwen `images()` and `videos()` clients for Qwen-Image, HappyWan and Wan 3.0, and the Beta `qwen_tasks()` client for asynchronous media tasks.
 - Meta `images()`, `videos()`, transcription and realtime support for Muse Image, Muse Video, Muse Voice Transcribe and Muse Realtime Voice, plus the Beta `meta_segmentation()` client. See the [media guide](docs/providers/media.md#meta-media-beta).
-- Opt-in DeepSeek Responses route through `create_deepseek(api_mode="responses")`, with native JSON Schema output, and a raw `responses()` client.
+- Opt-in DeepSeek Responses route through `create_deepseek(api_mode="responses")`, with native JSON Schema output, and a raw `responses()` client. Uploaded files are sent as `input_file` and inline images as `input_image`.
 - Beta `deepseek_tools()` client for DeepSeek Search, Fetch, OCR, ASR and TTS.
 - Gemini and Vertex live sessions accept video frames through the Beta `GeminiLiveSession.send_image()`. See the [media guide](docs/providers/media.md#gemini-and-vertex-media-beta).
 - `videos()` generates Gemini Omni video over the Interactions API on Gemini and Vertex.
 - Opt-in Interactions route for Gemini `generate_music()`, with multi-turn `lyria-4` editing through `previous_interaction_id`.
 - Beta Azure OpenAI `images()` client and a `gpt-image-2.6-sunburst` catalog entry.
 - Experimental OpenRouter image, video, music and transcription clients, and Ollama speech and transcription, with catalog entries.
+- Added [25 catalog routes](docs/releases/0.32.0.md), including Kimi K3.1 Pro and Highspeed, Claude Fable and Mythos 5.2, Azure GPT-6.2 and 6.3, GPT-6.1 Terra, GPT-Live 1.1 and GPT-Image 2.6.
+- Added Gemini Live 1, Beta Duplex WebSocket sessions, Transcribe 1 and Live Transcribe, Nano Banana 3, Omni 1.2, Lyria 4 and a native Decisions client. The Beta catalog accepts `decisions` as an API surface.
+- DeepSeek Flash can use native web search and URL reading. Provider metadata preserves citations and server calls.
 
 ### Changed
 
@@ -117,23 +120,22 @@ Related documents:
 - On GPT-6.2 and later, `system` is sent as a `developer` message in `input`, where it is eligible for prompt caching. Set `provider_options={"instructions": ...}` on a native model to keep top-level instructions.
 - Meta Muse tool loops use stateless Responses (`store=false`) so reasoning carries across turns. Use `provider_options={"api_mode": "chat"}` on a native model to keep Chat Completions. Meta Responses requests now ask for encrypted reasoning.
 - Gemini Generate Content requests send `store=false` by default, which overrides project-level logging. Pass `create_gemini(store=None)` to keep the project setting.
-- Profiled Azure GPT-6 deployments request `reasoning.encrypted_content`.
 - Published GPT-6 models reject `max_tokens` above 128,000. `gpt-6-cyber` rejects `api_mode="chat"`.
 - Azure `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6.1-terra` deployments reject undocumented reasoning efforts and request `reasoning.encrypted_content`.
 - `qwen-audio-3*` and later IDs passed to Qwen `speech_model()` and `transcription_model()` use their documented DashScope APIs. `qwen3-asr-flash` and `qwen3-tts-flash` now name their cataloged replacements.
 - Later Gemini media IDs, such as `gemini-live-2` or `gemini-transcribe-2`, inherit the contract of their family. Live-only IDs in those families now raise `UnsupportedFeatureError` on text routes.
 - `gemini-live-duplex-1` reports `vision=True`.
 - OpenRouter speech models outside `openai/*` and `google/lyria*` use `/audio/speech`, which defaults to PCM. Pass `response_format` in place of `provider_options["audio"]`.
+- [Reviewed 188 older catalog entries](docs/MODEL_REFRESH_2026_12_16.md). Updated retirements and migration targets per host. Added Vertex Live 3.8 and both current Vertex Transcribe IDs. The catalog alias `gemini-flash-latest` selects 3.8.
+- Added optional `ModelPricing.next_pricing` and `for_date()`. The gateway follows the January 1 Gemini Flash rates and reports the active pricing window.
+- Switched the protected Meta smoke tests to Standard `muse-spark-1.2` after Meta removed Contributor. All five operations remain required.
 
 ### Fixed
 
-- Corrected the Gemini TTS migration deadline to January 30, 2027, updated documentation portal links, and replaced outdated model IDs in examples.
+- Updated documentation portal links, and replaced outdated model IDs in examples.
 - `observer=` on `generate_object(...)` and `stream_object(...)` opens a `zhivex.generate_object` or `zhivex.stream_object` span that fails on JSON parsing and schema validation errors.
 - `to_ui_message_stream(...)` emits an error chunk when a `stream_object(...)` result fails JSON parsing or schema validation.
 - Middleware now treats a stream that ends without a finish event as a `ParseError` failure, so telemetry reports `generate-error` and the circuit breaker counts it. The cache middleware also skips results with `finish_reason="error"`.
-- Gateway stream timeouts count Claude 5.6 output that the adapter holds until the stop reason is known.
-- Claude 5.6 streams keep hidden structured-output text blocks in the same form as `generate(...)`, so redaction policies cover them.
-- `to_sse_stream(...)` reports `retryable` for `ProviderConnectionError` and `ProviderResponseError` and names the public class of private error subclasses.
 - Gateway structured output calls now record refusals and content filters as `provider_refusal`, and `stream_object(...)` falls back on them when `fallback_on_refusal=True`.
 - Updated the development-only `docutils` lock entry from 0.23 to 0.23.2 to fix CVE-2026-144963 and CVE-2026-144966 and restore `make security-check`.
 - Apps from `create_responses_app` and `create_agent_playground_app` now report the installed SDK version in their OpenAPI document instead of a fixed `0.25.0`.
@@ -162,7 +164,6 @@ Related documents:
 - `collect_ui_message(...)` returns the latest assistant message of the turn when the last step ended with tool results.
 - OTel spans export `gen_ai.response.finish_reasons`.
 - `summarize_agent_trace(...)` reports tool errors for trace artifacts.
-- Bedrock reasoning replay is scoped to the declared ID when a `base_model` profile is set.
 - DeepSeek keeps thinking enabled with `tool_choice="auto"` or `"none"`. Only required and named tool choice disable it.
 - `gemini-4-hydrogen` follows long-decode continuations on Gemini and Vertex, up to 1,048,576 output tokens.
 - vLLM realtime sends the `session.update` and commit sequence the server expects and completes a response on `transcription.done`.
@@ -173,6 +174,8 @@ Related documents:
 - Anthropic `thinking.block_binding` combines with `reasoning=`. Replayed tool blocks keep `server_name` and non-default `caller`.
 - Gemini and Vertex models without a profile no longer drop `provider_options["generationConfig"]`.
 - `realtime_model("gpt-live-*")` connects to `/live/sessions` instead of the Realtime endpoint.
+- Enabled Vertex Carbon, including foreground continuations on both Google APIs. Kimi K3.1 now uses K3 reasoning and schema validation. Image responses preserve the requested media type when the response omits it.
+- Changed the Gemini speech example to 3.8 TTS and marked older Google and Kimi entries with migration targets.
 
 ### Deprecated
 
@@ -181,25 +184,6 @@ Related documents:
 ### Removed
 
 - The Imagen `predict` route in Gemini and Vertex `images()`. Google retired these models, and `imagen-*` IDs now raise `UnsupportedFeatureError`.
-
-## 0.32.0 — 2026-12-16
-
-### Changed
-
-- [Reviewed 188 older catalog entries](docs/MODEL_REFRESH_2026_12_16.md). Updated retirements and migration targets per host. Added Vertex Live 3.8 and both current Vertex Transcribe IDs. The catalog alias `gemini-flash-latest` selects 3.8.
-- Added optional `ModelPricing.next_pricing` and `for_date()`. The gateway follows the January 1 Gemini Flash rates and reports the active pricing window.
-- Switched the protected Meta smoke tests to Standard `muse-spark-1.2` after Meta removed Contributor. All five operations remain required.
-
-### Added
-
-- Added [25 catalog routes](docs/releases/0.32.0.md), including Kimi K3.1 Pro and Highspeed, Claude Fable and Mythos 5.2, Azure GPT-6.2 and 6.3, GPT-6.1 Terra, GPT-Live 1.1 and GPT-Image 2.6.
-- Added Gemini Live 1, Beta Duplex WebSocket sessions, Transcribe 1 and Live Transcribe, Nano Banana 3, Omni 1.2, Lyria 4 and a native Decisions client. The Beta catalog accepts `decisions` as an API surface.
-- DeepSeek Flash can use native web search and URL reading. Provider metadata preserves citations and server calls.
-
-### Fixed
-
-- Enabled Vertex Carbon, including foreground continuations on both Google APIs. Kimi K3.1 now uses K3 reasoning and schema validation. Image responses preserve the requested media type when the response omits it.
-- Changed the Gemini speech example to 3.8 TTS and marked older Google and Kimi entries with migration targets.
 
 ## 0.31.0 — 2026-12-16
 

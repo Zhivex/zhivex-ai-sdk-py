@@ -1,12 +1,12 @@
 # Release And Model Highlights
 
-Version 0.32.0 is in preparation. The [provider upgrade guide](../releases/0.32.0.md) covers Vertex Carbon, Kimi K3.1, Claude 5.2, Azure GPT-6.2/6.3, Terra, DeepSeek web tools and new media routes. For Gemini Developer API speech, migrate to `gemini-3.8-flash-tts` before January 30, 2027. The [Decisions example](../../examples/text/gemini_decisions.py) and [Live and Duplex example](../../examples/realtime/gemini_realtime.py) use Beta provider features.
+Version 0.32.0 corrects agent history, approvals and streaming, normalizes finish reasons, errors and token usage, and keeps reasoning across turns. It adds declared model profiles, shared decisions, third-party Vertex models, model-aware Bedrock and new media clients. **Before upgrading**, read the [0.32.0 upgrade guide](../releases/0.32.0.md#upgrading). The [release notes](../releases/0.32.0.md) also cover Vertex Carbon, Kimi K3.1, Claude 5.2, Azure GPT-6.2/6.3, Terra, DeepSeek web tools and new media routes. For Gemini Developer API speech, migrate to `gemini-3.8-flash-tts` before January 30, 2027. The [Decisions example](../../examples/text/gemini_decisions.py) and [Live and Duplex example](../../examples/realtime/gemini_realtime.py) use Beta provider features.
 
 Version 0.31.0 was published on [PyPI](https://pypi.org/project/zhivex-ai-sdk/0.31.0/)
 on 2026-12-16 (UTC). It adds optional gateway replay limits and fixes
 live-agent redaction, approval recovery and workflow retry keys.
 
-**Before upgrading**, finish or reconcile in-flight retryable agent steps.
+**Before upgrading from an earlier version**, finish or reconcile in-flight retryable agent steps.
 See the [upgrade guide](../releases/0.31.0.md#upgrading) and
 [verified distribution hashes](../releases/0.31.0.md#verification-and-publication).
 
