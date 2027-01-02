@@ -81,6 +81,8 @@ Map SDK errors consistently at the API boundary. The examples in this repository
 | `ToolExecutionOutcomeUnknown` | manual/idempotency reconciliation before retry | application-defined |
 | any unexpected exception | internal failure | `500` |
 
+Every SDK error derives from `ZhivexAIError`. Agent limit, tool and evaluation argument failures also remain `RuntimeError` or `ValueError` instances; map them explicitly when an endpoint expects them, because they otherwise fall through to the unexpected-exception case.
+
 `examples/integrations/fastapi_chat_api.py` shows the `ProviderConnectionError` and `ProviderResponseError` mapping.
 
 This keeps the public API stable even when upstream providers return provider-specific response shapes or status codes.

@@ -22,7 +22,7 @@ from .agent import (
     stream_agent,
 )
 from .agent_state import cancel_agent_run
-from .errors import ParseError, ValidationError
+from .errors import ParseError, ValidationError, _CompatRuntimeError, _CompatValueError
 from .transport import HTTPResponse
 from .types import JsonValue
 
@@ -80,7 +80,7 @@ class ProtocolLimits:
         ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-                raise ValueError(f"ProtocolLimits.{name} must be a positive integer.")
+                raise _CompatValueError(f"ProtocolLimits.{name} must be a positive integer.")
 
 
 ProtocolRunOptionsResolver = Callable[
@@ -814,7 +814,7 @@ async def stream_agent_ag_ui(
                     },
                 ).to_dict()
             elif isinstance(event, AgentErrorEvent):
-                raise event.error or RuntimeError("Agent stream failed.")
+                raise event.error or _CompatRuntimeError("Agent stream failed.")
             elif isinstance(event, AgentFinishEvent):
                 continue
         run_result = await stream.collect()
@@ -870,7 +870,7 @@ def to_ag_ui_sse_response(source: AsyncIterable[dict[str, Any]]) -> HTTPResponse
         )
         from ag_ui.encoder import EventEncoder  # type: ignore[import-not-found]
     except ImportError as error:
-        raise RuntimeError(
+        raise _CompatRuntimeError(
             'AG-UI encoding requires `pip install "zhivex-ai-sdk[ag-ui]"`.'
         ) from error
 
@@ -968,7 +968,7 @@ def create_a2a_app(
         from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
         from google.protobuf.json_format import MessageToDict, ParseDict  # type: ignore[import-untyped]
     except ImportError as error:
-        raise RuntimeError(
+        raise _CompatRuntimeError(
             'A2A hosting requires `pip install "zhivex-ai-sdk[a2a]"`.'
         ) from error
 
@@ -1018,7 +1018,7 @@ def create_a2a_app(
                 public_message = await _map_protocol_error(
                     error, invocation, executor.error_mapper
                 )
-                raise RuntimeError(public_message) from None
+                raise _CompatRuntimeError(public_message) from None
             finally:
                 executor._active_tasks.pop(task.id, None)
             await updater.add_artifact(

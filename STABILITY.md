@@ -50,12 +50,12 @@ Every Beta and Experimental root export has a focused namespace. Existing top-le
 These APIs are the supported public contract for application code and production integrations.
 
 <!-- BEGIN GENERATED STABLE EXPORTS -->
-279 root exports are Stable.
+280 root exports are Stable.
 
 ### Core
 
 - agent: `Agent`, `AgentCheckpoint`, `AgentChildRun`, `AgentContext`, `AgentHandoff`, `AgentHooks`, `AgentMiddleware`, `AgentMiddlewareNext`, `AgentObserver`, `AgentRegistry`, `AgentReplayEvent`, `AgentReplayResult`, `AgentRunRequest`, `AgentRunResult`, `AgentRunSnapshot`, `AgentRunState`, `AgentRunStatus`, `AgentRunStep`, `AgentRunStore`, `AgentRunTreeCancellationResult`, `AgentRuntime`, `AgentSession`, `AgentSkillActivatedEvent`, `AgentSkillSkippedEvent`, `AgentStreamResult`, `AgentToolApprovalEvent`, `AgentTrace`, `ApprovalDecision`, `DynamicInstructions`, `PendingApproval`, `PostgresAgentRunStore`, `ToolApprovalRequest`, `ToolRegistry`, `agent_run_state_from_json`, `agent_run_state_to_json`, `cancel_agent_run`, `cancel_agent_run_tree`, `clear_agent_session_skills`, `create_agent_run_snapshot`, `create_agent_session`, `create_mcp_tool_registry`, `create_postgres_agent_memory_store`, `create_postgres_agent_run_store`, `create_postgres_checkpoint_store`, `deserialize_agent_run_state`, `discover_mcp_tools`, `get_agent_session_skills`, `get_pending_agent_approvals`, `handoff_to`, `load_agent_session`, `mcp_http_server`, `mcp_stdio_server`, `replay_agent_run`, `resume_agent`, `resume_agent_run`, `run_agent`, `serialize_agent_run_state`, `set_agent_session_skills`, `stream_agent`
-- errors: `AgentEventDeliveryError`, `AgentRunCancelled`, `ConfigurationError`, `ProviderConnectionError`, `ProviderHTTPError`, `ProviderResponseError`, `ToolExecutionOutcomeUnknown`, `UnsupportedFeatureError`, `ValidationError`
+- errors: `AgentEventDeliveryError`, `AgentRunCancelled`, `ConfigurationError`, `ProviderConnectionError`, `ProviderHTTPError`, `ProviderResponseError`, `ToolExecutionOutcomeUnknown`, `UnsupportedFeatureError`, `ValidationError`, `ZhivexAIError`
 - foundation: `embed`, `embed_content`, `embed_content_many`, `embed_many`, `generate_grounded_text`, `generate_object`, `generate_text`, `stream_object`, `stream_text`
 - gateway: `GatewayAttempt`, `GatewayConfig`, `GatewayError`, `GatewayImageAttachment`, `GatewayMessage`, `GatewayModelTarget`, `GatewayObjectResponse`, `GatewayResponse`, `create_gateway`
 - messages: `tool`
@@ -319,3 +319,7 @@ remain Beta. Upstream model availability and SDK integration/release certificati
 are separate; see the [Vertex release scope](docs/providers/vertex-readiness-audit.md).
 
 The Stable catalog types accept optional combined context, input and output token limits and cache-write pricing. The December entries carry offline contract evidence for the operations in the [model refresh](docs/MODEL_REFRESH_2026_12_08.md).
+
+## SDK base error
+
+`ZhivexAIError` joins the Stable core errors as the base class of SDK errors. See [VERSIONING.md](./VERSIONING.md#sdk-base-error) for the failures that now derive from it.

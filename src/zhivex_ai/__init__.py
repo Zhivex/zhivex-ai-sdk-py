@@ -395,6 +395,8 @@ _MODULE_EXPORTS = {
         "ProviderConnectionError",
         "ProviderHTTPError",
         "ProviderResponseError",
+    "ZhivexAIError",
+        "ZhivexAIError",
         "ToolExecutionOutcomeUnknown",
         "UnsupportedFeatureError",
         "ValidationError",

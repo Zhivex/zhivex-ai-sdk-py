@@ -40,6 +40,34 @@ class _CompatValidationError(ValidationError, ValueError):
     """Validation error for call sites that historically raised ``ValueError``."""
 
 
+def _rebuild_compat_error(kind: str, args: tuple[Any, ...]) -> Exception:
+    return (_CompatRuntimeError if kind == "RuntimeError" else _CompatValueError)(*args)
+
+
+class _CompatRuntimeError(ZhivexAIError, RuntimeError):
+    """SDK error for call sites that historically raised ``RuntimeError``.
+
+    It derives from the base SDK error so that handlers for specific SDK
+    errors keep their behavior. The reported class name stays ``RuntimeError``
+    in error codes, telemetry and stream payloads.
+    """
+
+    def __reduce__(self) -> Any:
+        return (_rebuild_compat_error, ("RuntimeError", self.args), self.__dict__)
+
+
+class _CompatValueError(ZhivexAIError, ValueError):
+    """SDK error for call sites that historically raised ``ValueError``."""
+
+    def __reduce__(self) -> Any:
+        return (_rebuild_compat_error, ("ValueError", self.args), self.__dict__)
+
+
+for _compat, _builtin in ((_CompatRuntimeError, RuntimeError), (_CompatValueError, ValueError)):
+    _compat.__name__ = _compat.__qualname__ = _builtin.__name__
+del _compat, _builtin
+
+
 class WorkflowConflictError(ValidationError):
     """Raised when concurrent workflow state cannot be committed safely."""
 

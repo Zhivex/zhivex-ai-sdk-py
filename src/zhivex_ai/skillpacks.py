@@ -17,7 +17,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from .errors import ValidationError
+from .errors import ValidationError, _CompatRuntimeError
 from .skills import (
     InstalledSkill,
     SkillArtifact,
@@ -580,14 +580,14 @@ def _validate_skill_dependencies(definition: SkillDefinition) -> None:
         if dependency.type == "python":
             import_name = dependency.import_name or dependency.value.replace("-", "_")
             if importlib.util.find_spec(import_name) is None:
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     f'Skill "{definition.name}" requires Python package "{dependency.value}". '
                     f"Install it first, for example with `pip install {dependency.value}`."
                 )
             continue
         if dependency.type == "binary":
             if shutil.which(dependency.value) is None:
-                raise RuntimeError(f'Skill "{definition.name}" requires binary "{dependency.value}" to be installed.')
+                raise _CompatRuntimeError(f'Skill "{definition.name}" requires binary "{dependency.value}" to be installed.')
 
 
 def _validate_path_permissions(definition: SkillDefinition, payload: dict[str, Any], *, project_root: Path) -> None:
@@ -717,7 +717,7 @@ class _network_policy:
         }
 
         def _deny(*args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("Network access is disabled for this skill runtime.")
+            raise _CompatRuntimeError("Network access is disabled for this skill runtime.")
 
         socket.socket = _deny  # type: ignore[assignment,misc]
         socket.create_connection = _deny  # type: ignore[assignment]

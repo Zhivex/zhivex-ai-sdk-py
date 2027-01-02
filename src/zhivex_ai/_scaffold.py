@@ -7,18 +7,19 @@ import re
 import shutil
 from importlib.resources import files
 from pathlib import Path
+from .errors import _CompatValueError
 
 
 def create_project(name: str, *, backend: str, sdk_version: str) -> Path:
     # Only a new immediate child of the caller's directory is accepted.
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", name):
-        raise ValueError(
+        raise _CompatValueError(
             "Project name must be a single directory name (letters, digits, - or _)."
         )
     if backend not in {"sqlite", "postgres"}:
-        raise ValueError("Unknown storage backend.")
+        raise _CompatValueError("Unknown storage backend.")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[a-z0-9.]+)?", sdk_version):
-        raise ValueError("Unsupported package version.")
+        raise _CompatValueError("Unsupported package version.")
     destination = Path.cwd() / name
     destination.mkdir(mode=0o700)  # fails for existing directories and symlinks
     try:

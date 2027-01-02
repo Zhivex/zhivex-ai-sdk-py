@@ -214,6 +214,7 @@ from .errors import (
     AgentRunCancelled,
     ToolExecutionSuspended,
     ValidationError,
+    _CompatRuntimeError,
 )
 from .agent_state import (
     AgentRunState,
@@ -890,12 +891,12 @@ class AgentRuntime:
                     try:
                         remaining_seconds = run_budget.remaining_seconds()
                     except TimeoutError as error:
-                        raise RuntimeError("Agent run exceeded max wall time.") from error
+                        raise _CompatRuntimeError("Agent run exceeded max wall time.") from error
                     try:
                         async with asyncio.timeout(remaining_seconds):
                             segment_result = await run_segment()
                     except TimeoutError as error:
-                        raise RuntimeError("Agent run exceeded max wall time.") from error
+                        raise _CompatRuntimeError("Agent run exceeded max wall time.") from error
                 await _raise_if_agent_run_cancelled(
                     run_store=agent.run_store,
                     run_id=run_id,
@@ -991,7 +992,7 @@ class AgentRuntime:
                     },
                 )
                 if current_agent.run_limits.max_handoffs is not None and trace.handoff_count > current_agent.run_limits.max_handoffs:
-                    handoff_error = RuntimeError(
+                    handoff_error = _CompatRuntimeError(
                         f'Agent exceeded max handoffs ({current_agent.run_limits.max_handoffs}).'
                     )
                     self._finish_span(handoff_span, error=handoff_error)
@@ -1005,7 +1006,7 @@ class AgentRuntime:
                             reason="Unknown handoff target.",
                         )
                     )
-                    handoff_error = RuntimeError(f'Unknown handoff target "{handoff.target_agent}".')
+                    handoff_error = _CompatRuntimeError(f'Unknown handoff target "{handoff.target_agent}".')
                     self._finish_span(handoff_span, error=handoff_error)
                     raise handoff_error
                 self._finish_span(
@@ -1502,7 +1503,7 @@ class AgentRuntime:
             approval: _ProviderManagedApproval,
         ) -> ModelMessage:
             if agent.approval_policy is None:
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     "Provider-managed approvals require an approval_policy on the agent."
                 )
             trace.approval_count += 1
@@ -1556,7 +1557,7 @@ class AgentRuntime:
             emitted_live_tool_events = False
             while True:
                 if remaining_steps is not None and remaining_steps <= 0:
-                    raise RuntimeError("Agent run exceeded max steps while handling provider-managed approvals.")
+                    raise _CompatRuntimeError("Agent run exceeded max steps while handling provider-managed approvals.")
                 pending_provider_responses: list[ModelMessage] = []
                 handled_provider_approvals: set[str] = set()
                 handled_provider_tool_events: set[str] = set()
@@ -1942,11 +1943,11 @@ class AgentRuntime:
                     cancellation_token=context.cancellation_token,
                 )
                 if agent.run_limits.max_wall_time_ms is not None and (time.monotonic() - tools_started) * 1000 > agent.run_limits.max_wall_time_ms:
-                    raise RuntimeError("Agent run exceeded max wall time.")
+                    raise _CompatRuntimeError("Agent run exceeded max wall time.")
 
                 trace.tool_call_count += 1
                 if tool_limit is not None and trace.tool_call_count > tool_limit:
-                    raise RuntimeError(f'Agent exceeded max tool calls ({tool_limit}).')
+                    raise _CompatRuntimeError(f'Agent exceeded max tool calls ({tool_limit}).')
 
                 tool_context = ToolExecutionContext(
                     tool_name=_tool_name,
@@ -2007,7 +2008,7 @@ class AgentRuntime:
                     _definition.requires_approval is None and agent.approval_policy is not None
                 ):
                     if approval_required and agent.approval_policy is None:
-                        raise RuntimeError(
+                        raise _CompatRuntimeError(
                             f'Tool "{_tool_name}" requires an approval_policy on the agent.'
                         )
                     trace.approval_count += 1
@@ -2056,7 +2057,7 @@ class AgentRuntime:
                         ),
                     )
                 if not decision.approved:
-                    raise RuntimeError(decision.reason or f'Tool "{_tool_name}" denied by approval policy.')
+                    raise _CompatRuntimeError(decision.reason or f'Tool "{_tool_name}" denied by approval policy.')
 
                 span = self._start_span(
                     "zhivex.agent.tool",
@@ -2372,7 +2373,7 @@ async def run_agent_group(
             index = indexed_tasks[task]
             outputs[index] = AgentGroupMemberResult(
                 name=members[index].name,
-                error=RuntimeError(f'Cancelled because agent group member "{failed_member}" failed fast.'),
+                error=_CompatRuntimeError(f'Cancelled because agent group member "{failed_member}" failed fast.'),
             )
 
     return AgentGroupRunResult(
@@ -2705,7 +2706,7 @@ def resume_agent_run(
                 hooks=approval_hooks,
             )
             if approval_options is not None and approval_options.stop_on_error and approval_result.is_error:
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     f'Tool "{approval_result.tool_name}" failed: '
                     f'{approval_result.error.message if approval_result.error else "Unknown tool error."}'
                 )

@@ -8,7 +8,7 @@ from ._tracing import event_run_id
 from .agent_evaluation import AgentRunSnapshot, create_agent_run_snapshot, replay_agent_run
 from .agent_state import AgentRunState, AgentRunStore
 from .catalog import ModelCatalog
-from .errors import ValidationError
+from .errors import ValidationError, _CompatRuntimeError, _CompatValueError
 from .types import TokenUsage
 
 
@@ -81,7 +81,7 @@ def create_otel_agent_observer(*, tracer_name: str = "zhivex_ai.agent", version:
     try:
         from opentelemetry import trace  # type: ignore[import-not-found]
     except Exception as error:
-        raise RuntimeError("OpenTelemetry is not installed. Install opentelemetry-api/sdk to use OTEL observability.") from error
+        raise _CompatRuntimeError("OpenTelemetry is not installed. Install opentelemetry-api/sdk to use OTEL observability.") from error
     tracer = trace.get_tracer(tracer_name, version)
     return OTelAgentObserver(tracer)
 
@@ -412,7 +412,7 @@ def summarize_agent_trace(state_or_trace: AgentRunState | AgentTraceArtifact, *,
 async def create_agent_run_tree_snapshot(store: AgentRunStore, run_id: str) -> AgentRunTreeSnapshot:
     root_state = await store.load(run_id)
     if root_state is None:
-        raise ValueError(f'Agent run "{run_id}" was not found.')
+        raise _CompatValueError(f'Agent run "{run_id}" was not found.')
 
     async def build(state: AgentRunState) -> AgentRunTreeNode:
         children = [await build(child) for child in await store.find_by_parent_run_id(state.run_id)]
@@ -436,7 +436,7 @@ async def create_agent_run_tree_snapshot(store: AgentRunStore, run_id: str) -> A
 async def create_hierarchical_agent_trace(store: AgentRunStore, run_id: str) -> HierarchicalAgentTrace:
     root_state = await store.load(run_id)
     if root_state is None:
-        raise ValueError(f'Agent run "{run_id}" was not found.')
+        raise _CompatValueError(f'Agent run "{run_id}" was not found.')
 
     async def build(state: AgentRunState) -> HierarchicalAgentTraceNode:
         children = [await build(child) for child in await store.find_by_parent_run_id(state.run_id)]

@@ -21,6 +21,7 @@ Related documents:
 
 ### Added
 
+- Exported `ZhivexAIError`, the base class of SDK errors, from `zhivex_ai`.
 - Added an offline quickstart, `examples/agents/quickstart_offline.py`, and a CI check that rejects retired or deprecated models in examples.
 - Added `zhivex_ai.beta` namespaces for the Beta root exports that had no focused import path. Root imports keep working. `STABILITY.md` export lists are now generated from `src/zhivex_ai/api_stability.py`.
 - Added a weekly [catalog drift check](docs/providers/catalog-refresh.md#upstream-drift-checks) that compares the catalog with OpenRouter, the Anthropic Models API and the TypeScript SDK catalog.
@@ -68,6 +69,7 @@ Related documents:
 
 ### Changed
 
+- Agent, tool, evaluation, skill, protocol and CLI failures that raised `RuntimeError` or `ValueError` now also derive from `ZhivexAIError`, as do guardrail tripwire errors. Existing handlers, messages, error codes and retry behavior are unchanged.
 - Shortened `README.md` and moved longer recipes to `docs/guides/`. [docs/OPERATIONS.md](docs/OPERATIONS.md) now consolidates `PRODUCTION_APIS.md` and `docs/PRODUCTION.md`, which link to it.
 - Retired `kimi-k2`, `kimi-k2.5` and `moonshot-v1-*` and deprecated Gemini `gemini-3.1-flash-image` in favor of `gemini-nano-banana-3`. Gateways using the default catalog skip the retired Kimi IDs and now have costs for more routes, including `gpt-6-astra`, Kimi K3 and DeepSeek.
 - The gateway retries streams that end without a terminal event before any output is committed, matching dropped connections, and records them as `transport_error`.

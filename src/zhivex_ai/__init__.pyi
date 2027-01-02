@@ -206,6 +206,7 @@ from .errors import (
     WorkflowInterruptError as WorkflowInterruptError,
     WorkflowLeaseLostError as WorkflowLeaseLostError,
     WorkflowRunNotFoundError as WorkflowRunNotFoundError,
+    ZhivexAIError as ZhivexAIError,
 )
 
 from .gateway import (

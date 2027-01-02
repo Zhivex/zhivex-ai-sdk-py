@@ -112,6 +112,7 @@ The SDK portal hosts a [getting-started guide](https://sdk.zhivex.ai/doc/python/
 
 - `Agent`, `run_agent()`, and `stream_agent()` with typed dependencies and outputs
 - `generate_text()`, `stream_text()`, `generate_object()`, `stream_object()`, embeddings, and grounded text
+- One `ZhivexAIError` base class for SDK errors
 - Gateway fallback, transport helpers, model catalog helpers, and observability hooks
 - Stable realtime/live voice sessions plus `stream_live_agent()` under `zhivex_ai.live`, with durable approval suspension, idempotency, middleware, tool timeouts, and cancellation for voice-first agents
 - A beta skill-package layer with the `zhivex-skills` CLI

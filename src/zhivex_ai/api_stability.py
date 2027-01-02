@@ -95,6 +95,7 @@ _CORE_STABLE_EXPORTS = frozenset(
         "ToolExecutionOutcomeUnknown",
         "UnsupportedFeatureError",
         "ValidationError",
+        "ZhivexAIError",
         # foundation
         "embed",
         "embed_content",

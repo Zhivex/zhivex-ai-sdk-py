@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ._sse import mark_truncated
-from .errors import ParseError, ValidationError, ZhivexAIError
+from .errors import ParseError, ValidationError, ZhivexAIError, _CompatRuntimeError
 from .messages import get_text_from_parts, result_messages
 from .types import (
     CodeExecutionResultPart,
@@ -91,7 +91,7 @@ async def _run_chain(
     async def run(position: int) -> GenerateResult:
         nonlocal index
         if position <= index:
-            raise RuntimeError("Language model middleware called next() multiple times.")
+            raise _CompatRuntimeError("Language model middleware called next() multiple times.")
         index = position
         if position >= len(middlewares):
             return await terminal()

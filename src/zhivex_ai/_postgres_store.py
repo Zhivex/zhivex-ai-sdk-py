@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Self
 
-from .errors import ValidationError
+from .errors import ValidationError, _CompatRuntimeError
 
 
 class _ConnectionLease:
@@ -64,12 +64,12 @@ class PostgresStoreBackend:
     async def _get_pool(self) -> Any:
         async with self._pool_lock:
             if self._closed:
-                raise RuntimeError("Postgres store is closed.")
+                raise _CompatRuntimeError("Postgres store is closed.")
             if self._pool is None:
                 try:
                     import asyncpg  # type: ignore[import-not-found,import-untyped]
                 except ImportError as error:
-                    raise RuntimeError(
+                    raise _CompatRuntimeError(
                         'Postgres support requires the optional dependency "asyncpg".'
                     ) from error
                 self._pool = await asyncpg.create_pool(

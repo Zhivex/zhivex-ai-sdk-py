@@ -4,6 +4,7 @@ import builtins
 from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, Protocol, TypeAlias, TypeVar
+from .errors import ZhivexAIError, _CompatRuntimeError
 
 JsonPrimitive = str | int | float | bool | None
 JsonValue = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
@@ -1373,7 +1374,7 @@ class ToolExecutionContext(Generic[ToolContextDepsT]):
             raise_if_cancelled()
             return
         if self.cancellation_requested:
-            raise RuntimeError("Tool execution was cancelled.")
+            raise _CompatRuntimeError("Tool execution was cancelled.")
 
 
 ToolGuardrailStage = Literal["input", "output"]
@@ -1417,7 +1418,7 @@ class ToolOutputGuardrail(Protocol):
     ) -> ToolGuardrailResult | bool | None | Awaitable[ToolGuardrailResult | bool | None]: ...
 
 
-class ToolGuardrailTripwireTriggered(RuntimeError):
+class ToolGuardrailTripwireTriggered(ZhivexAIError, RuntimeError):
     def __init__(
         self,
         *,

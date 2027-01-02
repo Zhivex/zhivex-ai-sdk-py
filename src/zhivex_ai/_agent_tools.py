@@ -20,7 +20,7 @@ from ._serde import (
     serialize_tool_definition,
     serialize_tool_execution_context,
 )
-from .errors import ProviderHTTPError, ValidationError
+from .errors import ProviderHTTPError, ValidationError, _CompatRuntimeError
 from .messages import is_callable_tool_definition
 from .types import (
     AnyToolDefinition,
@@ -154,11 +154,11 @@ class LocalToolRuntime:
         self, definition: AnyToolDefinition, input: Any, context: ToolExecutionContext
     ) -> Any:
         if not is_callable_tool_definition(definition):
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Tool "{definition.name}" is provider-managed and cannot run in the local tool runtime.'
             )
         if definition.execute is None:
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Tool "{definition.name}" does not define a local executor.'
             )
         return await _invoke_tool_callable_async(definition.execute, input, context)
@@ -174,7 +174,7 @@ class UnsupportedToolRuntime:
     async def execute(
         self, definition: AnyToolDefinition, input: Any, context: ToolExecutionContext
     ) -> Any:
-        raise RuntimeError(
+        raise _CompatRuntimeError(
             f'Tool "{definition.name}" uses source "{self._source}", but no runtime is configured for that source.'
         )
 
@@ -190,12 +190,12 @@ class HTTPRemoteToolRuntime:
         self, definition: AnyToolDefinition, input: Any, context: ToolExecutionContext
     ) -> Any:
         if not is_callable_tool_definition(definition):
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Tool "{definition.name}" is provider-managed and cannot run in the remote tool runtime.'
             )
         config: RemoteHTTPToolConfig | None = definition.remote_config
         if config is None:
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Tool "{definition.name}" does not define a remote_config.'
             )
         response = await self._fetch(
@@ -217,18 +217,18 @@ class HTTPRemoteToolRuntime:
             )
         payload = await response.json()
         if not isinstance(payload, dict):
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Remote tool "{definition.name}" returned a non-object payload.'
             )
         if isinstance(payload.get("error"), dict):
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 str(
                     payload["error"].get("message")
                     or f'Remote tool "{definition.name}" failed.'
                 )
             )
         if "output" not in payload:
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Remote tool "{definition.name}" response must include an "output" field.'
             )
         return payload["output"]
@@ -310,7 +310,7 @@ class _ManagedMCPSession:
         await self._ready.wait()
         if self._owner.done():
             await self._owner
-            raise RuntimeError("MCP session has closed.")
+            raise _CompatRuntimeError("MCP session has closed.")
         return self._session
 
     @property
@@ -345,7 +345,7 @@ class MCPToolRuntime:
                 streamable_http_client,  # type: ignore[import-not-found]
             )
         except Exception as error:
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 'MCP support requires the optional dependency "mcp".'
             ) from error
         return (
@@ -419,12 +419,12 @@ class MCPToolRuntime:
         self, definition: AnyToolDefinition, input: Any, context: ToolExecutionContext
     ) -> Any:
         if not is_callable_tool_definition(definition):
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Tool "{definition.name}" is provider-managed and cannot run in the MCP tool runtime.'
             )
         config: MCPToolConfig | None = definition.mcp_config
         if config is None:
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Tool "{definition.name}" does not define an mcp_config.'
             )
         session = await self._get_session(config.server)
@@ -433,7 +433,7 @@ class MCPToolRuntime:
             detail = str(_normalize_mcp_result(result))
             if len(detail) > 1000:
                 detail = f"{detail[:997]}..."
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'MCP tool "{config.tool_name}" returned an error: {detail}'
             )
         return _normalize_mcp_result(result)
@@ -493,7 +493,7 @@ class ToolRegistry:
         self, definition: AnyToolDefinition, input: Any, context: ToolExecutionContext
     ) -> Any:
         if not is_callable_tool_definition(definition):
-            raise RuntimeError(
+            raise _CompatRuntimeError(
                 f'Tool "{definition.name}" is provider-managed and cannot run in the local agent runtime.'
             )
         runtime = self._runtimes.get(

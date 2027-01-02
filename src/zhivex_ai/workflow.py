@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from .agent import Agent, AgentRunResult, AgentSession, create_agent_session, run_agent
 from .agent_state import AgentChildRun, AgentRunState, AgentRunStep, AgentRunStore
-from .errors import ValidationError
+from .errors import ValidationError, _CompatRuntimeError
 from .types import JsonValue
 
 if TYPE_CHECKING:
@@ -477,7 +477,7 @@ class ParallelAgent(_BaseWorkflow):
                         WorkflowStepResult(
                             name=step.name,
                             status="failed",
-                            error=RuntimeError("Cancelled because another parallel step failed fast."),
+                            error=_CompatRuntimeError("Cancelled because another parallel step failed fast."),
                         ),
                         base_state,
                     )

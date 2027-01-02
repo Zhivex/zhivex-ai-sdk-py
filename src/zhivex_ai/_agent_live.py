@@ -75,7 +75,7 @@ from ._agent_streams import LiveAgentStreamResult
 from ._agent_tools import ToolRegistry as ToolRegistry
 from ._streaming import DEFAULT_STREAM_BUFFER_SIZE, Broadcast
 from .agent_state import AgentRunState, PendingApproval
-from .errors import AgentRunCancelled, ToolExecutionSuspended, UnsupportedFeatureError, ValidationError
+from .errors import AgentRunCancelled, ToolExecutionSuspended, UnsupportedFeatureError, ValidationError, _CompatRuntimeError
 from .messages import create_text_message, is_callable_tool_definition, tool_result_part
 from .runtime import current_execution_budget, execution_scope
 from .skills import SkillRegistry, SkillSet
@@ -276,7 +276,7 @@ def stream_live_agent_impl(
                     if remaining is not None and remaining <= 0:
                         task.cancel()
                         await asyncio.gather(task, return_exceptions=True)
-                        raise RuntimeError("Agent run exceeded max wall time.")
+                        raise _CompatRuntimeError("Agent run exceeded max wall time.")
                     await asyncio.wait(
                         {task},
                         timeout=min(0.25, remaining) if remaining is not None else 0.25,
@@ -335,7 +335,7 @@ def stream_live_agent_impl(
                 live_agent.run_limits.max_steps is not None
                 and live_agent.run_limits.max_steps < 1
             ):
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     f"Agent exceeded max steps ({live_agent.run_limits.max_steps})."
                 )
             await emit_agent(
@@ -521,12 +521,12 @@ def stream_live_agent_impl(
                 try:
                     event = await await_boundary(event_iterator.__anext__())
                 except StopAsyncIteration:
-                    raise RuntimeError(
+                    raise _CompatRuntimeError(
                         "Realtime stream ended before response completion."
                     ) from None
                 await check_cancelled()
                 if isinstance(event, RealtimeErrorEvent):
-                    raise RuntimeError(
+                    raise _CompatRuntimeError(
                         "Realtime provider reported an error."
                     ) from event.error
                 if isinstance(event, RealtimeToolResultEvent):
@@ -613,7 +613,7 @@ def stream_live_agent_impl(
                         remaining = remaining_wall_seconds()
                         if remaining is not None:
                             if remaining <= 0:
-                                raise RuntimeError("Agent run exceeded max wall time.")
+                                raise _CompatRuntimeError("Agent run exceeded max wall time.")
                             remaining_ms = max(1, int(remaining * 1000))
                             tool_timeout_ms = (
                                 remaining_ms
@@ -654,7 +654,7 @@ def stream_live_agent_impl(
                         and live_tool_execution.stop_on_error
                         and tool_result.is_error
                     ):
-                        raise RuntimeError(
+                        raise _CompatRuntimeError(
                             f'Tool "{tool_result.tool_name}" failed: '
                             f"{tool_result.error.message if tool_result.error else 'Unknown tool error.'}"
                         )
@@ -667,14 +667,14 @@ def stream_live_agent_impl(
                     await emit_live(RealtimeToolResultEvent(tool_result=tool_result))
                     continue
                 if isinstance(event, RealtimeSessionEndedEvent):
-                    raise RuntimeError(
+                    raise _CompatRuntimeError(
                         "Realtime session ended before response completion."
                     )
                 if isinstance(event, RealtimeResponseCompletedEvent):
                     if event.reason == "generation-complete":
                         continue
                     if event.reason in {"failed", "cancelled", "incomplete", "error"}:
-                        raise RuntimeError(
+                        raise _CompatRuntimeError(
                             "Realtime response did not complete successfully."
                         )
                     completed_response_steps += 1
@@ -684,7 +684,7 @@ def stream_live_agent_impl(
                             and completed_response_steps
                             >= live_agent.run_limits.max_steps
                         ):
-                            raise RuntimeError(
+                            raise _CompatRuntimeError(
                                 f"Agent exceeded max steps ({live_agent.run_limits.max_steps})."
                             )
                         continue

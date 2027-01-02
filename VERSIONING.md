@@ -246,3 +246,9 @@ OpenRouter speech for dedicated TTS models now uses `/audio/speech` and defaults
 ## Focused Beta namespaces
 
 The `zhivex_ai.beta` submodules re-export the Beta root exports that had no focused namespace. They return the same objects, change no stability level, and leave every root import working without warnings. [STABILITY.md](./STABILITY.md) lists the recommended namespace for each export, generated from `src/zhivex_ai/api_stability.py`.
+
+## SDK base error
+
+`ZhivexAIError` is now a Stable root export. About 100 failures in the agent runtime, tools, evaluations, skills, observability, protocols, optional dependencies and the CLI now derive from both `ZhivexAIError` and their original `RuntimeError` or `ValueError`. `GuardrailTripwireTriggered` and `ToolGuardrailTripwireTriggered` also derive from `ZhivexAIError`.
+
+Existing `except RuntimeError` and `except ValueError` handlers keep working. Messages, the reported class name in error codes and telemetry, and retry behavior stay the same. These errors are not `ValidationError` instances, so handlers for specific SDK errors are unaffected. Use `except ZhivexAIError` to catch every SDK error.

@@ -23,6 +23,7 @@ from .agent_evaluation import (
 )
 from .protocols import A2AAgentExecutor, create_a2a_agent_card, create_a2a_app
 from .responses_host import create_agent_playground_app, create_responses_app
+from .errors import _CompatRuntimeError, _CompatValueError
 
 
 def _sdk_version() -> str:
@@ -41,7 +42,7 @@ def load_agent(spec: str) -> Agent:
 
     module_name, separator, attribute = spec.partition(":")
     if not separator or not module_name or not attribute:
-        raise ValueError('Agent references must use the form "module:attribute".')
+        raise _CompatValueError('Agent references must use the form "module:attribute".')
     value: Any = importlib.import_module(module_name)
     for part in attribute.split("."):
         value = getattr(value, part)
@@ -56,22 +57,22 @@ def _read_dataset(path: str) -> list[AgentEvaluationCase]:
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     raw_cases = payload.get("cases") if isinstance(payload, dict) else payload
     if not isinstance(raw_cases, list):
-        raise ValueError("Evaluation datasets must be a JSON list or an object with a cases list.")
+        raise _CompatValueError("Evaluation datasets must be a JSON list or an object with a cases list.")
     cases: list[AgentEvaluationCase] = []
     names: set[str] = set()
     for raw in raw_cases:
         if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
-            raise ValueError("Every evaluation case requires a string name.")
+            raise _CompatValueError("Every evaluation case requires a string name.")
         if not raw["name"]:
-            raise ValueError("Evaluation case names cannot be empty.")
+            raise _CompatValueError("Evaluation case names cannot be empty.")
         if raw["name"] in names:
-            raise ValueError(f'Duplicate evaluation case name "{raw["name"]}".')
+            raise _CompatValueError(f'Duplicate evaluation case name "{raw["name"]}".')
         names.add(raw["name"])
         raw_expectations = raw.get("expectations")
         expectations = None
         if raw_expectations is not None:
             if not isinstance(raw_expectations, dict):
-                raise ValueError("Evaluation expectations must be a JSON object.")
+                raise _CompatValueError("Evaluation expectations must be a JSON object.")
             expectations = AgentEvaluationExpectations(**raw_expectations)
         cases.append(
             AgentEvaluationCase(
@@ -82,7 +83,7 @@ def _read_dataset(path: str) -> list[AgentEvaluationCase]:
             )
         )
     if not cases:
-        raise ValueError("Evaluation datasets cannot be empty.")
+        raise _CompatValueError("Evaluation datasets cannot be empty.")
     return cases
 
 
@@ -131,14 +132,14 @@ async def _run_command(args: argparse.Namespace) -> int:
 
 async def _eval_command(args: argparse.Namespace) -> int:
     if not math.isfinite(args.min_pass_rate) or not 0 <= args.min_pass_rate <= 1:
-        raise ValueError("--min-pass-rate must be a finite number between 0 and 1.")
+        raise _CompatValueError("--min-pass-rate must be a finite number between 0 and 1.")
     if args.max_mean_latency_ms is not None and (
         not math.isfinite(args.max_mean_latency_ms) or args.max_mean_latency_ms < 0
     ):
-        raise ValueError("--max-mean-latency-ms must be a finite non-negative number.")
+        raise _CompatValueError("--max-mean-latency-ms must be a finite non-negative number.")
     if args.output_json and args.output_junit:
         if Path(args.output_json).resolve() == Path(args.output_junit).resolve():
-            raise ValueError("--output-json and --output-junit must use different paths.")
+            raise _CompatValueError("--output-json and --output-junit must use different paths.")
 
     dataset = _read_dataset(args.dataset)
     result = await run_agent_evaluation(
@@ -219,13 +220,13 @@ def _bearer_authorizer(token: str) -> Any:
 def _serve_auth_options(args: argparse.Namespace) -> dict[str, Any]:
     token = os.environ.get(args.auth_token_env, "").strip()
     if args.auth_token_env != _SERVE_TOKEN_ENV and not token:
-        raise ValueError(f'The environment variable "{args.auth_token_env}" does not contain a bearer token.')
+        raise _CompatValueError(f'The environment variable "{args.auth_token_env}" does not contain a bearer token.')
     if token:
         return {"authorize": _bearer_authorizer(token)}
     if _is_loopback_host(args.host):
         return {}
     if not args.allow_unauthenticated:
-        raise ValueError(
+        raise _CompatValueError(
             f'Refusing to serve on non-loopback host "{args.host}" without authentication. '
             f"Set {_SERVE_TOKEN_ENV} to require a bearer token, or pass --allow-unauthenticated "
             "when a proxy or gateway already authenticates requests."
@@ -243,7 +244,7 @@ def _serve_command(args: argparse.Namespace) -> int:
     try:
         import uvicorn
     except ImportError as error:
-        raise RuntimeError('Serving requires `pip install "zhivex-ai-sdk[api]"`.') from error
+        raise _CompatRuntimeError('Serving requires `pip install "zhivex-ai-sdk[api]"`.') from error
     agent = load_agent(args.agent)
     if args.protocol == "a2a":
         executor = A2AAgentExecutor(agent)
@@ -262,14 +263,14 @@ def _serve_command(args: argparse.Namespace) -> int:
 
 def _playground_command(args: argparse.Namespace) -> int:
     if args.host.strip().lower() not in {"127.0.0.1", "::1", "localhost"}:
-        raise ValueError(
+        raise _CompatValueError(
             "The development playground is restricted to a loopback host; "
             "use `zhivex serve` behind application-owned authentication for remote access."
         )
     try:
         import uvicorn
     except ImportError as error:
-        raise RuntimeError('The playground requires `pip install "zhivex-ai-sdk[api]"`.') from error
+        raise _CompatRuntimeError('The playground requires `pip install "zhivex-ai-sdk[api]"`.') from error
     app = create_agent_playground_app(agents={args.model_alias: load_agent(args.agent)})
     uvicorn.run(app, host=args.host, port=args.port)
     return 0

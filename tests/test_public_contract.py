@@ -213,6 +213,7 @@ DOCUMENTED_STABLE_EXPORTS = {
     "ProviderConnectionError",
     "ProviderHTTPError",
     "ProviderResponseError",
+    "ZhivexAIError",
     "ToolExecutionOutcomeUnknown",
     "ConfigurationError",
     "ValidationError",
@@ -239,7 +240,7 @@ WORKFLOW_STABLE_EXPORTS = {
 }
 DOCUMENTED_STABLE_EXPORTS |= WORKFLOW_STABLE_EXPORTS | {"JsonValue"}
 
-COMPATIBILITY_ROOT_EXPORTS_SHA256 = "a16ae7562d5804ec42e9022534992caa5ce78df57903ad113e8fd1e2978626f7"
+COMPATIBILITY_ROOT_EXPORTS_SHA256 = "d22ce6e95e67a809941a50000faa14b813251c96ede124d32b097364171c89b3"
 
 
 class PublicContractTests(TestCase):

@@ -19,6 +19,7 @@ from .errors import (
     ToolExecutionSuspended,
     UnsupportedFeatureError,
     ValidationError,
+    _CompatRuntimeError,
 )
 from .messages import (
     create_text_message,
@@ -384,7 +385,7 @@ async def _execute_tools(
                 raise
             sequential_results.append(result)
             if stop_on_error and result.is_error:
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     f'Tool "{result.tool_name}" failed: {(result.error.message if result.error else "Unknown tool error.")}'
                 )
         return sequential_results
@@ -400,7 +401,7 @@ async def _execute_tools(
             result = await execute_single(tool_calls[index])
             if stop_on_error and result.is_error:
                 # Raising here stops this worker and cancels its siblings.
-                raise RuntimeError(
+                raise _CompatRuntimeError(
                     f'Tool "{result.tool_name}" failed: {(result.error.message if result.error else "Unknown tool error.")}'
                 )
             results[index] = result
