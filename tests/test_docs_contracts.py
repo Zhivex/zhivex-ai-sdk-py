@@ -123,6 +123,18 @@ def test_first_documented_example_runs_offline(document: str) -> None:
     assert _run_offline(["-"], match.group(1)) == OFFLINE_OUTPUT
 
 
+def test_offline_quickstart_imports_only_stable_exports_from_the_root() -> None:
+    sources = [_read("examples/agents/quickstart_offline.py")]
+    for document in ("README.md", "docs/QUICKSTART.md"):
+        match = re.search(r"```python\n(.*?)```", _read(document), re.DOTALL)
+        assert match is not None
+        sources.append(match.group(1))
+    for source in sources:
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom) and node.module == "zhivex_ai":
+                assert {alias.name for alias in node.names} <= set(api_stability.STABLE_EXPORTS)
+
+
 def test_examples_use_current_models() -> None:
     assert check_example_models.main([]) == 0
 

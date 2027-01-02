@@ -21,23 +21,16 @@ python3 -m venv .venv
 .venv/bin/python -m pip install zhivex-ai-sdk
 ```
 
-Save this example as `agent.py` and run `.venv/bin/python agent.py`. A scripted mock model calls one tool and answers, so it needs no API key. In a checkout, run `.venv/bin/python examples/agents/quickstart_offline.py`.
+Save this example as `agent.py` and run `.venv/bin/python agent.py`. A scripted mock model calls one tool and answers, so it needs no API key. The mock helpers are Beta and come from focused namespaces. In a checkout, run `.venv/bin/python examples/agents/quickstart_offline.py`.
 
 ```python
 import asyncio
 
 from pydantic import BaseModel
 
-from zhivex_ai import (
-    Agent,
-    GenerateResult,
-    ModelMessage,
-    ToolCall,
-    create_mock_language_model,
-    run_agent,
-    tool,
-    tool_call_part,
-)
+from zhivex_ai import Agent, ModelMessage, ToolCall, run_agent, tool
+from zhivex_ai.beta.foundation import tool_call_part
+from zhivex_ai.evals import GenerateResult, create_mock_language_model
 
 
 class ProjectStatusInput(BaseModel):

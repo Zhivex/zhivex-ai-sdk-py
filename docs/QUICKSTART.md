@@ -28,16 +28,9 @@ import asyncio
 
 from pydantic import BaseModel
 
-from zhivex_ai import (
-    Agent,
-    GenerateResult,
-    ModelMessage,
-    ToolCall,
-    create_mock_language_model,
-    run_agent,
-    tool,
-    tool_call_part,
-)
+from zhivex_ai import Agent, ModelMessage, ToolCall, run_agent, tool
+from zhivex_ai.beta.foundation import tool_call_part
+from zhivex_ai.evals import GenerateResult, create_mock_language_model
 
 
 class ProjectStatusInput(BaseModel):
@@ -81,7 +74,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The output is the tool result followed by `Apollo is on track.` `create_mock_language_model()` is a Beta development helper, also available from `zhivex_ai.evals`. Use it to test application orchestration deterministically.
+The output is the tool result followed by `Apollo is on track.` `create_mock_language_model()` and the other helpers imported from `zhivex_ai.evals` and `zhivex_ai.beta.foundation` are Beta. Use the mock model to test application orchestration deterministically.
 
 Contributors can validate the runtime contracts and the broader checkout with:
 
